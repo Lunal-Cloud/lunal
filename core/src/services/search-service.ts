@@ -5,8 +5,8 @@ import { absolute, cleanPath, MAX_FILE_BYTES, repoOf } from './file-service.js'
 import { quote, tail } from './repo-service.js'
 
 /*
- * Go to File and Search, with ripgrep in the sandbox: it skips
- * .git and what .gitignore ignores, by default.
+- Go to File and Search, with ripgrep in the sandbox: it skips
+- .git and what .gitignore ignores, by default.
  */
 
 const MAX_INDEX = 50_000
@@ -139,10 +139,74 @@ const jsPattern = (query: SearchQuery) => {
   }
 }
 
+/** Counts numbered capture groups in a regex pattern (ignoring non-capturing/assertions/escapes). */
+const countCaptureGroups = (patternSource: string): number => {
+  let groups = 0
+  let inCharClass = false
+  for (let i = 0; i < patternSource.length; i++) {
+    const ch = patternSource[i]!
+    if (ch === '\\') {
+      i++
+      continue
+    }
+    if (inCharClass) {
+      if (ch === ']') inCharClass = false
+      continue
+    }
+    if (ch === '[') {
+      inCharClass = true
+      continue
+    }
+    if (ch === '(') {
+      const next = patternSource[i + 1]
+      if (next !== '?') {
+        groups++
+      } else if (patternSource[i + 2] === '<' && patternSource[i + 3] !== '=' && patternSource[i + 3] !== '!') {
+        // Named capturing group (?<name>...)
+        groups++
+      }
+    }
+  }
+  return groups
+}
+
+/** Applies JS-style replacement tokens (`$$`, `$&`, and bounds-checked `$N`) for a single match. */
+export const formatReplacement = (template: string, matchText: string, groups: readonly (string | undefined)[], groupCount: number): string =>
+  template.replace(/\$\$|\$&|\$(\d+)/g, (token, digits: string | undefined) => {
+    if (token === '$$') return '$'
+    if (token === '$&') return matchText
+    if (digits !== undefined) {
+      const idx = Number(digits)
+      if (Number.isInteger(idx) && idx >= 1 && idx <= groupCount) {
+        return groups[idx - 1] ?? ''
+      }
+      return token
+    }
+    return token
+  })
+
 /** Replaces every match in the matching files (or just `paths`): Replace All. */
-export const replaceInFiles = async (userId: string, taskId: string, input: SearchQuery & { replace: string; paths?: string[] }) => {
+export const replaceInFiles = async (
+  userId: string,
+  taskId: string,
+  input: SearchQuery & { replace: string; paths?: string[]; expectedQuery?: SearchQuery },
+) => {
+  if (
+    input.expectedQuery &&
+    (input.expectedQuery.query !== input.query ||
+      input.expectedQuery.regex !== input.regex ||
+      input.expectedQuery.matchCase !== input.matchCase ||
+      input.expectedQuery.wholeWord !== input.wholeWord ||
+      input.expectedQuery.include !== input.include ||
+      input.expectedQuery.exclude !== input.exclude)
+  ) {
+    throw badRequest('stale_search', 'Search query changed since confirmation. Refresh results and try again.')
+  }
+
   const { sandboxId, root } = await repoOf(userId, taskId, { forWrite: true })
   const pattern = jsPattern(input)
+  const groupCount = input.regex ? countCaptureGroups(pattern.source) : 0
+
   let paths = input.paths?.map(cleanPath).filter(Boolean)
   if (!paths) {
     const listed = await exec(userId, sandboxId, `cd ${quote(root)} && rg -l ${rgFlags(input)} -e "$Q" 2>/dev/null | head -n ${MAX_REPLACE_FILES}`, {
@@ -164,16 +228,16 @@ export const replaceInFiles = async (userId: string, taskId: string, input: Sear
     if (buffer.subarray(0, 8000).includes(0)) continue
     const text = buffer.toString('utf8')
     let hits = 0
-    // The replace string: $1, $& and so on in regex mode, literal otherwise.
+    // The replace string: bounds-checked $1..$N and $&/$$ in regex mode, literal otherwise.
     const next = text.replace(pattern, (...args) => {
       hits++
       if (!input.regex) return input.replace
-      return input.replace.replace(/\$(\d+|&)/g, (whole, group: string) =>
-        group === '&' ? (args[0] as string) : ((args[Number(group)] as string | undefined) ?? whole),
-      )
+      const matched = String(args[0] ?? '')
+      const groups = args.slice(1, 1 + groupCount) as (string | undefined)[]
+      return formatReplacement(input.replace, matched, groups, groupCount)
     })
     if (!hits) continue
-    await callSandbox(userId, sandboxId, 'fs.write', { path: absolute(root, path), base64: Buffer.from(next).toString('base64') })
+    await callSandbox(userId, sandboxId, 'fs.write', { path: absolute(root, path), base64: Buffer.from(next).toString('utf8') })
     files++
     replaced += hits
   }

@@ -10,12 +10,24 @@ import { toast } from '@/lib/toast'
 import { confirm } from '@/components/ui/ConfirmDialog'
 
 /*
- * The Search view: the query with Match Case, Match Whole Word and
- * Use Regular Expression; Replace (all, or per file); files to include and
- * exclude; results grouped by file. Searches as you type.
+- The Search view: the query with Match Case, Match Whole Word and
+- Use Regular Expression; Replace (all, or per file); files to include and
+- exclude; results grouped by file. Searches as you type.
  */
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+
+const sameSearchParams = (a: SearchParams | null, b: SearchParams | null) => {
+  if (!a || !b) return false
+  return (
+    a.query === b.query &&
+    a.regex === b.regex &&
+    a.matchCase === b.matchCase &&
+    a.wholeWord === b.wholeWord &&
+    a.include === b.include &&
+    a.exclude === b.exclude
+  )
+}
 
 export default function SearchPanel({
   task,
@@ -65,10 +77,14 @@ export default function SearchPanel({
   const locked = task.status === 'RUNNING' || task.archived
   const files = (settled && search.data?.files.filter((file) => !dismissed.has(file.path))) || []
   const count = files.reduce((sum, file) => sum + file.matches.reduce((n, match) => n + match.ranges.length, 0), 0)
+  const canReplace = Boolean(settled && files.length > 0 && !locked && !replaceAll.isPending && !search.isFetching)
 
   const doReplace = async (paths?: string[]) => {
-    if (!settled || locked) return
-    const scope = paths ? files.filter((file) => paths.includes(file.path)) : files
+    if (!canReplace || !settled) return
+    const confirmedParams: SearchParams = { ...settled }
+    const scope = paths ? files.filter((file) => paths.includes(file.path)) : [...files]
+    const targetPaths = scope.map((file) => file.path)
+    if (!targetPaths.length) return
     const hits = scope.reduce((sum, file) => sum + file.matches.reduce((n, match) => n + match.ranges.length, 0), 0)
     const ok = await confirm({
       title: `Replace ${plural(hits, 'occurrence')}?`,
@@ -77,8 +93,12 @@ export default function SearchPanel({
       danger: false,
     })
     if (!ok) return
+    if (!sameSearchParams(settled, confirmedParams) || search.isFetching) {
+      toast.error("Couldn't replace", { description: 'Search results changed before confirmation. Try again.' })
+      return
+    }
     replaceAll.mutate(
-      { ...settled, replace, paths: paths ?? (dismissed.size ? scope.map((file) => file.path) : undefined) },
+      { ...confirmedParams, replace, paths: targetPaths },
       {
         onSuccess: (done) => toast.success(`Replaced ${plural(done.replaced, 'occurrence')} in ${plural(done.files, 'file')}`),
         onError: (error) => toast.error("Couldn't replace", { description: apiErrorMessage(error) }),
@@ -134,7 +154,12 @@ export default function SearchPanel({
                 <input
                   value={replace}
                   onChange={(event) => setReplace(event.target.value)}
-                  onKeyDown={(event) => event.key === 'Enter' && (event.metaKey || event.ctrlKey) && doReplace()}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault()
+                      if (canReplace) void doReplace()
+                    }
+                  }}
                   placeholder="Replace"
                   aria-label="Replace"
                   className="min-w-0 flex-1 bg-transparent px-1.5 py-[3px] leading-[18px] outline-none placeholder:text-fg-faint"
@@ -142,8 +167,8 @@ export default function SearchPanel({
               </Field>
               <IconAction
                 label="Replace All (⌘Enter)"
-                onClick={() => doReplace()}
-                disabled={!files.length || locked || replaceAll.isPending}
+                onClick={() => void doReplace()}
+                disabled={!canReplace}
               >
                 {replaceAll.isPending ? <UiSpinner className="size-3.5" /> : <ReplaceAllIcon />}
               </IconAction>
@@ -245,7 +270,7 @@ export default function SearchPanel({
                 </button>
                 <span className="hidden items-center group-hover/file:flex touch:flex">
                   {showReplace && !locked && (
-                    <IconAction label="Replace All in File" onClick={() => doReplace([file.path])}>
+                    <IconAction label="Replace All in File" onClick={() => void doReplace([file.path])} disabled={!canReplace}>
                       <ReplaceAllIcon />
                     </IconAction>
                   )}
