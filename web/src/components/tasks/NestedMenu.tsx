@@ -1,8 +1,9 @@
 import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { IconCheck, IconChevronDown, IconChevronRight } from '@/icons'
+import { IconCheck, IconChevronDown, IconChevronRight, IconSearch } from '@/icons'
 import Menu, { MenuItem, MenuLabel, MenuSeparator } from '@/components/ui/Menu'
 import { cx } from '@/components/ui/cx'
+import { matches, TOUCH } from '@/lib/media'
 
 /** How tall a side list grows before it scrolls. */
 const MAX_LIST_PX = 384
@@ -31,6 +32,25 @@ export interface NestedRow {
   width?: string
   /** Shown grayed out, its choices shut: it can't change right now. */
   disabled?: boolean
+  /** A search field over the choices, for a long list. */
+  searchable?: boolean
+}
+
+/** The choices whose label has the query, each with its group's heading when it's the first shown from that group. */
+const filterChoices = (choices: NestedRow['choices'], query: string) => {
+  const q = query.trim().toLowerCase()
+  let group: string | undefined
+  let lastShown: string | undefined
+  let first = true
+  return choices.flatMap((choice) => {
+    if (choice.section) group = choice.section
+    if (q && !choice.label.toLowerCase().includes(q)) return []
+    const heading = first || group !== lastShown ? group : undefined
+    const separated = !first && heading !== undefined
+    first = false
+    lastShown = group
+    return [{ ...choice, heading, separated }]
+  })
 }
 
 /**
@@ -52,12 +72,18 @@ export default function NestedMenu({
   icon?: ReactNode
 }) {
   const [sub, setSub] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  // Another list (or none) starts with an empty search.
+  const openSub = (key: string | null) => {
+    if (key !== sub) setQuery('')
+    setSub(key)
+  }
   return (
     <Menu
       align="start"
       className="min-w-0"
       width="w-64"
-      onOpenChange={(open) => !open && setSub(null)}
+      onOpenChange={(open) => !open && openSub(null)}
       trigger={(props) => (
         <button
           type="button"
@@ -72,47 +98,76 @@ export default function NestedMenu({
       )}
     >
       {/* Leaving the rows and their side list together closes it. */}
-      <div onMouseLeave={() => setSub(null)}>
-        {rows.map((row) => (
-          <SubRow
-            key={row.key}
-            label={row.label}
-            value={row.value}
-            valueIcon={row.valueIcon}
-            width={row.width}
-            valueWidth="max-w-36"
-            disabled={row.disabled}
-            open={sub === row.key}
-            onOpen={() => setSub(row.key)}
-            onClose={() => setSub(null)}
-          >
-            {row.choices.map((choice, index) => (
-              <Fragment key={choice.id}>
-                {choice.section && index > 0 && <MenuSeparator />}
-                {choice.section && <MenuLabel>{choice.section}</MenuLabel>}
-                <MenuItem
-                  icon={choice.icon}
-                  disabled={choice.disabled}
-                  onSelect={() => row.onPick(choice.id)}
-                  hint={
-                    choice.id !== row.selected ? (
-                      choice.hint
-                    ) : row.hintWhenSelected ? (
-                      <span className="flex items-center gap-2">
-                        {choice.hint}
+      <div onMouseLeave={() => openSub(null)}>
+        {rows.map((row) => {
+          const shown = filterChoices(row.choices, row.searchable && sub === row.key ? query : '')
+          return (
+            <SubRow
+              key={row.key}
+              label={row.label}
+              value={row.value}
+              valueIcon={row.valueIcon}
+              width={row.width}
+              valueWidth="max-w-36"
+              disabled={row.disabled}
+              open={sub === row.key}
+              onOpen={() => openSub(row.key)}
+              onClose={() => openSub(null)}
+              header={
+                row.searchable && (
+                  <div className="flex h-[34px] items-center gap-2 border-b border-border px-2.5">
+                    <IconSearch className="size-3.5 shrink-0 text-fg-subtle" />
+                    <input
+                      data-autofocus
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                        event.preventDefault()
+                        // Picks the first match, the way a click on its row would.
+                        event.currentTarget
+                          .closest('[role="group"]')
+                          ?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
+                          ?.click()
+                      }}
+                      aria-label={`Search ${row.label.toLowerCase()}`}
+                      placeholder={`Search ${row.label.toLowerCase()}…`}
+                      spellCheck={false}
+                      className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-fg-subtle touch:text-base"
+                    />
+                  </div>
+                )
+              }
+            >
+              {shown.map((choice) => (
+                <Fragment key={choice.id}>
+                  {choice.separated && <MenuSeparator />}
+                  {choice.heading && <MenuLabel>{choice.heading}</MenuLabel>}
+                  <MenuItem
+                    icon={choice.icon}
+                    disabled={choice.disabled}
+                    onSelect={() => row.onPick(choice.id)}
+                    hint={
+                      choice.id !== row.selected ? (
+                        choice.hint
+                      ) : row.hintWhenSelected ? (
+                        <span className="flex items-center gap-2">
+                          {choice.hint}
+                          <IconCheck className="size-3.5 text-foreground" />
+                        </span>
+                      ) : (
                         <IconCheck className="size-3.5 text-foreground" />
-                      </span>
-                    ) : (
-                      <IconCheck className="size-3.5 text-foreground" />
-                    )
-                  }
-                >
-                  {choice.label}
-                </MenuItem>
-              </Fragment>
-            ))}
-          </SubRow>
-        ))}
+                      )
+                    }
+                  >
+                    {choice.label}
+                  </MenuItem>
+                </Fragment>
+              ))}
+              {shown.length === 0 && <p className="px-2.5 py-2 text-[13px] text-fg-subtle">Nothing matches.</p>}
+            </SubRow>
+          )
+        })}
       </div>
     </Menu>
   )
@@ -132,8 +187,11 @@ export function SubRow({
   open,
   onOpen,
   onClose,
+  header,
   children,
 }: {
+  /** Above the list, staying put while it scrolls (a search field). */
+  header?: ReactNode
   /** Matches a dense Menu. */
   dense?: boolean
   /** A long list scrolls. Off for a short one holding SubRows of its own, whose panels would be clipped. */
@@ -155,6 +213,7 @@ export function SubRow({
 }) {
   const rowRef = useRef<HTMLDivElement>(null)
   const sideRef = useRef<HTMLDivElement>(null)
+  const headerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   // Fades at the top and bottom while there's more to scroll to that way.
   const [more, setMore] = useState({ above: false, below: false })
@@ -176,8 +235,12 @@ export function SubRow({
     const margin = 8
     const rowRect = row.getBoundingClientRect()
     const rowTop = rowRect.top
-    const height = scrolls ? Math.min(list.scrollHeight, MAX_LIST_PX, window.innerHeight - margin * 2) : list.scrollHeight
-    if (scrolls) list.style.maxHeight = `${height}px`
+    const headerHeight = headerRef.current?.offsetHeight ?? 0
+    const listHeight = scrolls
+      ? Math.min(list.scrollHeight, MAX_LIST_PX - headerHeight, window.innerHeight - margin * 2 - headerHeight)
+      : list.scrollHeight
+    if (scrolls) list.style.maxHeight = `${listHeight}px`
+    const height = listHeight + headerHeight
     const top = Math.max(margin, Math.min(rowTop + (dense ? -4 : -5), window.innerHeight - margin - height))
     side.style.top = `${top - rowTop}px`
     measureMore()
@@ -199,9 +262,19 @@ export function SubRow({
     }
   }, [open, dense, scrolls])
 
+  // A filtered list changes height: its fades follow.
+  useLayoutEffect(() => {
+    if (open) measureMore()
+  })
+
   const focusFirst = () =>
-    // After the side list renders.
-    requestAnimationFrame(() => sideRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus())
+    // After the side list renders. Its search field first, but not on a touch screen, where it would open the keyboard.
+    requestAnimationFrame(() =>
+      (
+        (!matches(TOUCH) && sideRef.current?.querySelector<HTMLElement>('[data-autofocus]')) ||
+        sideRef.current?.querySelector<HTMLElement>('[role="menuitem"]')
+      )?.focus(),
+    )
 
   const onRowKey = (event: KeyboardEvent) => {
     if (event.key !== 'ArrowRight') return
@@ -218,7 +291,7 @@ export function SubRow({
       event.preventDefault()
       event.stopPropagation()
       items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
-    } else if (event.key === 'ArrowLeft') {
+    } else if (event.key === 'ArrowLeft' && !(event.target instanceof HTMLInputElement && event.target.value)) {
       event.preventDefault()
       event.stopPropagation()
       onClose()
@@ -270,27 +343,31 @@ export function SubRow({
                 dense ? 'rounded-[6px]' : 'rounded-[11px]',
               )}
             >
-              <div
-                ref={listRef}
-                onScroll={measureMore}
-                className={cx(scrolls && 'overflow-y-auto overscroll-contain [scrollbar-gutter:stable]', dense ? 'p-1' : 'p-[5px]')}
-              >
-                {children}
+              {header && <div ref={headerRef}>{header}</div>}
+              {/* The fades sit over the list alone, under the header. */}
+              <div className="relative">
+                <div
+                  ref={listRef}
+                  onScroll={measureMore}
+                  className={cx(scrolls && 'overflow-y-auto overscroll-contain [scrollbar-gutter:stable]', dense ? 'p-1' : 'p-[5px]')}
+                >
+                  {children}
+                </div>
+                <div
+                  aria-hidden
+                  className={cx(
+                    'pointer-events-none absolute top-0 right-3 left-0 h-7 bg-linear-to-b from-surface to-transparent transition-opacity duration-150',
+                    more.above ? 'opacity-100' : 'opacity-0',
+                  )}
+                />
+                <div
+                  aria-hidden
+                  className={cx(
+                    'pointer-events-none absolute right-3 bottom-0 left-0 h-7 bg-linear-to-t from-surface to-transparent transition-opacity duration-150',
+                    more.below ? 'opacity-100' : 'opacity-0',
+                  )}
+                />
               </div>
-              <div
-                aria-hidden
-                className={cx(
-                  'pointer-events-none absolute top-0 right-3 left-0 h-7 bg-linear-to-b from-surface to-transparent transition-opacity duration-150',
-                  more.above ? 'opacity-100' : 'opacity-0',
-                )}
-              />
-              <div
-                aria-hidden
-                className={cx(
-                  'pointer-events-none absolute right-3 bottom-0 left-0 h-7 bg-linear-to-t from-surface to-transparent transition-opacity duration-150',
-                  more.below ? 'opacity-100' : 'opacity-0',
-                )}
-              />
             </div>
           </motion.div>
         )}

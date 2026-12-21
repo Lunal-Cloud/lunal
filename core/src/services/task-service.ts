@@ -16,7 +16,7 @@ import type { RepoRef } from './github-service.js'
 import { prepareRepos, sandboxRepos, writeRepoEnvFiles } from './repo-service.js'
 import { environmentScriptsDone, runEnvironmentScripts } from './script-service.js'
 import { ensureGitLogin, freshenGitLogin } from './git-login.js'
-import { createSandbox, destroySandbox, refreshSandbox, toSandboxDto } from './sandbox-service.js'
+import { checkSandboxKey, createSandbox, destroySandbox, refreshSandbox, toSandboxDto } from './sandbox-service.js'
 import { deleteTaskSnapshots, restoreSnapshot, snapshotsEnabled } from './snapshot-service.js'
 import { setupOf } from './sandbox-setup.js'
 import { reopenTerminals, runStartScripts } from './terminal-resume.js'
@@ -263,6 +263,9 @@ export const createTask = async (userId: string, input: CreateTaskRequest, user?
   // A branch given with an environment applies to its first repo.
   if (environment && input.branch && repos[0]) repos[0] = { ...repos[0], baseBranch: input.branch }
   if (!repos.length) throw badRequest('no_environment', 'Pick an environment.')
+  // Now, not when its sandbox starts: an account that can't run Lunal's sandboxes (Daytona's
+  // lower tiers) would only fail later, in the background, after a VM was made.
+  await checkSandboxKey(userId, sandboxCredentialId)
 
   // The task, its first chat, the prompt and the "Starting" reply, written at once and already running.
   const taskId = input.id ?? newId()

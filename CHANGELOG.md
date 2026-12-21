@@ -6,6 +6,19 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
 
+## web 0.1.0-beta.22 - 2026-12-21
+
+- New sandbox provider: Instabox. Its sandboxes pause with their memory when idle and wake on the next command. Sizes your plan doesn't include are locked, and on the free plan 4 CPU / 8 GB is picked for you.
+- OpenCode works with any OpenAI-compatible endpoint: connect it with a base URL, a key and a model.
+- `/model`, `/effort`, `/agent`, `/sandbox` and `/access` open pickers over the task box.
+- A connected key shows only the models its own account can use, and lists them before the first task. The generic "Default" model is gone.
+- The sandbox and harness lists have a search field, and machine sizes show their short names (XS to XL).
+- Agents no longer freeze in the middle of a task on Blaxel. The sandbox stays up until your idle time has passed.
+- Daytona organizations with limited internet (Tiers 1 and 2) are told so before a sandbox is made, instead of the task failing with a download error.
+- When threads can't load, the sidebar says why, with a Refresh button, and keeps trying by itself. A failed refresh no longer hides the threads already listed.
+- The connect dialog's key link opens the page of the provider you picked.
+- Security: each sandbox's access tokens can be revoked and its git token is limited to git, and secrets are removed from the server's logs.
+
 ## web 0.1.0-beta.21 - 2026-12-19
 
 - Lunal works on phones and tablets. A task's header takes two rows where space is tight, with the title and repo on top and the views and tabs below, and the task box keeps its pickers on one line.

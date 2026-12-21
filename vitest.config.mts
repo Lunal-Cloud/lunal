@@ -25,8 +25,7 @@ export default defineConfig({
           root: here('./core'),
           environment: 'node',
           setupFiles: ['./test/setup.ts'],
-          // vercel-source.test.mjs is a node:test file that CI runs on its own;
-          // vercel-source.test.ts covers the same cases here.
+          // The standalone node:test file has an equivalent Vitest suite.
           exclude: ['**/node_modules/**', 'test/**/*.test.mjs'],
         },
       },

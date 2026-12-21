@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import crossSpawn from 'cross-spawn'
 
 /*
  * `lunal-cli login <agent>`: signs a coding agent in with your own plan and
@@ -163,6 +164,50 @@ const kimiCode = () => {
   return version.status === 0 && /^([2-9]|[1-9]\d)/.test(version.stdout.trim()) ? ['kimi'] : ['npx', '--yes', '@moonshot-ai/kimi-code']
 }
 
+const isStopped = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null
+
+const killTree = (child: ChildProcess, signal: NodeJS.Signals) => {
+  if (process.platform === 'win32' && child.pid !== undefined) {
+    const result = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+    if (result.status === 0 && !result.error) return
+  }
+  child.kill(signal)
+}
+
+const waitForClose = (child: ChildProcess): Promise<void> => {
+  if (isStopped(child) && !child.stdout?.readable && !child.stdin?.writable) return Promise.resolve()
+  return new Promise((resolve) => {
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
+      child.off('close', done)
+      resolve()
+    }
+    child.once('close', done)
+  })
+}
+
+const stopChild = async (child: ChildProcess | null): Promise<void> => {
+  if (!child || isStopped(child)) return
+  killTree(child, 'SIGTERM')
+  let killTimer: ReturnType<typeof setTimeout> | undefined
+  const closed = waitForClose(child).finally(() => {
+    if (killTimer) clearTimeout(killTimer)
+  })
+  const timedOut = new Promise<void>((resolve) => {
+    killTimer = setTimeout(() => {
+      if (!isStopped(child)) {
+        killTree(child, 'SIGKILL')
+      }
+      resolve()
+    }, 2000)
+    killTimer.unref?.()
+  })
+  await Promise.race([closed, timedOut])
+  await closed
+}
+
 /** The agent's sign-in running now, stopped with this CLI. */
 let running: ChildProcess | null = null
 
@@ -172,32 +217,60 @@ let running: ChildProcess | null = null
  */
 const run = ([command, ...pre]: string[], args: string[], env: Record<string, string>, options: { cwd?: string; until?: () => Promise<boolean> } = {}) =>
   new Promise<void>((resolve, reject) => {
-    const child = spawn(command!, [...pre, ...args], {
-      stdio: ['inherit', 'inherit', 'inherit'],
+    const child = crossSpawn(command!, [...pre, ...args], {
+      stdio: 'inherit',
       env: { ...process.env, ...env },
       cwd: options.cwd,
-      shell: process.platform === 'win32',
     })
     running = child
-    let done = false
-    const watch = options.until
-      ? setInterval(() => {
-          void options.until!().then((ready) => {
-            if (!ready || done) return
-            done = true
-            clearInterval(watch!)
-            child.kill('SIGTERM')
-            resolve()
-          })
-        }, 500)
-      : null
-    child.on('error', reject)
-    child.on('exit', (code) => {
-      running = null
+    let settled = false
+    let stopping = false
+    let checkingUntil = false
+    let watch: ReturnType<typeof setInterval> | null = null
+
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
       if (watch) clearInterval(watch)
-      if (done) return
-      done = true
-      return code === 0 ? resolve() : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))
+      if (running === child) running = null
+      fn()
+    }
+
+    if (options.until) {
+      watch = setInterval(() => {
+        if (checkingUntil || stopping || settled) return
+        checkingUntil = true
+        void options
+          .until!()
+          .then(async (ready) => {
+            if (!ready || stopping || settled) return
+            stopping = true
+            if (watch) {
+              clearInterval(watch)
+              watch = null
+            }
+            await stopChild(child)
+            finish(resolve)
+          })
+          .catch(() => {
+            // Ignore transient read/parse errors while polling for the login file.
+          })
+          .finally(() => {
+            checkingUntil = false
+          })
+      }, 500)
+    }
+
+    child.on('error', (err: Error) => {
+      finish(() => reject(err))
+    })
+
+    child.on('close', (code: number | null) => {
+      if (stopping) {
+        finish(resolve)
+        return
+      }
+      finish(() => (code === 0 ? resolve() : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))))
     })
   })
 
@@ -217,14 +290,24 @@ const runInTerminal = ([command, ...pre]: string[], args: string[]) =>
     const child = spawn(bin, scriptArgs as string[], { stdio: ['inherit', 'pipe', 'inherit'] })
     running = child
     let output = ''
+    let settled = false
+
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      if (running === child) running = null
+      fn()
+    }
+
     child.stdout!.on('data', (chunk: Buffer) => {
       process.stderr.write(chunk)
       output += chunk.toString('utf8')
     })
-    child.on('error', reject)
-    child.on('exit', (code) => {
-      running = null
-      return code === 0 ? resolve(output) : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))
+    child.on('error', (err) => {
+      finish(() => reject(err))
+    })
+    child.on('close', (code) => {
+      finish(() => (code === 0 ? resolve(output) : reject(new Error(`Sign-in didn’t finish (exit ${code}).`))))
     })
   })
 
@@ -276,14 +359,19 @@ const choose = async (question: string, options: [value: string, label: string][
 const withTempDir = async <T>(use: (dir: string) => Promise<T>) => {
   const dir = await mkdtemp(join(tmpdir(), 'lunal-login-'))
   const cleanUp = () => rm(dir, { recursive: true, force: true })
+  let handlingSignal = false
   // Stopped: the agent first, so it can't write to the folder after it's gone.
   const onExit = () => {
-    const child = running
-    if (child && child.exitCode === null) {
-      child.once('exit', () => void cleanUp().finally(() => process.exit(130)))
-      child.kill('SIGTERM')
-      setTimeout(() => child.kill('SIGKILL'), 2000).unref()
-    } else void cleanUp().finally(() => process.exit(130))
+    if (handlingSignal) return
+    handlingSignal = true
+    void (async () => {
+      try {
+        await stopChild(running)
+        await cleanUp()
+      } finally {
+        process.exit(130)
+      }
+    })()
   }
   process.once('SIGINT', onExit)
   process.once('SIGTERM', onExit)
@@ -292,6 +380,7 @@ const withTempDir = async <T>(use: (dir: string) => Promise<T>) => {
   } finally {
     process.off('SIGINT', onExit)
     process.off('SIGTERM', onExit)
+    await stopChild(running)
     await cleanUp()
   }
 }

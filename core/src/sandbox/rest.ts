@@ -11,6 +11,8 @@ export class ProviderHttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The provider's own error code, where its error body has one. */
+    readonly code?: string,
   ) {
     super(message)
     this.name = 'ProviderHttpError'
@@ -35,6 +37,17 @@ const messageOf = (body: string, status: number) => {
   return body.trim().slice(0, 300) || `HTTP ${status}`
 }
 
+/** The provider's own error code (`code` or `error.code`), where its error body has one. */
+const codeOf = (body: string) => {
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>
+    const code = parsed.code ?? (parsed.error as Record<string, unknown> | undefined)?.code
+    return typeof code === 'string' ? code : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** A JSON client for one provider account: its base URL and auth headers. */
 export const restClient =
   (base: string, headers: Record<string, string>) =>
@@ -52,7 +65,7 @@ export const restClient =
       signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     })
     const text = await response.text()
-    if (!response.ok) throw new ProviderHttpError(response.status, messageOf(text, response.status))
+    if (!response.ok) throw new ProviderHttpError(response.status, messageOf(text, response.status), codeOf(text))
     if (!text) return undefined as T
     try {
       return JSON.parse(text) as T

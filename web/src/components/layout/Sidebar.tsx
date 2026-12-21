@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { IconAdd, IconArchive, IconSearch, IconBot, IconChat, IconCheck, IconChevronRight, IconChevronUpDown, IconCompose, IconCrown, IconCube, IconDelete, IconLayers, IconDesktop, IconMail, IconMoon, IconMore, IconPanelLeftClose, IconPin, IconRename, IconSettings, IconSignOut, IconSun, IconSupport, IconUnarchive, IconUnpin } from '@/icons'
+import { IconAdd, IconArchive, IconSearch, IconBot, IconChat, IconCheck, IconChevronRight, IconChevronUpDown, IconCompose, IconCrown, IconCube, IconDelete, IconError, IconLayers, IconDesktop, IconMail, IconMoon, IconMore, IconPanelLeftClose, IconPin, IconReload, IconRename, IconSettings, IconSignOut, IconSun, IconSupport, IconUnarchive, IconUnpin } from '@/icons'
 import Button, { IconButton } from '@/components/ui/Button'
 import { cx } from '@/components/ui/cx'
 import Dialog from '@/components/ui/Dialog'
@@ -102,14 +102,16 @@ export default function Sidebar({ onCollapse, onNavigate }: { onCollapse?: () =>
       <div
         // Marked once scrolled, so the fade under the sticky headings shows only when there's something above.
         onScroll={(event) => (event.currentTarget.dataset.scrolled = String(event.currentTarget.scrollTop > 0))}
-        className="group/list mt-5 min-h-0 flex-1 overflow-y-auto px-2 pb-4 [mask-image:linear-gradient(to_bottom,#000_calc(100%-20px),transparent)]"
+        className="group/list mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-4 [mask-image:linear-gradient(to_bottom,#000_calc(100%-20px),transparent)]"
         onClick={onNavigate}
       >
-        {tasks.isLoading ? (
+        {!tasks.data && tasks.errorUpdateCount > 0 ? (
+          // Only with nothing to show: a refresh that fails keeps the threads already there. By the count, not
+          // isError, which each retry clears: the note stays put while it tries again.
+          <ThreadsError error={tasks.error} retrying={tasks.isFetching} onRetry={() => void tasks.refetch()} />
+        ) : tasks.isLoading ? (
           // The heading and its buttons are there at once; only the rows wait.
           <TaskGroup label="Threads" action={<ThreadsActions />} tasks={[]} loading />
-        ) : tasks.isError ? (
-          <p className="px-2.5 text-[12.5px] text-fg-subtle">Couldn't load threads.</p>
         ) : (
           <>
             {pinned.length > 0 && <TaskGroup label="Pinned" tasks={pinned} />}
@@ -250,6 +252,43 @@ function TaskGroup({
           ))}
         </ul>
       )}
+    </section>
+  )
+}
+
+/** The threads couldn't load: why, and a refresh button, where "No threads yet" would be. */
+function ThreadsError({ error, retrying, onRetry }: { error: unknown; retrying: boolean; onRetry: () => void }) {
+  // A retry clears the error: the last one is shown until there's another.
+  const [last, setLast] = useState(error)
+  if (error && error !== last) setLast(error)
+  return (
+    <section className="mb-4">
+      <h2 className="flex items-center px-2.5 pt-2 pb-1.5 text-[12.5px] font-semibold text-fg-muted">
+        Threads
+        <ThreadsActions />
+      </h2>
+      <div role="alert" className="flex flex-col items-center gap-2 px-4 pt-6 pb-2 text-center">
+        <span className="flex text-fg-subtle">
+          <IconError className="size-5.5" />
+        </span>
+        <p className="text-[13px] font-medium text-fg-muted">Couldn’t load threads</p>
+        <p className="-mt-1.5 text-[12.5px] leading-5 text-balance text-fg-faint">
+          {apiErrorMessage(last, 'Couldn’t reach the server. Check your connection.')}
+        </p>
+        <Button
+          size="sm"
+          icon={<IconReload />}
+          loading={retrying}
+          onClick={(event) => {
+            // Not a click on the list, which closes the phone drawer.
+            event.stopPropagation()
+            onRetry()
+          }}
+          className="mt-1"
+        >
+          Refresh
+        </Button>
+      </div>
     </section>
   )
 }

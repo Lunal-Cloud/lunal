@@ -10,9 +10,13 @@ import { matches, PHONE, TOUCH, useMediaQuery } from '@/lib/media'
 import { AttachmentTray, type AttachmentsState } from '@/components/tasks/Attachments'
 import ComposerSuggest, { offeredCommands, PAGE, suggestionsFor, triggerAt, type Suggestion } from '@/components/tasks/ComposerSuggest'
 import ModelPicker, { type ModelPickerOptions } from '@/components/tasks/ModelPicker'
+import ChoicePicker, { type CommandPicker } from '@/components/tasks/ChoicePicker'
 
-const MODEL_COMMAND = { name: 'model', description: 'Choose a model' }
-const MODEL_COMMAND_TEXT = '/model'
+/** Lunal's own commands for the model picker, which open over the box instead of going to the agent. */
+const MODEL_COMMANDS = [
+  { name: 'model', description: 'Choose a model' },
+  { name: 'effort', description: 'Choose the effort' },
+]
 
 /**
  * Prompt box. Enter sends, Shift+Enter adds a line. "/" at the start lists the
@@ -33,6 +37,7 @@ export default function Composer({
   tray,
   commands,
   modelPicker,
+  pickers,
   loadFiles,
   autoFocus,
   minRows = 1,
@@ -53,6 +58,8 @@ export default function Composer({
   /** The agent's slash commands, for "/". */
   commands?: AgentCommand[]
   modelPicker?: ModelPickerOptions
+  /** More of Lunal's "/" commands, each opening a list over the box (/agent, /access…). */
+  pickers?: CommandPicker[]
   /** The task's file paths, for "@"; left out where there are no files yet. */
   loadFiles?: () => Promise<string[]>
   autoFocus?: boolean
@@ -72,7 +79,9 @@ export default function Composer({
   })
   const attachHint = useShortcutHint('chat.attach')
   const [dragging, setDragging] = useState(false)
-  const [modelPickerOpen, setModelPickerOpen] = useState(false)
+  /** The open picker's command name: model, effort, or one of `pickers`. */
+  const [pickerMode, setPickerMode] = useState<string | null>(null)
+  const modelPickerOpen = pickerMode !== null
 
   // Grow with the content, up to a cap.
   useLayoutEffect(() => {
@@ -105,9 +114,19 @@ export default function Composer({
   }, [fileTrigger, loadFiles])
   // Only a page of matches at a time, found without blocking the typing: there can be 100,000 files.
   const hasModelPicker = !!modelPicker
-  const offered = useMemo(() => offeredCommands(hasModelPicker
-    ? [...(commands ?? []).filter((command) => command.name.toLowerCase() !== MODEL_COMMAND.name), MODEL_COMMAND]
-    : commands ?? []), [commands, hasModelPicker])
+  // Lunal's own commands take the place of an agent's of the same name.
+  const ownCommands = useMemo(
+    () => [...(hasModelPicker ? MODEL_COMMANDS : []), ...(pickers ?? []).map(({ name, description }) => ({ name, description }))],
+    [hasModelPicker, pickers],
+  )
+  const pickerFor = (text: string) => ownCommands.find((command) => `/${command.name}` === text)?.name
+  const offered = useMemo(
+    () => offeredCommands([
+      ...(commands ?? []).filter((command) => !ownCommands.some((own) => own.name === command.name.toLowerCase())),
+      ...ownCommands,
+    ]),
+    [commands, ownCommands],
+  )
   const [limit, setLimit] = useState(PAGE)
   const query = useDeferredValue(trigger ? `${trigger.kind}${trigger.query}` : null)
   useEffect(() => setLimit(PAGE), [query])
@@ -142,25 +161,26 @@ export default function Composer({
     input.value = ''
     ref.current?.focus()
   }
-  const openModelPicker = (draft: string) => {
+  const openPicker = (mode: string, draft: string) => {
     onChange(draft)
     setCaret(0)
     setActive(0)
     if (!matches(TOUCH)) ref.current?.focus()
-    setModelPickerOpen(true)
+    setPickerMode(mode)
   }
-  const isModelCommand = hasModelPicker && value.trim().toLowerCase() === MODEL_COMMAND_TEXT
+  const typedPicker = pickerFor(value.trim().toLowerCase())
   const submit = () => {
     if (disabled || modelPickerOpen) return
-    if (isModelCommand) openModelPicker('')
+    if (typedPicker) openPicker(typedPicker, '')
     else if (canSend) onSubmit()
   }
   const pick = (item: Suggestion) => {
     if (!trigger) return
-    if (hasModelPicker && item.key === MODEL_COMMAND_TEXT) {
+    const picked = pickerFor(item.key)
+    if (picked) {
       // Suggestions use a deferred query. Only consume a slash token that still matches.
-      if (trigger.kind === '/' && MODEL_COMMAND.name.includes(trigger.query.toLowerCase())) {
-        openModelPicker(value.replace(/^\/\S*[ \t]*/, ''))
+      if (trigger.kind === '/' && picked.includes(trigger.query.toLowerCase())) {
+        openPicker(picked, value.replace(/^\/\S*[ \t]*/, ''))
       }
       return
     }
@@ -239,7 +259,7 @@ export default function Composer({
         onBlur={() => setDismissed(trigger?.start ?? null)}
         onFocus={() => setDismissed(null)}
         onKeyDown={(event) => {
-          if (isModelCommand && !event.shiftKey && !event.nativeEvent.isComposing && ['Enter', 'Tab'].includes(event.key)) {
+          if (typedPicker && !event.shiftKey && !event.nativeEvent.isComposing && ['Enter', 'Tab'].includes(event.key)) {
             event.preventDefault()
             submit()
             return
@@ -335,12 +355,23 @@ export default function Composer({
       {/* One line: a long branch name gives way (truncated) to what's beside it. */}
       {tray && <div className="flex min-w-0 items-center gap-0.5 px-1.5 pt-1.5 pb-1">{tray}</div>}
     </form>
-    {modelPicker && modelPickerOpen && (
-      <ModelPicker
-        options={modelPicker}
+    {pickerMode && pickers?.some((picker) => picker.name === pickerMode) && (
+      <ChoicePicker
+        picker={pickers.find((picker) => picker.name === pickerMode)!}
         anchorRef={formRef}
         onClose={(restoreFocus) => {
-          setModelPickerOpen(false)
+          setPickerMode(null)
+          if (restoreFocus && !matches(TOUCH)) ref.current?.focus({ preventScroll: true })
+        }}
+      />
+    )}
+    {modelPicker && (pickerMode === 'model' || pickerMode === 'effort') && (
+      <ModelPicker
+        options={modelPicker}
+        mode={pickerMode}
+        anchorRef={formRef}
+        onClose={(restoreFocus) => {
+          setPickerMode(null)
           if (restoreFocus && !matches(TOUCH)) ref.current?.focus({ preventScroll: true })
         }}
       />

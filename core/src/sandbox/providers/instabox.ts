@@ -1,0 +1,321 @@
+import { randomUUID } from 'node:crypto'
+import { sizeOptions, type Credentials, type MachineSize, type ProviderErrorKind, type SandboxProvider, type SandboxState } from '../types.js'
+import { classifyHttp, ProviderHttpError, restClient } from '../rest.js'
+import { truncateOutput, withProviderErrors } from '../util.js'
+
+/*
+ * Instabox: Firecracker microVMs (Debian, Docker inside) with a persistent
+ * /data disk. They pause after 30 idle minutes, keeping their memory, and
+ * wake on the next command; an activity lease keeps one up for a while.
+ * Lifecycle calls return an operation to wait on. Its HTTP API directly. A
+ * sandbox starts from the agent-browser template; the daemon is installed at
+ * start.
+ */
+
+const ID = 'instabox'
+const API = 'https://api.instabox.sh/v1'
+const TEMPLATE = 'agent-browser'
+/** Instabox's idle pause when a create names none, which the free plan can't change. */
+const IDLE_PAUSE_S = 30 * 60
+/** Lunal's one lease per sandbox, renewed by each keepAwake. */
+const LEASE = 'lunal'
+const READY_TIMEOUT_MS = 5 * 60_000
+const MAX_EXEC_S = 600
+
+/**
+ * Instabox's sizes have 2 GB per CPU (2/4 up to 32/64): each of Lunal's
+ * sizes gets the one with its memory. 4/8 is the default, and the only
+ * size on the free plan.
+ */
+const SIZES: Record<MachineSize, { cpus: number; memoryGB: number }> = {
+  xsmall: { cpus: 2, memoryGB: 4 },
+  small: { cpus: 4, memoryGB: 8 },
+  medium: { cpus: 8, memoryGB: 16 },
+  large: { cpus: 16, memoryGB: 32 },
+  xlarge: { cpus: 32, memoryGB: 64 },
+}
+
+type MachineStatus =
+  | 'creating'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'stopped'
+  | 'suspending'
+  | 'suspended'
+  | 'resuming'
+  | 'deleting'
+  | 'deleted'
+  | 'error'
+
+interface Machine {
+  id: string
+  state: MachineStatus
+  operationId?: string | null
+  storage?: { synced?: boolean }
+}
+
+interface Operation {
+  id: string
+  machineId?: string
+  type: string
+  state: 'queued' | 'running' | 'succeeded' | 'failed'
+  error?: { code?: string; message?: string } | null
+}
+
+/** Codes Instabox answers with 403 that are about the plan, not the key. */
+const PLAN_CODES = new Set([
+  'spec_not_allowed',
+  'template_not_allowed',
+  'template_job_only',
+  'template_limit',
+  'quota_exceeded',
+  'credit_exhausted',
+  'spend_limit_reached',
+  'subscription_required',
+  'payment_method_required',
+  'early_allowance_ended',
+  'minimum_lease_required',
+])
+
+/** By Instabox's error code first: its 403s are mostly plan limits, which aren't a bad key. */
+const classify = (error: unknown): ProviderErrorKind | undefined => {
+  const code = (error as { code?: string })?.code
+  if (code === 'rate_limited' || code === 'concurrency_limit') return 'rate_limited'
+  if (code && PLAN_CODES.has(code)) return 'quota_exceeded'
+  if (code === 'no_capacity' || code === 'host_unavailable' || code === 'kernel_unavailable' || code === 'template_unavailable') return 'unavailable'
+  return classifyHttp(error)
+}
+
+const call = <T>(fn: () => Promise<T>) => withProviderErrors(ID, classify, fn)
+
+const auth = (credentials: Credentials) => ({ Authorization: `Bearer ${credentials.apiKey}` })
+
+const api = (credentials: Credentials) => restClient(API, auth(credentials))
+
+/** For lifecycle calls, which each need their own Idempotency-Key. */
+const lifecycle = (credentials: Credentials, headers: Record<string, string> = {}) =>
+  restClient(API, { ...auth(credentials), 'Idempotency-Key': `lunal-${randomUUID()}`, ...headers })
+
+const machinePath = (id: string) => `/machines/${encodeURIComponent(id)}`
+
+const isGone = (error: unknown) =>
+  error instanceof ProviderHttpError && (error.status === 404 || error.status === 410 || error.code === 'not_found')
+
+const isBusy = (error: unknown) => error instanceof ProviderHttpError && error.code === 'operation_conflict'
+
+const toState = (status: MachineStatus): SandboxState => {
+  switch (status) {
+    case 'running':
+      return 'RUNNING'
+    case 'stopping':
+    case 'stopped':
+    case 'suspending':
+    case 'suspended':
+      return 'STOPPED'
+    case 'deleting':
+    case 'deleted':
+      return 'TERMINATED'
+    case 'error':
+      return 'ERROR'
+    default:
+      return 'STARTING'
+  }
+}
+
+/** Waits for an operation to end (long polls), and throws its error if it failed. */
+const settle = async (credentials: Credentials, operation: Operation, timeoutMs = READY_TIMEOUT_MS) => {
+  const deadline = Date.now() + timeoutMs
+  let current = operation
+  while (current.state !== 'succeeded' && current.state !== 'failed') {
+    if (Date.now() > deadline) throw Object.assign(new Error(`Instabox's ${current.type} took too long.`), { name: 'TimeoutError' })
+    current = await api(credentials)<Operation>('GET', `/operations/${encodeURIComponent(current.id)}`, {
+      query: { wait: '25s' },
+      timeoutMs: 40_000,
+    })
+  }
+  if (current.state === 'failed') {
+    const code = current.error?.code
+    throw new ProviderHttpError(
+      code === 'no_capacity' ? 503 : 500,
+      current.error?.message || `Instabox couldn't ${current.type} the sandbox.`,
+      code,
+    )
+  }
+  return current
+}
+
+/** Retries a call while another operation on the sandbox is still running. */
+const whenFree = async <T>(fn: () => Promise<T>, timeoutMs = 2 * 60_000): Promise<T> => {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    try {
+      return await fn()
+    } catch (error) {
+      if (!isBusy(error) || Date.now() > deadline) throw error
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+    }
+  }
+}
+
+const getMachine = (credentials: Credentials, id: string) => api(credentials)<Machine>('GET', machinePath(id))
+
+/** Runs a start, resume or stop and waits for it. */
+const transition = async (credentials: Credentials, id: string, action: 'start' | 'resume' | 'stop', body?: unknown) =>
+  settle(
+    credentials,
+    await whenFree(() => lifecycle(credentials)<Operation>('POST', `${machinePath(id)}/${action}`, { body: body ?? {} })),
+  )
+
+/** Brings a paused or stopped sandbox back up; one already up is left alone. */
+const ensureRunning = async (credentials: Credentials, id: string) => {
+  const { state } = await getMachine(credentials, id)
+  if (state === 'suspended' || state === 'suspending') await transition(credentials, id, 'resume')
+  else if (state === 'stopped' || state === 'stopping') await transition(credentials, id, 'start')
+}
+
+export const instaboxProvider: SandboxProvider = {
+  info: {
+    id: ID,
+    name: 'Instabox',
+    description: 'Firecracker microVMs with Docker inside that pause with their memory when idle and wake on the next command.',
+    website: 'https://instabox.sh',
+    keysUrl: 'https://dashboard.instabox.sh/api-keys',
+    fields: [{ key: 'apiKey', label: 'API key', secret: true, required: true, placeholder: 'ibk_…' }],
+    primaryField: 'apiKey',
+    templateLabel: 'Template',
+    defaultTemplate: TEMPLATE,
+    capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: true },
+    sizes: sizeOptions((id) => SIZES[id]),
+    beta: true,
+  },
+
+  verify: (credentials) =>
+    call(async () => {
+      await api(credentials)('GET', '/machines', { query: { limit: '1' } })
+    }),
+
+  // The sizes this key's workspace may create: on the free plan, 4 CPU / 8 GB alone, so the rest lock and it's picked.
+  sizeLimits: async (credentials) => {
+    try {
+      const me = await api(credentials)<{ allowedSpecs?: { vcpus: number; memMiB: number }[] }>('GET', '/me', { timeoutMs: 10_000 })
+      const specs = me.allowedSpecs ?? []
+      if (!specs.length) return { maxCpus: null, maxMemoryGB: null }
+      return {
+        maxCpus: Math.max(...specs.map((spec) => spec.vcpus)),
+        maxMemoryGB: Math.max(...specs.map((spec) => spec.memMiB)) / 1024,
+        allowed: specs.map((spec) => ({ cpus: spec.vcpus, memoryGB: spec.memMiB / 1024 })),
+      }
+    } catch {
+      return { maxCpus: null, maxMemoryGB: null }
+    }
+  },
+
+  create: (credentials, input) =>
+    call(async () => {
+      const spec = SIZES[input.size ?? 'small']
+      const lifetimeS = Math.ceil(input.timeoutMs / 1000)
+      const operation = await lifecycle(credentials)<Operation>('POST', '/machines', {
+        body: {
+          name: `lunal-${input.sandboxId.toLowerCase()}`,
+          // A snapshot keeps the size it was saved at.
+          ...(input.snapshot
+            ? { snapshotId: input.snapshot }
+            : {
+                templateId: input.template || TEMPLATE,
+                // The default size goes unnamed: the free plan refuses any size named, even this one.
+                ...(spec !== SIZES.small && { vcpus: spec.cpus, memMiB: spec.memoryGB * 1024 }),
+              }),
+          env: input.env,
+          metadata: input.labels,
+          // One with a fixed lifetime is deleted at its end; one that pauses lives until Lunal deletes it.
+          ...(!input.pauseWhenIdle && lifetimeS <= 86_400 && { deleteAfterSeconds: Math.max(60, lifetimeS) }),
+        },
+        timeoutMs: 60_000,
+      })
+      const done = await settle(credentials, operation)
+      const externalId = done.machineId ?? operation.machineId
+      if (!externalId) throw new Error('Instabox made no sandbox.')
+      return { externalId, state: 'RUNNING' as const }
+    }),
+
+  getState: (credentials, externalId) =>
+    call(async () => {
+      try {
+        return toState((await getMachine(credentials, externalId)).state)
+      } catch (error) {
+        if (isGone(error)) return 'TERMINATED'
+        throw error
+      }
+    }),
+
+  // One paused for idleness wakes on it.
+  exec: (credentials, externalId, input) =>
+    call(async () => {
+      const result = await api(credentials)<{ exitCode: number; stdout?: string; stderr?: string }>(
+        'POST',
+        `${machinePath(externalId)}/exec`,
+        {
+          body: {
+            cmd: input.command,
+            cwd: input.cwd,
+            envs: input.env,
+            timeoutSeconds: Math.min(MAX_EXEC_S, Math.max(1, Math.ceil(input.timeoutMs / 1000))),
+          },
+          timeoutMs: input.timeoutMs + 30_000,
+        },
+      )
+      return { exitCode: result.exitCode, stdout: truncateOutput(result.stdout ?? ''), stderr: truncateOutput(result.stderr ?? '') }
+    }),
+
+  // Instabox pauses a full idle period after the lease ends, so the lease is that much shorter than the time asked for.
+  keepAwake: (credentials, externalId, timeoutMs) =>
+    call(async () => {
+      await ensureRunning(credentials, externalId)
+      const ttlSeconds = Math.min(3600, Math.max(30, Math.ceil(timeoutMs / 1000) - IDLE_PAUSE_S))
+      await api(credentials)('PUT', `${machinePath(externalId)}/activity-leases/${LEASE}`, { body: { ttlSeconds } })
+    }),
+
+  // Saved stopped: quick, and doesn't depend on live snapshots. Memory isn't saved either way.
+  snapshot: (credentials, externalId, name) =>
+    call(async () => {
+      let machine = await getMachine(credentials, externalId)
+      // A paused one is woken first, so writes it hadn't flushed are kept.
+      if (machine.state === 'suspended' || machine.state === 'suspending') await transition(credentials, externalId, 'resume')
+      if (machine.state !== 'stopped' && machine.state !== 'stopping') await transition(credentials, externalId, 'stop')
+      const deadline = Date.now() + READY_TIMEOUT_MS
+      for (;;) {
+        machine = await getMachine(credentials, externalId)
+        if (machine.state === 'stopped' && machine.storage?.synced !== false && !machine.operationId) break
+        if (Date.now() > deadline) throw Object.assign(new Error('Instabox took too long to save the sandbox.'), { name: 'TimeoutError' })
+        await new Promise((resolve) => setTimeout(resolve, 2_000))
+      }
+      // 1-128 of letters, digits, '.', '_' or '-', from a letter or digit; unique in the workspace.
+      const base = name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 110) || 'lunal'
+      const snapshot = await lifecycle(credentials)<{ id: string }>('POST', `${machinePath(externalId)}/snapshots`, {
+        body: { name: `${base}-${Date.now().toString(36)}` },
+        timeoutMs: 10 * 60_000,
+      })
+      return snapshot.id
+    }),
+
+  deleteSnapshot: (credentials, snapshotId) =>
+    call(async () => {
+      try {
+        await lifecycle(credentials, { 'X-Confirm-Delete': snapshotId })('DELETE', `/snapshots/${encodeURIComponent(snapshotId)}`)
+      } catch (error) {
+        if (!isGone(error)) throw error
+      }
+    }),
+
+  destroy: (credentials, externalId) =>
+    call(async () => {
+      try {
+        await whenFree(() =>
+          lifecycle(credentials, { 'X-Confirm-Delete': externalId })('DELETE', machinePath(externalId)),
+        )
+      } catch (error) {
+        if (!isGone(error)) throw error
+      }
+    }),
+}

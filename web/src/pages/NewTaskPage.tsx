@@ -31,9 +31,14 @@ import { useTabState } from '@/hooks/useTabState'
 import { newTaskDraft, saveNewTaskDraft } from '@/lib/newTaskDraft'
 import { apiErrorCode, apiErrorMessage } from '@/lib/apiError'
 import PlanDialog from '@/components/billing/PlanDialog'
+import Dialog from '@/components/ui/Dialog'
+import Button from '@/components/ui/Button'
+import { buttonClass } from '@/components/ui/classes'
 import { useBilling } from '@/hooks/useBilling'
 import { toast } from '@/lib/toast'
 import AccessChip from '@/components/tasks/AccessChip'
+import SizeTag from '@/components/tasks/SizeTag'
+import { accessPicker, agentPicker } from '@/lib/commandPickers'
 import DotColorPicker from '@/components/ui/DotColorPicker'
 import DotField from '@/components/ui/DotField'
 import { useBackground } from '@/lib/background'
@@ -45,7 +50,7 @@ import { useGetMe } from '@/hooks/useMe'
 export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }) {
   const navigate = useNavigate()
   // Back from a task that couldn't be started: its prompt, to try again.
-  const returned = useLocation().state as { prompt?: string; planNeeded?: boolean } | null
+  const returned = useLocation().state as { prompt?: string; planNeeded?: boolean; sandboxBlocked?: string } | null
   const github = useGithubStatus()
   const githubReady = github.data?.configured === true && github.data.connected && !github.data.needsReconnect
   const environments = useEnvironments()
@@ -65,6 +70,8 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
   const billing = useBilling(checkedOut)
   const needsPlan = billing.data?.enabled === true && !billing.data.licensed
   const [planOpen, setPlanOpen] = useState(() => !!returned?.planNeeded)
+  /** Why the sandbox key's account can't run Lunal's sandboxes (Daytona's lower tiers), when a start was stopped for it. */
+  const [sandboxBlocked, setSandboxBlocked] = useState(() => returned?.sandboxBlocked ?? null)
   useEffect(() => {
     if (!checkedOut) return
     setParams({}, { replace: true })
@@ -180,10 +187,14 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
       await saving
     } catch (error) {
       // Back to a new task with the prompt as it was, if the task's page is still the one open. (Attached files aren't kept.)
-      if (window.location.pathname === `/tasks/${id}`) {
-        navigate('/tasks/new', { replace: true, state: { prompt: text, planNeeded: apiErrorCode(error) === 'license_required' } })
+      const code = apiErrorCode(error)
+      const stillOpen = window.location.pathname === `/tasks/${id}`
+      // An account that can't run Lunal's sandboxes gets a dialog there, not a toast.
+      const blocked = code === 'provider_network_limited' && stillOpen ? apiErrorMessage(error) : undefined
+      if (stillOpen) {
+        navigate('/tasks/new', { replace: true, state: { prompt: text, planNeeded: code === 'license_required', sandboxBlocked: blocked } })
       }
-      if (apiErrorCode(error) !== 'license_required') toast.error("Couldn't start the task", { description: apiErrorMessage(error) })
+      if (code !== 'license_required' && !blocked) toast.error("Couldn't start the task", { description: apiErrorMessage(error) })
     }
   }
 
@@ -191,6 +202,31 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
     { label: 'New environment', icon: <IconAdd />, onSelect: () => navigate('/environments/new') },
     { label: 'Manage environments', icon: <IconSettings />, onSelect: () => navigate('/environments') },
   ]
+
+  // The sandbox list, in the chip's menu and for /sandbox: your keys, then every other provider to connect.
+  const sandboxChoices = [
+    ...sandboxKeys.map((k, index) => ({
+      id: k.id,
+      label: names.get(k.provider) ?? k.provider,
+      section: index === 0 ? 'Connected' : undefined,
+      icon: <SandboxLogo provider={k.provider} />,
+      hint: sandboxKeys.length > 1 ? k.label : undefined,
+    })),
+    ...(providers.data ?? [])
+      .filter((p) => !sandboxKeys.some((k) => k.provider === p.id))
+      .map((p, index) => ({
+        id: `none:${p.id}`,
+        label: p.name,
+        section: index === 0 ? 'Connect a provider' : undefined,
+        icon: <SandboxLogo provider={p.id} className="opacity-60" />,
+        hint: <span className="text-[11.5px] text-fg-faint">Add key</span>,
+      })),
+  ]
+  const pickSandbox = (id: string) => {
+    if (!id.startsWith('none:')) return setSandboxKey(id)
+    const info = providers.data?.find((p) => `none:${p.id}` === id)
+    if (info) setConnectingProvider(info)
+  }
 
   return (
     // Nothing here is text to copy: a double-click on the background selects nothing (the box's own text still can).
@@ -207,6 +243,7 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
       )}
       <ConnectProviderDialog provider={connectingProvider} kind="SANDBOX" onClose={() => setConnectingProvider(null)} />
       <PlanDialog open={planOpen} onClose={() => setPlanOpen(false)} />
+      <SandboxBlockedDialog reason={sandboxBlocked} provider={provider} onClose={() => setSandboxBlocked(null)} />
       <div className="relative z-10 w-full max-w-2xl" inert={backdrop} aria-hidden={backdrop || undefined}>
         <h1 className="sr-only">New task</h1>
         {/* No loader: the box shows at once and its menus fill in as the data arrives. It's always
@@ -267,6 +304,18 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
                   if (effort !== undefined) setEffort(effort)
                 },
               }}
+              pickers={[
+                agentPicker(harnesses, chosenAgentKey, setAgentKey),
+                {
+                  name: 'sandbox',
+                  description: 'Choose the sandbox provider',
+                  title: 'Sandbox',
+                  choices: sandboxChoices,
+                  selected: chosenSandboxKey,
+                  onPick: pickSandbox,
+                },
+                accessPicker(access, setAccess),
+              ]}
               footer={
                 <>
                   <NestedMenu
@@ -286,31 +335,11 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
                         value: provider?.name,
                         valueIcon: provider && <SandboxLogo provider={provider.id} className="size-3.5" />,
                         width: 'w-64',
+                        searchable: true,
                         // Like the agent menu: your keys, then every other provider to connect.
-                        choices: [
-                          ...sandboxKeys.map((k, index) => ({
-                            id: k.id,
-                            label: names.get(k.provider) ?? k.provider,
-                            section: index === 0 ? 'Connected' : undefined,
-                            icon: <SandboxLogo provider={k.provider} />,
-                            hint: sandboxKeys.length > 1 ? k.label : undefined,
-                          })),
-                          ...(providers.data ?? [])
-                            .filter((p) => !sandboxKeys.some((k) => k.provider === p.id))
-                            .map((p, index) => ({
-                              id: `none:${p.id}`,
-                              label: p.name,
-                              section: index === 0 ? 'Connect a provider' : undefined,
-                              icon: <SandboxLogo provider={p.id} className="opacity-60" />,
-                              hint: <span className="text-[11.5px] text-fg-faint">Add key</span>,
-                            })),
-                        ],
+                        choices: sandboxChoices,
                         selected: chosenSandboxKey,
-                        onPick: (id: string) => {
-                          if (!id.startsWith('none:')) return setSandboxKey(id)
-                          const info = providers.data?.find((p) => `none:${p.id}` === id)
-                          if (info) setConnectingProvider(info)
-                        },
+                        onPick: pickSandbox,
                       },
                       ...(sizes.length || fixedSize
                         ? [
@@ -324,15 +353,21 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
                                 ? sizes.map((s) => ({
                                     id: s.id,
                                     label: machineLabel(s),
+                                    icon: <SizeTag size={s.id} />,
                                     disabled: !!s.unavailable,
                                     hint: s.unavailable ? <LockHint reason={s.unavailable} /> : undefined,
                                   }))
                                 : // The provider's template fixes the size: that one machine, then every other size, locked.
                                   [
-                                    { id: 'fixed', label: machineLabel(fixedSize!) },
+                                    {
+                                      id: 'fixed',
+                                      label: machineLabel(fixedSize!),
+                                      icon: <SizeTag size={ALL_SIZES.find((s) => s.cpus === fixedSize!.cpus && s.memoryGB === fixedSize!.memoryGB)?.id ?? ''} />,
+                                    },
                                     ...ALL_SIZES.filter((s) => s.cpus !== fixedSize!.cpus || s.memoryGB !== fixedSize!.memoryGB).map((s) => ({
                                       id: `locked:${s.cpus}-${s.memoryGB}`,
                                       label: machineLabel(s),
+                                      icon: <SizeTag size={s.id} />,
                                       disabled: true,
                                       hint: <LockHint reason={`${provider?.name ?? 'It'}: needs a template at this size`} />,
                                     })),
@@ -393,13 +428,38 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
 }
 
 
+/** A start stopped before any sandbox was made, because this key's account can't run Lunal's: why, and the way to the provider. */
+function SandboxBlockedDialog({ reason, provider, onClose }: { reason: string | null; provider?: ProviderInfo; onClose: () => void }) {
+  return (
+    <Dialog
+      open={!!reason}
+      onClose={onClose}
+      width="sm"
+      title={`${provider?.name ?? 'Your sandbox provider'} can’t run this task`}
+      description={reason}
+      footer={
+        <>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Close
+          </Button>
+          {provider && (
+            <a href={provider.website} target="_blank" rel="noreferrer" onClick={onClose} className={buttonClass({ variant: 'primary', size: 'sm' })}>
+              Open {provider.name}
+            </a>
+          )}
+        </>
+      }
+    />
+  )
+}
+
 /** Every machine size, as the providers that can pick one offer them (4 GB per CPU). */
 const ALL_SIZES = [
-  { cpus: 1, memoryGB: 4 },
-  { cpus: 2, memoryGB: 8 },
-  { cpus: 4, memoryGB: 16 },
-  { cpus: 8, memoryGB: 32 },
-  { cpus: 16, memoryGB: 64 },
+  { id: 'xsmall', cpus: 1, memoryGB: 4 },
+  { id: 'small', cpus: 2, memoryGB: 8 },
+  { id: 'medium', cpus: 4, memoryGB: 16 },
+  { id: 'large', cpus: 8, memoryGB: 32 },
+  { id: 'xlarge', cpus: 16, memoryGB: 64 },
 ]
 
 /** Why a size can't be picked, as a lock chip. */

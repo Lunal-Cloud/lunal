@@ -9,7 +9,7 @@ export type Mark = {
 
 export const providers = [
   'Agent37', 'Beam', 'Blaxel', 'Boat', 'CodeSandbox', 'CreateOS', 'Daytona',
-  'Freestyle', 'Islo', 'Koyeb', 'LangSmith', 'Maritime', 'Modal', 'Morph',
+  'Freestyle', 'Instabox', 'Islo', 'Koyeb', 'LangSmith', 'Maritime', 'Modal', 'Morph',
   'Northflank', 'Sprites', 'Superserve', 'Tensorlake', 'Unikraft', 'Upstash', 'Vercel',
 ]
 

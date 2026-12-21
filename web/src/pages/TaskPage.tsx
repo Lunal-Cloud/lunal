@@ -76,6 +76,7 @@ import {
 import { useHarnesses } from '@/hooks/useHarnesses'
 import { effortChoices, resolveModel } from '@/hooks/useProviders'
 import { useAccessMode } from '@/lib/accessMode'
+import { accessPicker, agentPicker } from '@/lib/commandPickers'
 import { apiErrorMessage, apiErrorCode } from '@/lib/apiError'
 import { useLiveRun } from '@/lib/liveRun'
 import { duration } from '@/lib/time'
@@ -655,6 +656,13 @@ function TaskView({ task }: { task: Task }) {
                       modelsListed: modelsListed(harness),
                       modelsDiscovering: modelsDiscovering(harness),
                     }}
+                    // /agent only where the chip's harness list can change (see below), and has more than one to pick.
+                    pickers={[
+                      ...(chat && !isPendingChat(chat.id) && !running && ((messages.length === 0 ? harnesses : accounts) ?? []).filter((h) => !h.disabled).length > 1
+                        ? [agentPicker((messages.length === 0 ? harnesses : accounts) ?? [], harness, (id) => setPick({ harness: id, model: '', effort: '' }))]
+                        : []),
+                      accessPicker(access, setAccess),
+                    ]}
                     loadFiles={loadFiles}
                     attachments={attachments}
                     footer={

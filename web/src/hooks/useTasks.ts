@@ -119,8 +119,9 @@ export const useTasks = (archived = false, limit?: number) => {
     // Showing more keeps the rows already there while the longer list loads.
     placeholderData: keepPreviousData,
     staleTime: 30_000,
-    // While a task runs, or its agent is still naming it.
-    refetchInterval: (query) => (query.state.data?.some((t) => t.status === 'RUNNING' || t.naming) ? 4000 : false),
+    // While a task runs, or its agent is still naming it. After a failed load, until the server is back.
+    refetchInterval: (query) =>
+      query.state.data?.some((t) => t.status === 'RUNNING' || t.naming) ? 4000 : query.state.status === 'error' ? 10_000 : false,
   })
 }
 

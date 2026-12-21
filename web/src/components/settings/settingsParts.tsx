@@ -8,6 +8,7 @@ import Segmented from '@/components/ui/Segmented'
 import Spinner from '@/components/ui/Spinner'
 import { fieldClass } from '@/components/ui/classes'
 import { machineLabel, resolveModel, useAgentCatalog, useCredentialSizes, useCredentials, useProviderCatalog, withKeyModels } from '@/hooks/useProviders'
+import SizeTag from '@/components/tasks/SizeTag'
 import {
   useBackgroundImage,
   useRemoveBackground,
@@ -246,7 +247,7 @@ export function TaskDefaults({ settings }: { settings: Settings }) {
                   value={size}
                   onChange={(next) => save({ size: next })}
                   menuWidth="w-48"
-                  options={sizes.map((s) => ({ value: s.id, label: machineLabel(s) }))}
+                  options={sizes.map((s) => ({ value: s.id, label: machineLabel(s), icon: <SizeTag size={s.id} /> }))}
                 />,
               )}
           </>

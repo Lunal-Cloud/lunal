@@ -54,6 +54,35 @@ const stepOf = (tool: string, input: Json): StepBody => {
   }
 }
 
+
+/**
+ * An OpenAI-compatible endpoint the user gave (its base URL in the env), as an
+ * OpenCode provider named "custom", with the models it lists at /models, read
+ * from here: it may be on the user's own network. Null without one.
+ */
+const customProvider = async (env: Record<string, string>): Promise<Json | null> => {
+  const baseURL = env.LUNAL_CUSTOM_BASE_URL?.replace(/\/+$/, '')
+  if (!baseURL) return null
+  const ids = new Set<string>()
+  try {
+    const response = await fetch(`${baseURL}/models`, {
+      headers: { authorization: `Bearer ${env.LUNAL_CUSTOM_API_KEY ?? ''}` },
+      signal: AbortSignal.timeout(8_000),
+    })
+    const listed = response.ok ? ((await response.json()) as { data?: { id?: unknown }[] }).data : undefined
+    for (const model of listed ?? []) if (typeof model.id === 'string' && model.id) ids.add(model.id)
+  } catch {
+    // No list: the model named in Settings, if any.
+  }
+  if (env.LUNAL_CUSTOM_MODEL) ids.add(env.LUNAL_CUSTOM_MODEL)
+  return {
+    npm: '@ai-sdk/openai-compatible',
+    name: 'OpenAI-compatible',
+    options: { baseURL, apiKey: '{env:LUNAL_CUSTOM_API_KEY}' },
+    models: Object.fromEntries([...ids].map((id) => [id, { name: id }])),
+  }
+}
+
 export const opencodeDriver: DriverFactory = (setup) => {
   let proc: Subprocess<'ignore', 'pipe', 'pipe'> | null = null
   let client: OpencodeClient | null = null
@@ -243,11 +272,20 @@ export const opencodeDriver: DriverFactory = (setup) => {
     })()
   }
 
-  const start = () => {
+  const start = async () => launch(await customProvider(setup.env))
+
+  const launch = (provider: Json | null) => {
     const child = Bun.spawn(['opencode', 'serve', '--port', '0', '--hostname', '127.0.0.1'], {
       cwd: setup.cwd,
       // It asks before edits, commands and fetches; in full access the driver says yes to each by itself.
-      env: { ...process.env, ...setup.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { edit: 'ask', bash: 'ask', webfetch: 'ask' } }) },
+      env: {
+        ...process.env,
+        ...setup.env,
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+          permission: { edit: 'ask', bash: 'ask', webfetch: 'ask' },
+          ...(provider && { provider: { custom: provider } }),
+        }),
+      },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',

@@ -167,6 +167,18 @@ export const updateSandboxSettings = async (
   return user
 }
 
+/** Throws when this sandbox key's account can't run Lunal's sandboxes at all, before one is made (Daytona's lower tiers). */
+const preflight = async (provider: SandboxProvider, credential: Parameters<typeof revealCredentials>[0] & { id: string }) => {
+  if (!provider.preflight) return
+  await providerCall({ provider, credentialId: credential.id }, () => provider.preflight!(revealCredentials(credential)))
+}
+
+/** For a new task: the sandbox key's account can run Lunal's sandboxes. */
+export const checkSandboxKey = async (userId: string, credentialId: string) => {
+  const credential = await getCredential(userId, credentialId, 'SANDBOX')
+  await preflight(requireProvider(credential.provider), credential)
+}
+
 export const createSandbox = async (userId: string, input: CreateSandboxRequest) => {
   const credential = await getCredential(userId, input.credentialId, 'SANDBOX')
   const provider = requireProvider(credential.provider)
@@ -174,6 +186,8 @@ export const createSandbox = async (userId: string, input: CreateSandboxRequest)
   if (credential.status === 'INVALID') {
     throw conflict('credential_invalid', `${provider.info.name} rejected this credential. Update the API key first.`)
   }
+
+  await preflight(provider, credential)
 
   const active = await prisma.sandbox.count({ where: { userId, status: { in: [...ACTIVE_STATUSES] } } })
   if (active >= env.MAX_ACTIVE_SANDBOXES_PER_USER) {

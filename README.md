@@ -70,9 +70,9 @@ Start a few tasks, close your laptop, and come back to diffs. Each task runs in 
 
 ## Supported sandbox providers
 
-Any Linux machine that can run a command works. Lunal installs its daemon when a sandbox starts if the image doesn't already have it. These 21 providers are built in:
+Any Linux machine that can run a command works. Lunal installs its daemon when a sandbox starts if the image doesn't already have it. These 22 providers are built in:
 
-Agent37 · Beam · Blaxel · Boat · CodeSandbox · CreateOS · Daytona · Freestyle · Islo · Koyeb · LangSmith Sandboxes · Maritime · Modal · Morph · Northflank · Sprites · Superserve · Tensorlake · Unikraft Cloud · Upstash Box · Vercel Sandbox
+Agent37 · Beam · Blaxel · Boat · CodeSandbox · CreateOS · Daytona · Freestyle · Instabox · Islo · Koyeb · LangSmith Sandboxes · Maritime · Modal · Morph · Northflank · Sprites · Superserve · Tensorlake · Unikraft Cloud · Upstash Box · Vercel Sandbox
 
 An E2B adapter is included but turned off for now. Adding a provider means writing an adapter in `core/src/sandbox/providers/` and listing it in `core/src/sandbox/registry.ts`.
 

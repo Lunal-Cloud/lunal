@@ -73,7 +73,7 @@ export const faq = [
   },
   {
     q: 'Which agents and sandboxes can I use?',
-    a: '21 sandbox providers and 13+ coding agents, including Claude Code, Codex and Gemini. Nearly every other agent works too, through the ACP Registry.',
+    a: '22 sandbox providers and 13+ coding agents, including Claude Code, Codex and Gemini. Nearly every other agent works too, through the ACP Registry.',
   },
   {
     q: 'Do I pay Lunal for my agents and sandboxes?',

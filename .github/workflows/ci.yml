@@ -1,37 +1,187 @@
-# Builds core and web on every push to main and every pull request, the way
-# their deploys do (tsc -b, vite build), so a broken build is caught before a
-# release instead of in it.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main, production]
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect integration changes
+    runs-on: ubuntu-latest
+    outputs:
+      migrations: ${{ steps.paths.outputs.migrations }}
+      sandbox: ${{ steps.paths.outputs.sandbox }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find affected integration jobs
+        id: paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the PR merge commit to its base, or the entire push range.
+          # A missing base (e.g. a new branch) or diff error runs the checks.
+          changed() {
+            if git diff --quiet "$BASE_SHA" HEAD -- "$@"; then
+              echo false
+            else
+              echo true
+            fi
+          }
+
+          workspace=(.npmrc .node-version package.json pnpm-lock.yaml pnpm-workspace.yaml patches .github/workflows/ci.yml)
+          migrations=$(changed "${workspace[@]}" core/package.json core/prisma.config.ts core/prisma)
+          sandbox=$(changed "${workspace[@]}" daemon shared core/sandbox-image .github/scripts/smoke-sandbox.mts .github/workflows/sandbox-image.yml)
+          echo "migrations=$migrations" >> "$GITHUB_OUTPUT"
+          echo "sandbox=$sandbox" >> "$GITHUB_OUTPUT"
+
   build:
+    name: Workspace checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter web... --filter core...
-      - name: Build core
-        # Generating the Prisma client needs no database.
+      - run: pnpm install --frozen-lockfile
+      - name: Build shared
+        run: pnpm --filter @lunal/shared build
+      - name: Build core, web, CLI and landing
         env:
           PRISMA_GENERATE_ONLY: '1'
-        run: pnpm --filter core build
-      - name: Check Vercel sandbox templates
-        run: pnpm --filter core exec node --import tsx --test test/vercel-source.test.mjs
-      - name: Build web
-        run: pnpm --filter web build
+        run: pnpm -r --filter core --filter web --filter lunal-cli --filter landing build
+      - name: Typecheck daemon
+        run: pnpm --filter daemon typecheck
+      - name: Lint web
+        run: pnpm lint
+      - name: Run workspace tests
+        # The core Vitest project includes the Vercel sandbox template cases.
+        run: pnpm test
+
+  migrations:
+    name: Postgres migrations
+    needs: changes
+    if: needs.changes.outputs.migrations == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lunal_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d lunal_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter core...
+      - name: Apply migrations and check schema drift
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/lunal_ci
+        working-directory: core
+        run: |
+          pnpm db:deploy
+          pnpm exec prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+
+  sandbox:
+    name: Sandbox image smoke test
+    needs: changes
+    if: needs.changes.outputs.sandbox == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Compile the Linux x64 daemon
+        run: |
+          pnpm install --frozen-lockfile --filter daemon...
+          pnpm --filter daemon compile:linux-x64
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and load the sandbox image locally
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: core/sandbox-image/Dockerfile
+          platforms: linux/amd64
+          tags: lunal-sandbox:ci
+          load: true
+          push: false
+          cache-from: type=gha
+      - name: Verify daemon startup
+        run: |
+          smoke="$RUNNER_TEMP/lunal-sandbox-smoke.js"
+          bun build .github/scripts/smoke-sandbox.mts --target bun --outfile "$smoke"
+          docker run --rm --network none \
+            --mount "type=bind,source=$smoke,target=/smoke.js,readonly" \
+            lunal-sandbox:ci bun /smoke.js
+
+  required:
+    name: CI required
+    needs: [changes, build, migrations, sandbox]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all applicable jobs passed
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          MIGRATIONS_NEEDED: ${{ needs.changes.outputs.migrations }}
+          MIGRATIONS_RESULT: ${{ needs.migrations.result }}
+          SANDBOX_NEEDED: ${{ needs.changes.outputs.sandbox }}
+          SANDBOX_RESULT: ${{ needs.sandbox.result }}
+        run: |
+          require_result() {
+            if [[ "$2" != "$3" ]]; then
+              echo "::error::$1 ended with '$2', expected '$3'."
+              exit 1
+            fi
+          }
+
+          require_integration() {
+            case "$2" in
+              true) require_result "$1" "$3" success ;;
+              false) require_result "$1" "$3" skipped ;;
+              *) echo "::error::Missing change detection for $1."; exit 1 ;;
+            esac
+          }
+
+          require_result "Change detection" "$CHANGES_RESULT" success
+          require_result "Workspace checks" "$BUILD_RESULT" success
+          require_integration "Postgres migrations" "$MIGRATIONS_NEEDED" "$MIGRATIONS_RESULT"
+          require_integration "Sandbox image smoke test" "$SANDBOX_NEEDED" "$SANDBOX_RESULT"

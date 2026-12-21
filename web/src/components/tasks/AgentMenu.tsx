@@ -89,6 +89,7 @@ export default function AgentMenu({
             label: 'Harness',
             value: currentHarness?.label ?? agent?.name,
             valueIcon: <AgentLogo agent={currentHarness?.agent ?? agent?.id} className="size-3.5" />,
+            searchable: true,
             choices: [
               ...connected.map((h, index) => ({
                 id: h.id,
