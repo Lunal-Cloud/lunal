@@ -40,26 +40,6 @@ const nameFor = (sandboxId: string) => `lunal-${sandboxId.toLowerCase()}`.slice(
 /** Memory for a size: CPU follows from it here (2 GB a core), so 4 GB per CPU means 2 cores per CPU asked. */
 const memoryMb = (size: MachineSize = 'small') => ({ xsmall: 2048, small: 4096, medium: 8192, large: 16384, xlarge: 32768 })[size]
 
-/** Room past a hold's own end before Blaxel kills it, should it hang. */
-const HOLD_MARGIN_S = 60
-const HOLD_EVERY_S = 5
-
-/**
- * What keeps the sandbox up for `seconds`. Blaxel drops one to standby about
- * 15 seconds after the last request, whatever runs in it, unless a process
- * marked keepAlive does. This one waits for its end, or for a newer one: the
- * file names the latest, so a call can move the end later or earlier.
- */
-export const holdCommand = (seconds: number) => {
-  const script = [
-    'hold=/tmp/lunal-awake',
-    'echo $$ > "$hold"',
-    `end=$(( $(date +%s) + ${seconds} ))`,
-    `while [ "$(cat "$hold" 2>/dev/null)" = "$$" ] && [ "$(date +%s)" -lt "$end" ]; do sleep ${HOLD_EVERY_S}; done`,
-  ].join('; ')
-  return `sh -c '${script}'`
-}
-
 const toState = (sandbox: BlaxelSandbox): SandboxState => {
   switch (sandbox.status) {
     case 'DEPLOYED':
@@ -185,14 +165,11 @@ export const blaxelProvider: SandboxProvider = {
       }
     }),
 
-  // The request wakes it if it's in standby; the process it starts keeps it up.
-  keepAwake: (credentials, externalId, timeoutMs) =>
+  // Standby is Blaxel's to decide: any request to the sandbox wakes it and counts as use.
+  keepAwake: (credentials, externalId) =>
     call(async () => {
       const run = await sandboxApi(credentials, externalId)
-      const seconds = Math.ceil(timeoutMs / 1000)
-      await run('POST', '/process', {
-        body: { command: holdCommand(seconds), keepAlive: true, timeout: seconds + HOLD_MARGIN_S, waitForCompletion: false },
-      })
+      await run('GET', '/process')
     }),
 
   destroy: (credentials, externalId) =>
