@@ -1,11 +1,12 @@
 import { getAuth } from '@clerk/express'
 import type { Request } from 'express'
-import { ipKeyGenerator, rateLimit } from 'express-rate-limit'
+import { rateLimit } from 'express-rate-limit'
 
 /*
  * The API's rate limits, in two steps. By address first, before a body is
  * read: loose, as an office or a phone network shares one. Then by account,
- * once the session is known.
+ * once the session is known, still ahead of the body, so a request over its
+ * limit is turned away without its JSON being read.
  *
  * The app polls while an agent works (a task about once a second while its
  * sandbox gets ready, and the thread list), so reads have a budget of their
@@ -27,8 +28,6 @@ export const API_LIMITS = {
 
 const isRead = (req: Request) => req.method === 'GET' || req.method === 'HEAD'
 
-const addressOf = (req: Request) => ipKeyGenerator(req.ip ?? '')
-
 const sessionUser = (req: Request) => {
   const auth = getAuth(req, { acceptsToken: 'session_token' })
   return auth.isAuthenticated ? auth.userId : null
@@ -37,15 +36,19 @@ const sessionUser = (req: Request) => {
 const options = { windowMs: WINDOW_MS, standardHeaders: 'draft-8', legacyHeaders: false } as const
 
 /** By address, ahead of everything else under /api. */
-export const limitByAddress = (limits = API_LIMITS) => rateLimit({ ...options, limit: limits.address, keyGenerator: addressOf })
+export const limitByAddress = (limits = API_LIMITS) => rateLimit({ ...options, limit: limits.address })
 
-/** By account, after Clerk has read the session (`userOf` says whose it is). */
-export const limitByAccount = (limits = API_LIMITS, userOf: (req: Request) => string | null = sessionUser) =>
+/**
+ * After Clerk has read the session (`userOf` says whose it is): by account, or
+ * by address without one. Two limiters, so addresses keep the library's own
+ * key, with its IPv6 and proxy checks.
+ */
+export const limitByAccount = (limits = API_LIMITS, userOf: (req: Request) => string | null = sessionUser) => [
+  rateLimit({ ...options, limit: limits.signedOut, skip: (req) => userOf(req) !== null }),
   rateLimit({
     ...options,
-    limit: (req) => (!userOf(req) ? limits.signedOut : isRead(req) ? limits.reads : limits.writes),
-    keyGenerator: (req) => {
-      const user = userOf(req)
-      return user ? `${isRead(req) ? 'read' : 'write'}:${user}` : `signed-out:${addressOf(req)}`
-    },
-  })
+    limit: (req) => (isRead(req) ? limits.reads : limits.writes),
+    skip: (req) => userOf(req) === null,
+    keyGenerator: (req) => `${isRead(req) ? 'read' : 'write'}:${userOf(req)}`,
+  }),
+]

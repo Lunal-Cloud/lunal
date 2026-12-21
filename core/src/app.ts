@@ -84,7 +84,6 @@ const isPrompt = (req: express.Request) => req.method === 'POST' && /^\/tasks(\/
 app.use(
   '/api',
   limitByAddress(),
-  (req, res, next) => (isFileSave(req) ? fileJson : isPrompt(req) ? promptJson : json)(req, res, next),
   clerkEnabled
     ? clerkMiddleware((req) => ({
         clerkClient: clerk,
@@ -96,6 +95,8 @@ app.use(
         res.status(503).json({ error: { code: 'auth_unavailable', message: 'Sign-in is not configured on this server.' } })
       },
   limitByAccount(),
+  // Bodies last: up to 15 MB of JSON, only read for a request within its limits.
+  (req, res, next) => (isFileSave(req) ? fileJson : isPrompt(req) ? promptJson : json)(req, res, next),
 )
 
 app.use('/api/auth', authRouter)
