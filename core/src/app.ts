@@ -8,6 +8,7 @@ import { clerk } from './lib/clerk.js'
 import { authorizedPartiesFor, isAllowedOrigin } from './lib/origins.js'
 import { adminRoutes } from './admin/index.js'
 import { errorHandler, notFound } from './middleware/error.js'
+import { limitByAccount, limitByAddress } from './middleware/rate-limit.js'
 import { authRouter } from './routes/auth.js'
 import { catalogRouter } from './routes/catalog.js'
 import { credentialsRouter } from './routes/credentials.js'
@@ -82,7 +83,7 @@ const isPrompt = (req: express.Request) => req.method === 'POST' && /^\/tasks(\/
 
 app.use(
   '/api',
-  rateLimit({ windowMs: 15 * 60_000, limit: 300, standardHeaders: 'draft-8', legacyHeaders: false }),
+  limitByAddress(),
   (req, res, next) => (isFileSave(req) ? fileJson : isPrompt(req) ? promptJson : json)(req, res, next),
   clerkEnabled
     ? clerkMiddleware((req) => ({
@@ -94,6 +95,7 @@ app.use(
       (_req: express.Request, res: express.Response) => {
         res.status(503).json({ error: { code: 'auth_unavailable', message: 'Sign-in is not configured on this server.' } })
       },
+  limitByAccount(),
 )
 
 app.use('/api/auth', authRouter)
