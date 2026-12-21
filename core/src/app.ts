@@ -80,6 +80,7 @@ const isFileSave = (req: express.Request) => req.method === 'PUT' && /^\/tasks\/
 // A prompt can carry files (10 MB, as base64).
 const promptJson = express.json({ limit: '15mb' })
 const isPrompt = (req: express.Request) => req.method === 'POST' && /^\/tasks(\/[^/]+\/messages)?\/?$/.test(req.path)
+const readBody: express.RequestHandler = (req, res, next) => (isFileSave(req) ? fileJson : isPrompt(req) ? promptJson : json)(req, res, next)
 
 app.use(
   '/api',
@@ -96,7 +97,7 @@ app.use(
       },
   limitByAccount(),
   // Bodies last: up to 15 MB of JSON, only read for a request within its limits.
-  (req, res, next) => (isFileSave(req) ? fileJson : isPrompt(req) ? promptJson : json)(req, res, next),
+  readBody,
 )
 
 app.use('/api/auth', authRouter)
