@@ -1,5 +1,6 @@
 import { posix } from 'node:path'
 import type { Prisma, Sandbox } from '../generated/prisma/client.js'
+import { toDotenv } from '../lib/dotenv.js'
 import { badRequest, HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { callSandbox } from './daemon-service.js'
@@ -7,12 +8,14 @@ import { splitRepoEnvKey } from './environment-service.js'
 import { BRANCH_PATTERN, getRepoAccess, type RepoAccess, type RepoRef } from './github-service.js'
 import { getSandbox } from './sandbox-service.js'
 
+export { toDotenv }
+
 /*
- * Repos in a sandbox, cloned by its daemon.
+- Repos in a sandbox, cloned by its daemon.
  *
- * Git auth: the repo-scoped installation token goes in as an env var of the
- * one command and is sent as an HTTP header, so it's never written to
- * .git/config, the remote URL, or anything the agent can read later.
+- Git auth: the repo-scoped installation token goes in as an env var of the
+- one command and is sent as an HTTP header, so it's never written to
+- .git/config, the remote URL, or anything the agent can read later.
  */
 
 export const GIT_AUTH = `git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $GIT_AUTH"`
@@ -95,9 +98,9 @@ export const workBranchName = (prefix: string | null, message: string | undefine
 }
 
 /**
- * Gets each repo into the sandbox on a fresh work branch from its base: a
- * clone, or where one is there already, the latest base checked out over it.
- * Records the repos on the sandbox.
+- Gets each repo into the sandbox on a fresh work branch from its base: a
+- clone, or where one is there already, the latest base checked out over it.
+- Records the repos on the sandbox.
  */
 export const prepareRepos = async (
   userId: string,
@@ -157,26 +160,11 @@ export const prepareRepos = async (
 }
 
 /**
- * Variables as a .env file, read back exactly by dotenv: plain when safe; else
- * in a quote the value doesn't contain (dotenv keeps those as they are); a
- * line break as \\n in double quotes, which dotenv turns back into one.
- */
-export const toDotenv = (vars: Record<string, string>) =>
-  Object.entries(vars)
-    .map(([name, value]) => {
-      if (!/[\s#"'`]/.test(value) && value) return `${name}=${value}\n`
-      if (value.includes('\n')) return `${name}="${value.replaceAll('\n', '\\n')}"\n`
-      const mark = ["'", '"', '`'].find((q) => !value.includes(q)) ?? '"'
-      return `${name}=${mark}${value}${mark}\n`
-    })
-    .join('')
-
-/**
- * Writes each repo's own variables to their files in its folder: the .env at
- * its root, or another path ("owner/name#core/.env"). Readable by their owner
- * only. Git never sees them: each is excluded, or, where the repo tracks that
- * file, local changes to it are ignored, so it can't be committed. The
- * content goes in the command's environment, not its text.
+- Writes each repo's own variables to their files in its folder: the .env at
+- its root, or another path ("owner/name#core/.env"). Readable by their owner
+- only. Git never sees them: each is excluded, or, where the repo tracks that
+- file, local changes to it are ignored, so it can't be committed. The
+- content goes in the command's environment, not its text.
  */
 export const writeRepoEnvFiles = async (
   userId: string,
