@@ -5,7 +5,7 @@ import { rateLimit } from 'express-rate-limit'
 import helmet from 'helmet'
 import { clerkEnabled, env } from './config/env.js'
 import { clerk } from './lib/clerk.js'
-import { authorizedPartiesFor, isAllowedOrigin } from './lib/origins.js'
+import { clerkPartiesFor, isAllowedOrigin } from './lib/origins.js'
 import { adminRoutes } from './admin/index.js'
 import { errorHandler, notFound } from './middleware/error.js'
 import { authRouter } from './routes/auth.js'
@@ -87,8 +87,9 @@ app.use(
   clerkEnabled
     ? clerkMiddleware((req) => ({
         clerkClient: clerk,
-        // Rejects tokens minted for any other origin (the `azp` claim).
-        authorizedParties: authorizedPartiesFor(req.headers.origin),
+        // Rejects tokens minted for any other origin (the `azp` claim). Native
+        // apps send no Origin: requireAuth checks their claim instead.
+        authorizedParties: clerkPartiesFor(req.headers.origin),
       }))
     : // No Clerk keys: everything past this point needs a session, so say so plainly.
       (_req: express.Request, res: express.Response) => {

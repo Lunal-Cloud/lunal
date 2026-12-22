@@ -20,8 +20,8 @@ describe('xdotoolArgs', () => {
   })
 })
 
-test('a welcome from an older core has no desktopStart', () => {
+test('a welcome from an older core has no desktopStart or previewLinks', () => {
   const welcome = { type: 'welcome', sandboxId: 'box', heartbeatMs: 15_000 }
-  expect(parseCoreMessage(JSON.stringify(welcome))).toMatchObject({ desktopStart: false })
-  expect(parseCoreMessage(JSON.stringify({ ...welcome, desktopStart: true }))).toMatchObject({ desktopStart: true })
+  expect(parseCoreMessage(JSON.stringify(welcome))).toMatchObject({ desktopStart: false, previewLinks: false })
+  expect(parseCoreMessage(JSON.stringify({ ...welcome, desktopStart: true, previewLinks: true }))).toMatchObject({ desktopStart: true, previewLinks: true })
 })

@@ -193,7 +193,7 @@ const greet = async (socket: WebSocket, token: string, protocol: number, version
   }
   connections.set(sandboxId, connection)
   previous?.socket.close(CloseCode.Replaced, 'another daemon connected')
-  send(socket, { type: 'welcome', sandboxId, heartbeatMs: HEARTBEAT_MS, binaryTerminal: true, desktopStart: true })
+  send(socket, { type: 'welcome', sandboxId, heartbeatMs: HEARTBEAT_MS, binaryTerminal: true, desktopStart: true, previewLinks: true })
   console.log('[daemon] connected', sandboxId, `v${version}`)
   bus.emit(`connect:${sandboxId}`)
   return connection

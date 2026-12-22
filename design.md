@@ -2,6 +2,8 @@
 
 How Lunal looks and behaves: the rules the app follows, its tokens, and its recurring patterns.
 
+The iOS and Android app follows the same system, adapted for touch: see section 5.
+
 ---
 
 ## 0. Lunal's own rules
@@ -23,10 +25,15 @@ What the app actually does. Where these differ from the general notes below, **t
 - The account menu (the user row) has Settings, then **Appearance ›**, a side list of two rows, **Mode ›** and **Theme ›**, each showing its current value and opening its own side list: Light, Dark, System; and every color theme, with a small two-tone dot. A check marks the current one, and picking keeps the menu open. Then Support › (headset icon), then Sign out.
 - Beside the account row, at the sidebar's foot (main and settings sidebars), a ghost **Feedback** icon button (chat bubble) opens a small menu upward: Send feedback (chat bubble) and Report a bug (bug). Each opens a dialog with one textarea, Cancel and Send (⌘Enter sends); a toast thanks you and it's saved server-side with the page it came from.
 - While onboarding isn't finished (and isn't open), the sidebar's foot shows a **Finish onboarding** card above Get Self-host: `bg-surface`, 10px corners, `shadow-card` (stronger on hover), padded 12px; "Finish onboarding" (13px medium) with "2 of 5" faint on the right, then each step on its own line (12.5px, 8px apart): a 16px soft-green check once done (faint text), else an empty ringed circle (the next step medium, the rest muted). The whole card opens onboarding. 
+- **How the main sidebar lists threads** is a choice in Settings → Appearance → **Sidebar** (Threads: List or By environment, `lib/sidebarThreads.ts`, kept in the browser), picked from two tiles like Mode's (3:2, two across in 300px, a 1.5px `--brand` ring on the chosen one), each a miniature sidebar in the current theme: bars for titles, a gray and a brand dot for the logos, and the page's edge at the right. Beside tiles (here and Mode), a row's name and line sit at the top left, not centered. **List** is the default and is what the next points describe; By environment has its own below.
 - The main sidebar's list is **Threads** (not Tasks), with no count beside group headings. The list starts 8px under the page links. Group headings (Pinned, Threads; running threads sit in Threads by recency with their spinner, no In progress group) keep their normal case (not uppercase): 12.5px, semibold, `text-fg-muted` (not full color), so they read as headings and not as rows. It loads 20 at a time: scrolling to the end adds 20 more, with a 16px spinner (`fg-subtle`) centered under the last row meanwhile; if that fails, "Couldn't load more" and a small **Refresh** button take its place on the same line and the threads stay. **Archived** shows after the last thread, once all are loaded. While the list scrolls, each group's heading (with Threads' search and + buttons) **stays at the top** (sticky, `bg-sidebar`) and only the rows move under it; rows fade out for 24px just under the heading (about half a row, so a row going under it never looks sliced) (a `bg-sidebar` to transparent gradient), as they do at the list's bottom edge, but only once the list is scrolled (nothing above, no fade). Pinned and in-progress threads always show.
 - **While threads load**, the **Threads** heading with its search and + buttons shows at once, and only the rows below it wait: seven placeholder rows shaped like thread rows (a 10px title bar of varied width with a small age bar at the right, then a thinner, shorter bar for the line under it), `bg-wash-strong` / `bg-wash`, pulsing together.
 - **No threads yet:** under the Threads heading, centered: a chat icon in `fg-subtle` (no tile behind it), then "No threads yet" (13px medium, `fg-muted`) and "Start one with New task" (12.5px, `fg-faint`).
 - **Threads that couldn't load:** same place and look, with the Threads heading and its buttons kept: the error icon, "Couldn't load threads", the server's message (or "Couldn't reach the server. Check your connection.") and a small **Refresh** button (reload icon, a spinner while it loads). It also retries by itself every 10 seconds, the note staying put meanwhile. Only when there's nothing to show: a refresh that fails keeps the threads already listed.
+- **By environment:** the same **Threads** and **Pinned** headings (and buttons, empty note and error), with threads under a row for their environment. Every environment has a row, even with no threads, **sorted by name** so rows keep their place; threads without one go under their repo (GitHub mark), after the environments. It loads 200 threads at a time.
+- **Environment rows** are 32px: a 16px layers icon, the name (13.5px medium), and at the far right a 14px chevron on hover (always on touch), turned down when open; no buttons. A click opens or shuts it, remembered in this browser; until then it's open if it has threads. Open, it shows its 3 newest threads plus any running, then **Show more** (10 more each time), plain text centered in the sidebar (12.5px medium `fg-muted`, full color on hover, never a background, a 12px down chevron after it), or "No threads yet" ("No recent threads" while older ones aren't loaded; opening it loads them). Shut, it shows only the thread you're on, and a spinner after the name while a hidden one runs.
+- **A thread under its environment is one line** (32px): the title, lined up with the environment's name (its spinner, while running, sits under the environment's icon), then at the right the **sandbox provider's logo** and the **agent's** (14px, 10px gap, as on two-line rows), and the age (or options on hover) at the far right, in its own column so the logos line up. Pinned and archived rows stay two lines. While loading, seven 32px placeholder rows: environments (an icon square and a bar, `bg-wash-strong`) with threads indented under them (a `bg-wash` bar).
+- **Resizing the main sidebar** (and settings', the same column): drag its right edge (a 1px line shows on hover, drag and focus), use the arrow keys on it (24px a press), or double-click to go back to 256px. From 220px to 480px, never over 40% of the window; kept in the browser. It follows at once, with no animation; only opening and closing slides. Phones' drawer keeps its own width.
 - The main sidebar's **New task** row shows its shortcut on the right as plain faint text ("⌘⇧O", 12px `fg-faint`), no keycaps.
 - At the top of the main sidebar's pages (above New task, 10px below it) is a **Search** field that opens the command palette (⌘K): 32px, 6px corners, `bg-wash` with a hairline (like the settings sidebar's search), a search icon, "Search" in `fg-subtle`, and "⌘K" on the right as plain faint text (no keycaps); `bg-wash-strong` on hover. It's a button, not an input.
 - **Thread search** is the command palette scoped to threads: a 24px ghost search icon button at the right of the **Threads** heading (and ⌘⇧K) opens it with a **Threads** chip before the field (× or Backspace in the empty field widens it to everything), followed by a + button that goes to the new task page (⌘⇧O in its tooltip).
@@ -101,6 +108,7 @@ What the app actually does. Where these differ from the general notes below, **t
 
 **Settings pages**
 - A page header's action ("New environment", a small primary button) sits on the right, level with the bottom of the title and description, like a section's actions. Each environment row shows its name, its repos, and on the right, faint, what else it has ("Scripts · 12 variables").
+- **Search over a list** (`components/ui/SearchField.tsx`): Environments, Agents, Sandboxes → Providers and GitHub's Repositories have a 36px search field 8px above their card, with the search icon, "Search agents" and so on, and the number of matches on the right. Escape clears it. Environments match by name, repo or branch; agents and providers by name or a key's label. With no matches, one centered muted line takes the card's place ("No agents match.").
 - The settings sidebar lists: General, Appearance, Environments, then Connections (Agents, Sandboxes, Integrations). Icons: Environments are layers (a stack of setup), Sandboxes a cube (the container), Agents a bot; Environments use layers everywhere (pickers, list rows, page headers). Environments, Agents and Sandboxes are also in the main sidebar, under New task (`/environments`, `/agents`, `/sandboxes`). Both use the same pages, and links stay on whichever side you came from (`useEnvironmentsBase`).
 - Lists of things you open (environments, integrations) are one plain card (`cardClass`) with rows: an icon tile on `bg-wash`, a name and a line, the state, and a chevron.
 
@@ -108,18 +116,20 @@ What the app actually does. Where these differ from the general notes below, **t
 - Built like the GitHub page: a "‹ Environments" back link, a header with an icon tile on `bg-wash`, then `SettingsSection`s, each with one `rowsClass` card. No trays or panels.
 - Saved keys can be seen: a key's ⋯ menu has **Show key**, a dialog with each saved field under its label, in a monospace box on `bg-wash` with a copy button.
 - Lists you add to (repos, variables) are compact rows (32px fields) on one card with no lines between them. Their actions sit by the section title (**Add …**, and **Raw Editor** for variables: secondary, small); a toolbar between title and card holds only view controls (Show, search, show-all); the rest is in a ⋯ menu per row. Every field on a form page is the small 32px size.
-- No Saved machine section (snapshots of a set-up sandbox aren't built yet). Delete sits bottom left (red text on a soft red fill, a little stronger on hover, like every `danger-ghost` button) and Save bottom right, below the last card.
+- No Saved machine section (snapshots of a set-up sandbox aren't built yet). Delete sits bottom left, below the last card (red text on a soft red fill, a little stronger on hover, like every `danger-ghost` button). A new environment's **Create environment** is bottom right.
+- **Unsaved changes** (`SaveBar`; an environment's page, Settings → General, and Sandboxes): there's no Save button until something differs from what's saved. Then a bar floats in at the page's bottom, centered over the content (up to 448px, 14px corners, `bg-surface`, popover shadow): "Unsaved changes", a ghost **Discard**, a primary **Save changes**. It goes once saved, discarded or put back, and the browser asks before closing the tab while it's there. Use it for any page whose settings are saved. What applies the moment you pick it has none (Appearance, Keyboard), nor do dialogs (their own button) or the file editor (Revert and Save in its header, so no code is covered).
 - An environment's **Repositories**: each row is the repo (a small field select, GitHub mark) and beside it a 176px **branch** select (mono, branch icon) listing the repo's real branches from GitHub, its default first and marked "default"; then × when there's more than one repo (red text on a soft red on hover). The default branch is stored as "use the default", so it follows the repo.
-- An environment's **Scripts**: setup, then update, each marked "(optional)" in faint text. They run when a task's sandbox starts, after the repos and their .env files: the environment's first (in the repo, or the folder holding several), then for each repo its own at `./` and in its folders (A to Z), each inside that folder; bash with the variables set and `CI=1`, no input. The task shows "Running furlo/core's setup script" meanwhile. A failure stops the task with the exit code and the end of the output; a script still going after 20 min (setup) or 5 (update) is stopped with a note that servers don't belong there. A marker in the sandbox, named for the scripts and variables, skips them next time until one changes. A **For** select (a small field, 256px) picks whose scripts the two boxes edit, in plain words for anyone: **Whole environment** ("all repos"), then each repo ("whole repo") and its folders as `furlo › core` ("folder"), with "· has scripts" where they have some; **Add folder…** at its foot opens a small dialog (the repository, then the **Path** from its root, "apps/web"; empty for the whole repo). No `./` or path syntax in the UI. With one repo, its name stands for the environment's own. Empty boxes show an example (with several repos, a `cd` into each).
+- An environment's **Scripts**: setup, then update, each marked "(optional)" in faint text. They run when a task's sandbox starts, after the repos and their .env files: the environment's first (in the repo, or the folder holding several), then for each repo its own at `./` and in its folders (A to Z), each inside that folder; bash with the variables set and `CI=1`, no input. The task shows "Running furlo/core's setup script" meanwhile. A failure stops the task with the exit code and the end of the output; a script still going after 20 min (setup) or 5 (update) is stopped with a note that servers don't belong there. A marker in the sandbox, named for the scripts, skips them next time until one changes (a changed variable doesn't run them again). A **For** select (a small field, 256px) picks whose scripts the two boxes edit, in plain words for anyone: **Whole environment** ("all repos"), then each repo ("whole repo") and its folders as `furlo › core` ("folder"), with "· has scripts" where they have some; **Add folder…** at its foot opens a small dialog (the repository, then the **Path** from its root, "apps/web"; empty for the whole repo). No `./` or path syntax in the UI. With one repo, its name stands for the environment's own. Empty boxes show an example (with several repos, a `cd` into each).
 - A third box, **Start script** (2 rows, example `pnpm dev`), for dev servers: it may keep running. It runs in a terminal tab of its own each time the task's sandbox starts (new, restored or woken without its processes), after setup and update, and waits for dependencies still installing. Closing its tab leaves it closed until the sandbox starts again.
 - When a sandbox is saved and replaced, its terminals come back in the new one with the same tabs: the old output above a dim "Your sandbox was saved and started again" line, in the same folder. The command that was running is run again if it's a server or watcher (dev, serve, start, preview, watch…), and otherwise typed at the prompt for you to press Enter (never auto-run when it could deploy, push, migrate or delete). The terminal panel also opens tabs for shells the sandbox has that it doesn't (start scripts, ones opened on another device).
 - A terminal that isn't connected shows only a spinner in its middle: no bar, no text, no Reconnect button. It reconnects by itself (at once, then backing off to 10s), and right away when its tab is opened; a shell that exited is replaced by a new one.
 - A sandbox Lunal saved and removed while idle (Modal, Beam, Northflank) comes back when the task is used, not only on a message: opening the file tree, git, a file, search, the desktop or a preview brings it back, showing their usual loading state meanwhile (core answers "waking" and they ask again every 3s). The terminal brings it back only if you clicked or typed on the page in the last 2 minutes, so a terminal left open doesn't keep waking it. Just opening a task or reading its chat never wakes anything.
-- **Environment variables, built for hundreds:** one list of every variable, like Vercel. A toolbar: a **Show** select (a small 32px field, 208px: All variables, Shared, then every file `furlo/.env`, `furlo/core/.env`… with counts, mono for files; **New env file…** at its foot), a search by name and a show-all eye; **Raw Editor** and **Add variable** sit by the section title. Under it one card. Showing all, rows are grouped by place under 32px headings (globe for Shared with "· every repo", a file icon and the mono path for a file, its count, a **+** on the right to add there), with a hairline between groups; filtered, it's one plain group. Rows: NAME, the masked value, an eye, and a ⋯ menu (**Move to** each other place, then **Remove**). Empty: a 40px tile with `{}` (or a search glass) on `bg-wash`, "No variables yet" / "No matches" and a muted line. Shared variables are set on the whole sandbox; a file's are written at that path in its repo (owner-only, kept out of git). A file goes away with its last variable. **New env file** is a small dialog: the repository (a field-style select) and the path in it (`core/.env`), with Create.
+- **Environment variables, built for hundreds:** one list of every variable, like Vercel. A toolbar: a **Show** select (a small 32px field, 208px: All variables, Shared, then every file `furlo/.env`, `furlo/core/.env`… with counts, mono for files; **New env file…** at its foot), a search by name and a show-all eye; **Raw Editor** and **Add variable** sit by the section title. Under it one card. Showing all, rows are grouped by place under 32px headings (globe for Shared with "· every repo", a file icon and the mono path for a file, its count, a **+** on the right to add there), with a hairline between groups; filtered, it's one plain group. Rows: NAME, the masked value, an eye, and a ⋯ menu (**Move to** each other place, then **Remove**). Empty: a 40px tile with `{}` (or a search glass) on `bg-wash`, "No variables yet" / "No matches" and a muted line. Shared variables are set on the whole sandbox; a file's are written at that path in its repo (owner-only, kept out of git). A file goes away with its last variable. A change reaches running sandboxes with the task's next message: only the files that changed, and in them only the variables that changed. Changed shared ones go to the agent and new terminals; a removed one is empty there. Dev servers already running need a restart. **New env file** is a small dialog: the repository (a field-style select) and the path in it (`core/.env`), with Create.
 - The **Raw Editor** edits what the Show chip shows: one place's `NAME=value` lines, or, for All, shared ones at the top and each file under a `# owner/name/core/.env` heading. A monospace area, a count under it, **Add from file** bottom left, **Update variables**. Comments, `export`, quotes and multi-line quoted values are read like dotenv.
 
 **Tabs inside a settings page**
-- A page with two kinds of thing gets a segmented toggle under its header (track style, `role="tablist"`), with the chosen tab kept in the URL (`?tab=…`). Content starts 24px below the toggle. For example, Sandboxes has Providers (the connectors) and Settings (running sandboxes, then when idle).
+- A page with two kinds of thing gets a segmented toggle under its header (track style, `role="tablist"`), with the chosen tab kept in the URL (`?tab=…`). Content starts 24px below the toggle. For example, Sandboxes has Providers (the connectors) and Settings (your sandboxes, then when idle).
+- **Your sandboxes** (Sandboxes → Settings): one row each, running first, then paused. The provider's mark tile, the task's title (a link to it; "No task" in muted), then a line: a state dot, "Running · Modal · used 3h ago" (the key's label too when its provider has several) and the provider's id, faint mono, hidden on a phone. A normal (secondary) **Terminate** with the trash icon on the right, red on hover, with a confirm. The header counts them ("5 running, 5 paused") and has a refresh button. While the page is open the list asks the providers every 30 seconds, and on coming back to it: one deleted or paused in a provider's own dashboard changes here too.
 - Sandboxes › Settings › **Delete when unused** says what happens to the work. With R2 set up: files, changes and the agent's conversation are saved first and come back with the next message, and dependencies are installed again. Without it: unpushed changes are lost. A task coming back from a save shows the phase **Restoring your work** where a new one shows Cloning. **Pause when idle** says, with R2 set up, that on providers that can't pause the work is saved and the sandbox shut down instead, and the next message brings it back. No note about which connected providers can't pause.
 - Settings → General → **New tasks** sets what tasks start with: Harness, Model, Effort, then **Sandbox** (the provider key) and **Machine size** (only the sizes that key's account can run; 1 CPU / 4 GB unless changed). The new task page starts with these. What you pick in the task box (harness, model, effort, sandbox, size) stays for that browser tab, across pages and reloads; a new tab starts from the settings again.
 - The new task page's **Size** menu lists every size, each led by its short name (XS, S, M, L, XL: 11px semibold muted, in a fixed 20px column so the specs line up; also in Settings' Machine size), with no prices (providers' rates went stale and half had none). Sizes above the account's limit are locked with a chip: "Plan max …" where the provider's API tells us the limit (Daytona, Vercel, Unikraft, LangSmith, Instabox), "Not on your plan" for a size the provider lists as not allowed (Instabox's free plan allows only 4 CPU / 8 GB, so that one is picked), and "Over your account limit" once a provider has turned a size down for that key (it and bigger ones lock for 7 days, or until the key changes). Where the provider's template fixes the size, that one machine is first and checked, then the other sizes, disabled, each with a lock chip "<Provider>: needs a template at this size" (the menu is a little wider for it).
@@ -129,12 +139,15 @@ What the app actually does. Where these differ from the general notes below, **t
 - **Unsent draft**: what's typed on the new task page is kept in the browser (with its environment; not attached files) until it's sent, and comes back in the box. It isn't listed in the sidebar.
 - **Branch under the chat box:** in the message box's dark tray (`bg-tray`, the composer's `tray` slot), under the box on the left, a quiet chip per repo (branch icon, mono 12.5px, the repo's short name first when there are several) shows the branch the sandbox is on. It opens a menu (searchable past 8): local branches, then ones only on GitHub ("on GitHub"; picking one checks it out as a local branch tracking it), then **New branch…** (from the current one). Switching or creating shows the new branch at once (optimistic) and goes back if git refuses. While the agent works it's plain faint text and can't change. It shows once the repo is cloned. The tray's right end holds the **access** chip (Full access…, moved out of the box's footer) then the **Usage** gauge (icon only, its card opening upward), which used to float beside the composer. The new task page matches: the **environment** chip sits above the box on the page itself (left, no dark tray behind it; a blurred `bg-background/40` backdrop behind just the chip so it reads over the dots or a picture); beside it, the same way, an **OS** chip (Tux, "Linux"; its menu (w-56) rows each have their mark (Tux, Apple, Windows): macOS and Windows are enabled where the chosen sandbox provider runs them (Instabox), and hovering or focusing one shows a detail card beside the menu (240px, `bg-surface`, `shadow-popover`, 12px muted lines under a medium "macOS on Instabox" title: plan, price, one size) — on the side with room, level with the row; elsewhere they're disabled with a faint "Not on <provider>", and where the key's plan doesn't run them (Instabox's free plan, read from its account) they're disabled with "Needs Pro plan", the detail card still showing what Pro gets. ChipSelect options take a `detail` for such a card; switching to a provider without the OS shows Linux again. On Windows the Size menu locks the sizes it doesn't come in ("Not on Windows"); a Mac has one row, "Mac, 24 GB"; the tray under the box has the **branch** the task starts from on the left (mono, its repo's branches with "default" marked; the environment's unless another is picked, sent as the task's branch for its first repo), then access and Usage on the right (no Usage at the page's top right).
 - **Where tasks work:** by default the agent works on each repo's **base branch itself** (cloned, no extra branch) and Push goes straight to it. An environment's **Branches** section (after Repositories) has one row, **Work on**, a small segmented control: **Base branch** (default) or **Own branch** (a branch per task off the base, named as below; merge with a PR); its description says what the choice means. Tasks without an environment work on the base branch.
-- Settings → General → **Branches** (only used by environments set to Own branch): one row, **Branch prefix** (a 144px mono field, saved on blur or Enter), with a live example ("lunal/add-search-a1b2c3"). Work branches are the prefix, up to 40 characters of the task's first message as words, and six characters of the sandbox's id. "t3" and "t3/" both give "t3/…"; empty means no prefix.
+- Settings → General → **Branches** (only used by environments set to Own branch): one row, **Branch prefix** (a 144px mono field), with a live example ("lunal/add-search-a1b2c3"). Work branches are the prefix, up to 40 characters of the task's first message as words, and six characters of the sandbox's id. "t3" and "t3/" both give "t3/…"; empty means no prefix.
 - The composer's bottom row starts with a ghost **+** (`IconAdd`), styled like the footer chips: 28px, `rounded-lg`, `text-fg-muted`, `bg-wash` on hover or while open; everything on that row (+, chips, Send/Stop) is 28px tall. It opens a menu upward with one row, **Upload from device** (`IconUpload`), which picks any files. Pasting a picture (when the clipboard has no text) and dropping files also attach them; a drag over the box gives it the focus shadow. Picked files sit above the text: pictures as 56px rounded-[10px] thumbnails, other files as a `bg-wash` chip (icon tile, name in 13px 500, size in faint 11.5px); a round × shows on hover or focus. Sent files show under the user's bubble as the same chips. Limits: 10 files, 5 MB each, 10 MB together (a toast says which didn't fit).
-- **A new chat tab is ready at once.** It opens empty (no placeholder text in the conversation), with the composer and its Harness / Model / Effort picks usable straight away. A prompt sent before the server has made the tab shows in the conversation at once, and goes once the tab is made.
+- **A new chat tab is ready at once.** It opens with just the picked agent's logo (80px, its own colors) in the middle of the empty conversation, no text; picking another harness swaps it with a short fade, and the first message takes its place. It has the composer and its Harness / Model / Effort picks usable straight away. A prompt sent before the server has made the tab shows in the conversation at once, and goes once the tab is made.
 - While the agent works, the task's composer still takes typing (placeholder "The agent is working. Send a message to steer it…"). The round button is Stop while the box is empty and Send once something's typed: a message sent then **steers** the run. There's no queue: the agent takes it in at its next step, and it stays one reply. An agent that can't steer (Gemini, Kimi…) has its turn stopped and starts the next one with the message at once, still the same reply; what the stopped turn left running shows as stopped. It shows as the user's bubble inside the reply, where the agent took it in: right-aligned, the user bubble's look a size down (14px/22px, `px-3.5 py-2`, `bg-brand/10`, brand hairline, `rounded-[14px] rounded-br-md`), its files above it as small thumbnails or chips. Until the agent has it, a faint 12px note sits under it: "Sending…" while it goes, "Goes to the agent once it starts" while the sandbox is still being readied, "Waiting for the agent to take it in" once it's there; one that never got in reads "Didn’t reach the agent". Messages that didn't reach the agent before the chat stopped go back in the box, with a toast. When the reply finishes and its work folds away, these bubbles stay out of the fold, above the answer.
 - **Stop** acts at once: the reply ends and Send comes back before the server answers, and the server ends the run there and then (also while the sandbox is still being set up, when the agent then never starts).
-- **The agent can use your terminals and the desktop** (every agent; an ACP Registry agent that takes no MCP servers runs without them): it reads and types in the terminal tabs you have open, and starts, looks at, clicks and types on the same desktop the Desktop view shows. Each is a step row in words, not the tool's name: "Read your terminal", "Typed in your terminal" with the text, "Clicked on the desktop" with the point; terminal ones have the console icon, desktop ones the click icon. When access asks first, looking never asks (listing or reading terminals, screenshots); typing, keys, clicks, opening pages and starting the desktop do, and the request shows exactly what it will type or press.
+- **A task opens as it was left**, after switching tasks, a refresh, in a new tab or on another device: its view (chat, editor, browser, desktop), chat, open files, browser pages, terminals and sidebar. It's saved with the task (`web/src/lib/taskLayout.ts`). A page loads when it's first shown, not all at once; one that can't says "Couldn't open localhost:3000" with **Try again**. The desktop reconnects only if it was on and the sandbox is running. Terminals that come back don't take the keyboard. Below lg the sidebar starts shut. Unsaved edits and unsent messages aren't kept.
+- **One window shows a terminal at a time**, the newest. The other says "This terminal is open in another window" over it, with **Use it here**.
+- **The agent can use your terminals and the desktop** (every agent; an ACP Registry agent that takes no MCP servers runs without them): it reads and types in the terminal tabs you have open, and starts, looks at, clicks and types on the same desktop the Desktop view shows. It can also get a public link to a port ("Got a public link", globe icon), which never asks. Each is a step row in words, not the tool's name: "Read your terminal", "Typed in your terminal" with the text, "Clicked on the desktop" with the point; terminal ones have the console icon, desktop ones the click icon. When access asks first, looking never asks (listing or reading terminals, screenshots); typing, keys, clicks, opening pages and starting the desktop do, and the request shows exactly what it will type or press.
+- **Expo's QR code works on a phone** as it's printed: in every terminal and agent, Lunal sets `EXPO_PACKAGER_PROXY_URL` to the sandbox's public preview link for port 8081. An environment's own value wins.
 - **Links to a server in the sandbox** (`http://localhost:4321`, `127.0.0.1`, `0.0.0.0`) open in the task's in-app browser, whether clicked in an agent reply or in a terminal: in a normal tab they'd point at your own machine. Terminal links underline on hover; any other link opens in a new tab.
 
 **Integrations**
@@ -143,7 +156,6 @@ What the app actually does. Where these differ from the general notes below, **t
 - Status chips: green with a check for good states, gray (`wash-strong`) for neutral ones, never the dark tray.
 
 **Keys and usage** (Agents, Sandboxes)
-- A connector not yet run against a real account shows a small gray **Beta** chip after its name (`wash-strong`, like the plan chip).
 - A machine size with no list price shows no price, not $0.00.
 - An agent key's **usage keeps itself current**: read when the key is added or replaced, again in the background whenever it's over 5 minutes old and the keys are listed, and the page picks new numbers up every minute and on coming back to the tab. No refresh button needed (the one in the row still forces it).
 - A connector's keys sit in one hairline-edged box under its name, one key per row, with hairlines between rows (no wash behind the row). Each row shows: a status dot, the label, `••••hint`, and the plan as a small `wash-strong` chip ("Free plan"). On the right: "Usage as of 5m ago", a refresh button (checks the key and its usage), then the ⋯ menu.
@@ -467,3 +479,232 @@ A token block in this style, written for our Tailwind setup (`web/src/index.css`
 - One easing curve; 140–260ms; blur-in for swaps, a gliding highlight for selection, self-drawing checks.
 - Focus-visible 2px blue outline with 2px offset; real elements and keyboard support.
 - A dark variant for every color.
+
+---
+
+## 5. The mobile app (iOS and Android)
+
+How the mobile app (`mobile/`, Expo and React Native) looks and behaves. It's the same brand as the web app (calm, neutral, grayscale, color only for meaning), but it behaves like a native app: native navigation and sheets, touch instead of hover, safe areas, the keyboard, haptics and Dynamic Type. **In the mobile app, this section wins** over the rest of this file where they differ. Where it says nothing, follow the rest of this file: a feature shows the same information on both, adapted to touch.
+
+Section 0's **Phones and touch** is about the web app in a phone's browser; this section is the native app.
+
+Tokens live in `mobile/src/lib/theme.ts` (`useColors()`). Shared pieces live in `mobile/src/components/`.
+
+### 5.1 Rules
+
+**Native first**
+- **Use the platform's own building blocks** before drawing our own: the native stack (Expo Router `Stack`), the drawer (`expo-router/drawer`), sheets (`presentation: 'formSheet'` with detents), context menus, the system share sheet, pull to refresh and swipe back. They come with the right gestures, accessibility, haptics and Liquid Glass for free.
+- **iOS and Android each look like themselves** where the system draws something (navigation bar, sheets, alerts, action sheets, switches, date pickers). Everything we draw ourselves (buttons, fields, cards, rows, chips) looks like Lunal on both.
+- **Icons:** SF Symbols on iOS, Material Symbols on Android and web, both through `expo-symbols` and our `Icon`: `<Icon ios="square.and.pencil" md="edit_square" color={c.fgMuted} />` (`mobile/src/components/Icon.tsx`). Check a Material name exists before using it; a wrong one draws nothing. Brand marks (Google, GitHub, agents, sandbox providers) are SVGs drawn with `react-native-svg` in their brand colors, like on web: see `mobile/src/components/BrandIcons.tsx`. Black-and-white marks (GitHub, Vercel…) take the text color.
+- **Liquid Glass (iOS 26+) is the one exception to web's "no backdrop blur".** Use it where the system puts it (navigation bar, sheets, toolbars) and for floating controls over content (a floating composer, a "back to the latest" button), through `GlassView` from `expo-glass-effect`. Never on cards, rows or whole screens. Check `isGlassEffectAPIAvailable()` before rendering it. When it isn't there (Android, older iOS) or **Reduce Transparency** is on (`AccessibilityInfo.isReduceTransparencyEnabled()`), fall back to a solid `surface` with a hairline and the popover shadow. Don't fade a `GlassView` or its parents below opacity 1: fade a wrapper and switch `glassEffectStyle` to `'none'`.
+
+**Keep it simple** (as on web)
+- **No tray + card, no near-black fills behind controls.** Plain cards on the screen, with the section title above the card.
+- **Settings groups are cards.** One group of rows per card: `surface`, 12px corners, a hairline edge. Rows inside are divided by hairlines and padded 16px. A row is a title and description on the left, the control on the right. A row that opens something ends with a chevron.
+- **Soft fills are washes** (`wash`, `washStrong`): chips, code, tracks, skeletons, pressed rows. Never a dark block.
+- **Brand color means "yours / chosen"**: your own chat messages, the chosen tile, brand buttons. `accent` / `info` for links.
+- **Nothing changes size when pressed or chosen.** A chosen row gets `washStrong` and `foreground` text, never a heavier weight.
+
+**Touch**
+- **Hit targets are at least 44×44pt on iOS and 48×48dp on Android.** A smaller visual (a 28px icon button, a text link) gets `hitSlop` to reach that size. Rows are at least `ROW_HEIGHT` tall (44 on iOS, 48 on Android, in `theme.ts`).
+- **Nothing is hover-only.** What web shows on hover (a row's actions, the time and Copy under your messages, a thread row's menu, an attachment's ×) is either always visible or behind a **long press**, which opens an action sheet (`showActions`, see Confirming). Web's hover cards (the thread hover card, the Usage card) become a tap that opens a sheet.
+- **Pressed states instead of hover:** rows and ghost buttons get `washStrong` while pressed; filled buttons drop to 80% opacity (or `scale(0.97)` once Reanimated presses are in place). No ripple colors of our own; Android's default ripple is fine on system controls.
+- **Long press opens the same menu as web's ⋯ button**, in the same order, after 350ms and with a light haptic. A thread: Rename, Pin (Unpin), Archive (Unarchive), a separator, Delete (destructive, disabled while it runs). Rename asks for the new title with `promptText`.
+- **Swipe actions** on list rows only when they repeat something in the long-press menu (a thread's Archive, swiping left). Never the only way to do something.
+- **Pull to refresh** replaces web's refresh buttons on lists (threads, sandboxes, keys). Lists that keep themselves current (usage, running sandboxes) still refresh on focus, like web on coming back to the tab.
+
+**Safe areas and layout**
+- **Every screen respects the safe areas** (`useSafeAreaInsets` from `react-native-safe-area-context`): content never sits under the status bar, the notch, the Dynamic Island or the home indicator. `AppHeader` pads for the top and the drawer for both ends; a screen pads its own bottom (the composer, a list's end), and full-screen ones (sign-in, loaders) pad themselves.
+- **Screen padding** is 24px on single-purpose screens (sign-in, empty states) and 16px on lists and settings. Content is capped at **380px** on auth screens and about **640px** on tablets, centered.
+- **One column on phones.** On tablets, the threads list and a task can sit side by side, like web's sidebar.
+
+**Keyboard and text input**
+- **Fields are 16px text or larger**, 44px tall. Every field sets its keyboard and autofill: `keyboardType`, `autoComplete`, `textContentType` (`emailAddress`, `password`, `newPassword`, `oneTimeCode`), `returnKeyType`, and turns off `autoCapitalize` / `autoCorrect` for emails, keys, code and paths.
+- **Codes use `number-pad` and `oneTimeCode`**, so iOS and Android offer the code from the message or email.
+- **The keyboard never covers what's being typed:** a `KeyboardAvoidingView` (`padding` on iOS) around a `ScrollView` with `keyboardShouldPersistTaps="handled"`, so a tap on a button doesn't just dismiss the keyboard.
+- **Don't focus a field on arrival** if the keyboard would cover the screen's content. The exception is a screen that exists only to type one thing (entering a code).
+- **The composer** (when chat comes): Return adds a line; the send button sends (a phone keyboard has no Shift+Enter). It stays above the keyboard, and the conversation scrolls under it.
+
+**Confirming, errors and feedback**
+- **Destructive confirms use the native alert** (`confirmDestructive` in `mobile/src/lib/feedback.ts`: `Alert.alert` with a `destructive` button named for what it does: Delete, Remove, Discard; the browser's confirm on web). No custom confirm dialogs.
+- **Choices of three or more are an action sheet** (`showActions` in `mobile/src/components/Sheet.tsx`): the system's on iOS; on Android and web, which have none, ours: a bottom sheet on `surface` (16px top corners, a grabber, the title in 13px `fgMuted`, rows `ROW_HEIGHT + 4` tall with a 20px icon, a hairline before the destructive row, which is `danger`), over the scrim; a tap outside or back shuts it. **Asking for one line of text** (Rename) is `promptText`: `Alert.prompt` on iOS, a small centered dialog of ours elsewhere (16px corners, the field, Cancel and the action). Both need `<SheetHost />`, mounted once in the root layout.
+- **Errors show where they happened**: under the form or the field, in `danger`, 13.5px, `accessibilityRole="alert"`. A screen that can't load shows a centered title, the server's message or "Check your connection, then try again.", and **Try again** (see `mobile/src/app/(app)/_layout.tsx`).
+- **Toasts are rare** and only for things that finished elsewhere ("Pushed to main"). They sit above the composer and the home indicator, never over them.
+- **Haptics** (`haptics` in `mobile/src/lib/feedback.ts`: `press`, `select`, `success`, `error`; nothing on web) say what happened, quietly: `selectionAsync` when a picker's choice changes, `notificationAsync(Success)` when sign-in or a send succeeds, `notificationAsync(Error)` on a failure, a light impact when a long press opens its menu. Never on plain taps or scrolling.
+
+**Loading and waiting**
+- **The splash screen stays up until Clerk knows** whether someone is signed in (`mobile/src/app/_layout.tsx`), so the wrong screen never flashes.
+- **Full-screen loading is web's coin** (`web/public/coin.webp` and `coin-back.webp`) turning on its vertical axis, 2.4s, still with Reduce Motion, with no text. Until it's ported, `mobile/src/components/Loader.tsx` shows a small `fgSubtle` spinner, with a short line under it only where it helps ("Signing you in…").
+- **Lists load as skeletons**, not spinners: rows shaped like the real ones, in 14% of the text color, pulsing together.
+- **An agent at work shows three bouncing dots**, as on web. A button that's working swaps its label for a spinner of the label's color, at the same size.
+- **Every list has an empty state:** an icon in `fgSubtle` with no tile, a 13.5px medium title in `fgMuted`, and a 12.5px `fgFaint` line, centered ("No threads yet" / "Start one with New task").
+
+**Selecting text**
+- Only content can be selected (`selectable` on chat, code, keys and paths). Buttons, labels, rows and headers can't.
+
+**Dark mode**
+- The app follows the system's light or dark setting (`useColorScheme`). Every color has both values in `theme.ts`. The status bar follows with `style="auto"`. The navigation theme's colors are set from the same tokens, so native headers and the screens behind them match.
+- Web's color themes (`web/src/lib/colorTheme.ts`) and brand color picker come later, the same way: five colors per mode, everything else mixed from them.
+
+**The web build**
+- The browser build (react-native-web, `localhost:8081`) is for **trying the app without a phone**, nothing more. Don't design for it. Native-only pieces (Liquid Glass, SF Symbols, `@expo/ui`, alerts) may look different or not show there. The one rule it adds: something the user must see can't rely on `Alert` alone, because React Native Web has none (see `mobile/src/lib/authNotice.ts`).
+
+
+### 5.2 Screens
+
+**Sign-in** (`mobile/src/app/sign-in.tsx`, as built)
+- Centered in the screen, at most 380px wide, 24px from the edges. Web's sign-in page, adapted:
+  - **The brand:** the logo (40px, 10px corners, hairline edge) with **Lunal** (22px semibold, −0.4 letter spacing) beside it on the logo's bottom edge, a **Beta** pill (`washStrong`, 11px medium, `fgMuted`), and under them the tagline "Run your coding agents in the cloud." in `fgMuted`, 14px.
+  - **The step's title**, 17px semibold: Sign in, Create your account, Check your email, Reset your password, Choose a new password. A muted 14px line under it when there's something to say ("We sent a 6-digit code…").
+  - **Continue with Google** and **Continue with GitHub**: secondary buttons with their 18px marks before the label (Google in its four colors, GitHub in the text color). A hairline divider with "or" (12.5px `fgSubtle`). Then Email, Password and the primary button (**Sign in** / **Create account**).
+  - Under them, centered 13.5px links in `fgMuted` (`foreground` while pressed): **Forgot password?** (sign-in only), then "Don't have an account? Sign up" / "Already have an account? Sign in".
+  - The code step: one Code field (number pad, 6 digits, autofill from the email), **Verify**, then **Send a new code** and **Back**.
+- No theme switch and no links bar (web's top-right Sponsors, Discord and GitHub icons): a phone has no room for them on this screen. They belong in Settings → About.
+- Google and GitHub open the system browser (an auth session) and come back to `lunal://sso-callback`.
+
+**Signed in, waiting for core** (`mobile/src/app/(app)/_layout.tsx`)
+- The loader with "Signing you in…" while the profile loads. If core refuses the account (blocked or unverified), the app signs out and sign-in shows "Your account can't access this app." in red. If core can't be reached: the centered error with **Try again** (primary) and **Sign out** (ghost).
+
+**The shell: a drawer, as web on a phone** (`mobile/src/app/(app)/_layout.tsx`, as built)
+- **Navigation is web's sidebar as a drawer from the left**, not tabs: the same places in the same order, so someone who knows the web app knows this one. It's `drawerType: 'front'`, at most 300px or 85% of the width, on `sidebar`, over `scrim`; a swipe from the left edge (40px) opens it, a swipe back, a tap on the scrim or any navigation shuts it. Opening it refreshes the threads if they're more than 30s old.
+- **The header** (`AppHeader`): 52px under the status bar, on `background`, no hairline. The menu button (44px, `line.3.horizontal` / `menu`) on the left, the title centered (17px semibold, with a 12.5px `fgSubtle` line under it where there is one, like a task's environment or repo), and **New task** (`square.and.pencil` / `edit_square`) on the right. The New task screen shows only the menu button.
+- **The drawer** (`Sidebar`), top to bottom:
+  - The brand row (52px): the 26px logo (6px corners), **Lunal** (17px semibold) and the Beta pill.
+  - **Search**: a 44px button (10px corners, `wash` fill, hairline, the search icon, "Search" in `fgSubtle`) that opens the Search screen. A button, not a field, as on web.
+  - The pages, `ROW_HEIGHT` rows (8px corners, 20px icon, 15px label): **New task**, **Environments**, **Agents**, **Sandboxes**. The current one is `washStrong` with `foreground` text; the rest `fgMuted`.
+  - **The threads**, the only part that scrolls: **Pinned**, then **Threads** (with a + for New task) by recency, running ones among them with their spinner; headings 12.5px semibold `fgMuted`, sticky on `sidebar`. 20 at a time, more as it reaches the end (a spinner under the last row). **Archived** (with its count, a chevron) after the last thread, once all are loaded, opening in place. Loading: skeleton rows. None: "No threads yet" / "Start one with New task". Failed: the message and **Refresh**. Pull to refresh.
+  - **The account row** at the foot, above the home indicator: the avatar (30px, 7px corners), the name, a gear; it opens Settings.
+- **A thread row** (`ThreadRow`) is two lines, as on web: the title (15px, a spinner before it while running) with the age (12.5px, tabular) or a pin at the right; under it the environment with the layers icon, or the repo with the GitHub mark (13px `fgSubtle`). The open thread is `washStrong`, 8px corners. A tap opens it; a long press opens its menu (5.1). The sandbox and agent logos come with the marks (5.5).
+- **Screens in the drawer:** New task (the logo centered, the task box at the bottom: a multiline field and a row with + and a round send button), a task (the header with title and environment; the chat comes next), Search (a 44px field searching the loaded threads by title), Environments (a card with a row each: a 32px layers tile, the name, the repos), Agents and Sandboxes (empty states until built), Settings (the profile, then cards: Appearance, Support, About, then **Sign out**).
+- **On tablets** (later) the drawer can stay open beside the screen (`drawerType: 'permanent'` past about 768px), like web's sidebar.
+- **A task's other views** (Files, Changes, Browser, Desktop, Terminal) open from a header button as a sheet or a pushed screen, not side by side.
+- **Pickers** (Harness, Model, Effort, Sandbox, Environment, Size, Access) are sheets with medium and large detents, a search field at the top past 8 choices, the current choice checked, and Connected first, then "Connect …" faded, as on web. Picking closes the sheet (Model leads to Effort, as on web).
+- **Onboarding** is a full-screen stack (one step a screen), with web's steps and wording (section 0), Back in the header and **Continue** at the bottom above the safe area.
+
+
+### 5.3 The look in one paragraph
+
+Web's look on a phone. Calm, neutral and precise: almost everything is grayscale, near-black ink on white (or soft white on near-black), with color only for meaning and the brand's raspberry for what's yours. Type is the system font, a size up from web: 15px for body and buttons, 13–13.5px for labels and secondary lines, 17px for titles. Edges are one-device-pixel hairlines (`StyleSheet.hairlineWidth`, web's 0.5px on a retina screen), never thicker. Corners are a little tight and nest. Controls are 44px tall. Motion uses web's one soft curve, but mostly comes from the platform: pushes, sheets, swipes. Every color has a dark value.
+
+
+### 5.4 Tokens
+
+#### 5.4.1 Color (`theme.ts`, same values as web's `index.css`)
+
+| Key | Light | Dark | Use |
+|---|---|---|---|
+| `background` | `#ffffff` | `#111113` | Screens |
+| `surface` | `#ffffff` | `#19191b` | Cards, sheets, secondary buttons |
+| `foreground` | `#171717` | `#ededed` | Titles, primary text, the primary button's fill |
+| `fgMuted` | `#737373` | `#a1a1a6` | Secondary text, labels, links |
+| `fgSubtle` | `#8f8f8f` | `#8b8b92` | Icons, hints, "or" |
+| `fgFaint` | `#b5b5b5` | `#5c5c63` | Placeholders, disabled hints |
+| `border` | `#e6e6e8` | `#2a2a2e` | Hairlines |
+| `wash` | `rgba(0,0,0,.04)` | `rgba(255,255,255,.05)` | Fields, chips, code, tracks |
+| `washStrong` | `rgba(0,0,0,.07)` | `rgba(255,255,255,.09)` | Pressed rows, chosen rows, the Beta pill |
+| `accent` | `#4fb0fe` | `#4fb0fe` | Links, focus |
+| `brand` / `onBrand` | `#e14b7d` / `#ffffff` | same | Yours / chosen, brand buttons |
+| `danger` | `#c4320a` | `#ff8a7a` | Errors, destructive actions |
+| `dangerSoft` | `#fdecea` | `rgba(255,107,95,.16)` | Behind danger text |
+| `borderStrong` | `#d4d4d8` | `#3a3a40` | Stronger edges |
+| `borderFocus` | `#b4b4bb` | `#4e4e55` | A focused field's edge |
+| `sidebar` | `#f7f7f8` | `#0c0c0d` | The drawer |
+| `scrim` | `rgba(0,0,0,.18)` | `rgba(0,0,0,.5)` | Behind the drawer, sheets and dialogs |
+
+Add these from `web/src/index.css` when a screen needs them, with both values: `success`, `warning`, `info` and their `-Soft` fills for status chips.
+
+Soft status is always **a tinted fill with darker text of the same hue**, never white text on a saturated color.
+
+#### 5.4.2 Typography
+
+- **Font: the system font** (SF Pro on iOS, Roboto on Android), not Inter. It's what the platform's own controls, Dynamic Type and the keyboard use, and needs no font loading. Mono (code, keys, branches, paths): `Menlo` on iOS, `monospace` on Android.
+- **Weights:** 500 for labels, buttons and badges; 400 for body; 600 for titles and the wordmark. No 700.
+- **Scale** (a step up from web, since a phone is held closer but its text must read at arm's length):
+
+| Size | Use |
+|---|---|
+| 11px | Badges (Beta) |
+| 12.5px | Hints, counts, captions, the "or" divider |
+| 13px | Field labels, a row's description |
+| 13.5px | Links under a form, errors, secondary lines |
+| 14px | Taglines, body in cards, a thread's environment line |
+| 15px | Buttons, list row titles, body |
+| 16px | Text in fields |
+| 17px | Screen and step titles, error titles |
+| 20px | A profile's name |
+| 22px | The wordmark |
+
+- **Dynamic Type stays on** (`allowFontScaling` is the default). Layouts must still work at the largest sizes: rows grow taller, text wraps instead of clipping. Dense UI where a larger size can't fit (chips, badges) caps it with `maxFontSizeMultiplier={1.3}`.
+- **Numbers that change** (timers, counts, usage percents) use `fontVariant: ['tabular-nums']`, so rows never jitter.
+- Titles use slightly tight letter spacing (−0.2 to −0.4); everything else 0. One-line text truncates with `numberOfLines={1}` and shows in full in its detail view.
+
+#### 5.4.3 Radius
+
+| Use | Radius |
+|---|---|
+| Chips, inline code | 5–6px |
+| Drawer rows (pages, threads, account) when highlighted | 8px (web's sidebar rows are 6px at 32px; these are 44–48px) |
+| Buttons and fields (44px tall) | 10px |
+| Logo tiles (40px) | 10px |
+| Cards, settings groups | 12px |
+| Floating panels drawn by us | 16px |
+| Sheets, alerts, menus | the system's |
+| Pills, badges, switches | 999 |
+
+Nested corners stay concentric (outer = inner + padding), as on web. Avatars are rounded squares (7px at 30px, scaling with the size), not circles, like the web sidebar's.
+
+#### 5.4.4 Edges and shadows
+
+- **Edges are `StyleSheet.hairlineWidth` borders** in `border`: one device pixel, which is web's 0.5px on a retina screen. Never 1px or thicker; only a chosen tile's brand ring is thicker (1.5px).
+- **Shadows** use the `boxShadow` style (React Native's new architecture, which this app runs), with web's values in light mode: a card is `0 1px 2px rgba(0,0,0,0.04)` on top of its hairline; floating panels use web's popover shadow. **In dark mode there are no drop shadows**, only the hairline, as on web.
+- No blur except Liquid Glass (5.1).
+
+#### 5.4.5 Sizes and spacing
+
+- **Controls are 44px tall:** buttons, fields, search fields. A compact button inside a row is 32px tall with `hitSlop` to 44. Icon-only buttons are a 44px square (the icon 20–22px).
+- **Rows are at least `ROW_HEIGHT`** (44 on iOS, 48 on Android; a title and a line under it: about 56). Menu and sheet rows: the system's, or `ROW_HEIGHT + 4` in ours.
+- **Icons:** 18px in buttons (8px before the label), 20–22px for icon buttons and in rows, 14–16px beside small text. SF Symbols at the text's weight.
+- **Spacing:** a 4px rhythm with half steps (6, 10, 14). Gaps: 6px from a field's label to the field, 12px between fields and buttons in a form, 16px between a form's blocks, 8px from a section title to its card, 24–32px between sections. Card padding 16px.
+
+#### 5.4.6 Motion
+
+- **Mostly native:** stack pushes, sheets, swipe back and the drawer use the platform's own animations. Don't replace them.
+- **Our own animations** (Reanimated 4) use web's curve, `Easing.bezier(0.22, 1, 0.36, 1)`, and its durations: 120–160ms for presses and colors, 200–260ms for things appearing, 320–480ms for layout.
+- **Web's signature motions, on a phone:** the blur-in swap becomes **fade and rise without the blur** (opacity 0 and `translateY` a quarter of the height, then normal; blur is costly on a phone); checks still draw themselves (`react-native-svg` stroke dash); the live dot still pulses; an error still nudges (−3px, +2px, 320ms); collapses animate height and opacity together.
+- **Reduce Motion is respected** (`useReducedMotion()` from Reanimated): movement becomes a plain fade or nothing. The loader's coin keeps turning, as on web.
+
+#### 5.4.7 Accessibility
+
+- Every pressable sets `accessibilityRole` (`button`, `link`, `tab`, `switch`…), and `accessibilityState` for `disabled`, `busy`, `selected` or `checked`. Icon-only buttons have an `accessibilityLabel`. Decorative icons are hidden from screen readers.
+- Errors and notices that appear use `accessibilityRole="alert"`, so VoiceOver and TalkBack read them.
+- Disabled is `opacity: 0.55`, with no separate gray palette, as on web.
+- Text meets contrast in both modes: `fgFaint` is only for placeholders and disabled hints, never for something that must be read.
+- Test with VoiceOver, TalkBack, the largest Dynamic Type size, Reduce Motion and Reduce Transparency before a screen ships.
+
+
+### 5.5 Components (`mobile/src/components/`)
+
+- **`Button`**: 44px tall, 10px corners, a 15px medium label, an optional 18px icon 8px before it. `primary` is a `foreground` fill with `background` text: dark on light, a light pill in dark mode, like web's primary. `secondary` is `surface` with a hairline. `ghost` has no fill. Pressed: 80% opacity. Disabled: 55%. `loading` shows a spinner in the label's color at the same size. Add `danger` (`danger` text on `dangerSoft`) and `brand` (`brand` fill, `onBrand` text) the same way when needed.
+- **`TextField`**: the label above (13px medium, `fgMuted`), then a 44px field with 10px corners, a `wash` fill and a hairline edge. Placeholders in `fgFaint`. No auto-capitalize or autocorrect by default. Focused: the edge turns `borderFocus` (no blue ring, as web's address field). Its text is 16px.
+- **`Loader`**: centered on `background`, a small `fgSubtle` spinner and an optional 14px `fgMuted` line. Becomes the coin (5.1).
+- **`Icon`**: an SF Symbol on iOS, a Material Symbol elsewhere (`ios` and `md` names), 20px by default, in the color passed.
+- **`AppHeader`** and **`Sidebar`**: the header and the drawer (5.2). **`ThreadRow`**: a thread in the drawer and in Search.
+- **`Sheet`**: `showActions` and `promptText` (5.1), drawn by `<SheetHost />`.
+- **`EmptyState`**: the centered empty or error look (5.1), with an optional button.
+- **`Card`**: `Section` (a 13px `fgMuted` title over a card), `Row` (title, description, a value or chevron, hairlines between) and `Tile` (a 32px `wash` square for a row's icon).
+- **`BrandIcons`**: `GoogleIcon` (four colors) and `GitHubIcon` (the text color, passed as `color`), web's `FcGoogle` and `FaGithub` paths, 18px by default. Agent and sandbox marks go here too, from web's `AgentLogo` / `SandboxLogo` and `sandbox-marks.json`, with web's per-mode shade rules.
+
+
+### 5.6 Checklist when building a screen
+
+- Native piece first (stack, drawer, sheet, alert, action sheet); draw our own only for Lunal's controls.
+- Grayscale first; color only for meaning; brand for "yours / chosen".
+- Safe areas on every screen; 16–24px from the edges; capped width on tablets.
+- 44pt / 48dp hit targets; nothing hover-only; a pressed state on everything that can be pressed.
+- Hairline edges (`StyleSheet.hairlineWidth`), 10px corners on controls and 12px on cards, concentric nesting.
+- System font; 15px body, 16px in fields, 17px titles; weights 400 / 500 / 600; tabular numbers where they change; works at the largest Dynamic Type.
+- Fields set their keyboard and autofill; the keyboard never covers the field; no autofocus that hides the screen.
+- Loading is the splash, the coin, skeletons or a button's spinner; every list has an empty and an error state.
+- Native animations; ours on web's curve; Reduce Motion and Reduce Transparency respected.
+- Roles, labels and states for screen readers; errors announced.
+- Both color modes checked, on iOS and Android.

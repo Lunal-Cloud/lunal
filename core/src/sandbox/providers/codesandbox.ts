@@ -66,7 +66,6 @@ export const codesandboxProvider: SandboxProvider = {
     defaultTemplate: '',
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: false },
     sizes: sizeOptions((id) => ({ cpus: TIERS[id].cpuCores, memoryGB: TIERS[id].memoryGiB })),
-    beta: true,
   },
 
   verify: (credentials) =>

@@ -82,7 +82,6 @@ export const koyebProvider: SandboxProvider = {
     defaultTemplate: BASE_IMAGE,
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: false },
     sizes: sizeOptions((id) => INSTANCE[id]),
-    beta: true,
   },
 
   verify: (credentials) =>

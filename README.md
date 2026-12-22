@@ -37,7 +37,7 @@ Start a few tasks, close your laptop, and come back to diffs. Each task runs in 
 
 - **Many agents, one sandbox.** Put several agents in one sandbox, each in its own chat, so one fixes a bug while another writes tests. Or give one agent several sandboxes, such as one per repo.
 - **Your own subscriptions.** Sign agents in with the plans you already pay for, even several at once. Provider keys, API keys and logins are stored encrypted (AES-256-GCM).
-- **Environments.** Up to 10 repos per environment, with setup and update scripts, per-repo scripts and environment variables. A sandbox reruns its scripts only when they change.
+- **Environments.** Up to 10 repos per environment, with setup and update scripts, per-repo scripts and environment variables. A sandbox reruns its scripts only when they change, and gets changed variables with your next message.
 - **Browser previews with DevTools.** Open the app running at `localhost` inside the sandbox in a preview tab, then inspect elements and read console logs and network requests.
 - **Computer use.** Every sandbox has a full Linux desktop. Every agent can open pages, click and type to try your app, and you can watch the same screen live.
 - **Editor and terminal.** A Monaco editor and real terminals in the browser, with tabs for files, chats and terminals. Your agent can read and type in the terminals you have open.

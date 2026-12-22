@@ -53,7 +53,6 @@ export const morphProvider: SandboxProvider = {
     defaultTemplate: BASE_IMAGE,
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: true },
     sizes: sizeOptions(),
-    beta: true,
   },
 
   verify: (credentials) =>

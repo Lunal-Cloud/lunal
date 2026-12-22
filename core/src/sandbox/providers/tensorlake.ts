@@ -53,7 +53,6 @@ export const tensorlakeProvider: SandboxProvider = {
     defaultTemplate: '',
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: true },
     sizes: sizeOptions(),
-    beta: true,
   },
 
   verify: (credentials) =>

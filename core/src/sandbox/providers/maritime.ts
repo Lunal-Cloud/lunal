@@ -62,7 +62,6 @@ export const maritimeProvider: SandboxProvider = {
     defaultTemplate: BASE,
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: true },
     sizes: sizeOptions(),
-    beta: true,
   },
 
   verify: (credentials) =>

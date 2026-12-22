@@ -74,7 +74,6 @@ export const createosProvider: SandboxProvider = {
     defaultTemplate: ROOTFS,
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: true },
     sizes: sizeOptions(),
-    beta: true,
   },
 
   verify: (credentials) =>

@@ -9,6 +9,8 @@ import {
   getSandboxPreviewUrl,
   listSandboxes,
   refreshSandbox,
+  syncSandboxes,
+  toListedSandboxDto,
   toSandboxDto,
 } from '../services/sandbox-service.js'
 
@@ -24,7 +26,14 @@ const port = z.coerce.number().int().min(1).max(65_535)
 sandboxesRouter.get('/', async (req, res) => {
   const { active } = z.object({ active: z.enum(['true', 'false']).default('false') }).parse(req.query)
   const sandboxes = await listSandboxes(req.user!.id, { activeOnly: active === 'true' })
-  res.json({ data: sandboxes.map(toSandboxDto) })
+  res.json({ data: sandboxes.map(toListedSandboxDto) })
+})
+
+/** The active ones, after asking each one's provider: ones deleted or paused there are updated here. */
+sandboxesRouter.post('/sync', async (req, res) => {
+  await syncSandboxes(req.user!.id)
+  const sandboxes = await listSandboxes(req.user!.id, { activeOnly: true })
+  res.json({ data: sandboxes.map(toListedSandboxDto) })
 })
 
 sandboxesRouter.post('/', async (req, res) => {

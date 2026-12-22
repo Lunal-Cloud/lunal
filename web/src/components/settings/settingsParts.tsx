@@ -5,7 +5,6 @@ import ChipSelect from '@/components/tasks/ChipSelect'
 import { effortLabel } from '@/components/tasks/options'
 import { rowClass, rowsClass, rowTextClass, SettingsSection } from '@/components/settings/SettingsFrame'
 import Segmented from '@/components/ui/Segmented'
-import Spinner from '@/components/ui/Spinner'
 import { fieldClass } from '@/components/ui/classes'
 import { machineLabel, resolveModel, useAgentCatalog, useCredentialSizes, useCredentials, useProviderCatalog, withKeyModels } from '@/hooks/useProviders'
 import SizeTag from '@/components/tasks/SizeTag'
@@ -13,25 +12,30 @@ import {
   useBackgroundImage,
   useRemoveBackground,
   useSettings,
-  useUpdateSettings,
   useUploadBackground,
   type Settings,
 } from '@/hooks/useSettings'
 import { apiErrorMessage } from '@/lib/apiError'
+import type { SettingsDraft } from '@/lib/settingsDraft'
 import { toast } from '@/lib/toast'
 import SwatchPicker from '@/components/settings/SwatchPicker'
 import { DOT_COLORS, setBackground, useBackground, type BackgroundStyle } from '@/lib/background'
 
 export type SettingKey = 'sandboxIdleMinutes' | 'sandboxDeleteDays'
 
-interface DurationSettingProps {
+/** Part of a settings page: what it shows, what's saved, and where its changes go until they are. */
+interface SettingsPartProps {
   settings: Settings
+  saved: Settings
+  onChange: (changes: SettingsDraft) => void
+}
+
+interface DurationSettingProps extends SettingsPartProps {
   setting: SettingKey
   unit: string
   presets: number[]
   title: string
   description: string
-  saved: (value: number) => string
 }
 
 /** What new tasks start with; the menu in the task box changes it per task. */
@@ -129,8 +133,7 @@ function PictureSetting({ id }: { id: string | null }) {
   )
 }
 
-export function TaskDefaults({ settings }: { settings: Settings }) {
-  const update = useUpdateSettings()
+export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
   const credentials = useCredentials()
   const agents = useAgentCatalog()
   const keys = (credentials.data ?? []).filter((c) => c.kind === 'AGENT' && c.status === 'VALID')
@@ -155,14 +158,34 @@ export function TaskDefaults({ settings }: { settings: Settings }) {
     if (location.hash === '#defaults') document.getElementById('defaults')?.scrollIntoView({ block: 'center' })
   }, [])
 
-  const save = (defaults: Partial<Settings['defaults']>) =>
-    update.mutate(
-      { defaults },
-      {
-        onSuccess: () => toast.success('Defaults saved'),
-        onError: (error) => toast.error("Couldn't save", { description: apiErrorMessage(error) }),
-      },
+  const change = (defaults: SettingsDraft['defaults']) => onChange({ defaults })
+  // What the menus show for what's saved (unset, a fallback): picking that again is no change.
+  const was = saved.defaults
+  const wasKey = keys.find((k) => k.id === was.agentCredentialId) ?? keys[0]
+  const wasSandboxKey = sandboxKeys.find((k) => k.id === was.sandboxCredentialId) ?? sandboxKeys[0]
+  const pickKey = (id: string) =>
+    change(
+      id === wasKey?.id
+        ? { agentCredentialId: was.agentCredentialId, model: was.model, effort: was.effort }
+        : { agentCredentialId: id, model: null, effort: null },
     )
+  const pickModel = (next: string) => {
+    const id = resolveModel(agent, was.model ?? '')
+    const shown = agent?.models.some((m) => m.id === id) ? id : resolveModel(agent, '')
+    change({ model: key?.id === wasKey?.id && next === shown ? was.model : next })
+  }
+  const pickEffort = (next: string) => {
+    const shown = agent?.efforts.includes(was.effort ?? '') ? was.effort : agent?.defaultEffort
+    change({ effort: key?.id === wasKey?.id && next === shown ? was.effort : next })
+  }
+  const pickSandbox = (id: string) =>
+    change(
+      id === wasSandboxKey?.id ? { sandboxCredentialId: was.sandboxCredentialId, size: was.size } : { sandboxCredentialId: id, size: null },
+    )
+  const pickSize = (next: Settings['defaults']['size']) => {
+    const shown = sizes.find((s) => s.id === was.size)?.id ?? sizes[0]?.id
+    change({ size: sandboxKey?.id === wasSandboxKey?.id && next === shown ? was.size : next })
+  }
 
   const row = (title: string, description: string, control: React.ReactNode) => (
     <div className={rowClass}>
@@ -187,7 +210,7 @@ export function TaskDefaults({ settings }: { settings: Settings }) {
               <ChipSelect
                 label="Harness"
                 value={key.id}
-                onChange={(id) => save({ agentCredentialId: id, model: null, effort: null })}
+                onChange={pickKey}
                 menuWidth="w-64"
                 options={keys.map((k) => ({
                   value: k.id,
@@ -202,7 +225,7 @@ export function TaskDefaults({ settings }: { settings: Settings }) {
               <ChipSelect
                 label="Model"
                 value={model}
-                onChange={(next) => save({ model: next })}
+                onChange={pickModel}
                 menuWidth="w-48"
                 options={agent.models.map((m) => ({ value: m.id, label: m.label }))}
               />,
@@ -214,7 +237,7 @@ export function TaskDefaults({ settings }: { settings: Settings }) {
                 <ChipSelect
                   label="Effort"
                   value={effort}
-                  onChange={(next) => save({ effort: next })}
+                  onChange={pickEffort}
                   menuWidth="w-44"
                   options={agent.efforts.map((level) => ({ value: level, label: effortLabel(level) }))}
                 />,
@@ -229,7 +252,7 @@ export function TaskDefaults({ settings }: { settings: Settings }) {
               <ChipSelect
                 label="Sandbox"
                 value={sandboxKey.id}
-                onChange={(id) => save({ sandboxCredentialId: id, size: null })}
+                onChange={pickSandbox}
                 menuWidth="w-64"
                 options={sandboxKeys.map((k) => ({
                   value: k.id,
@@ -245,7 +268,7 @@ export function TaskDefaults({ settings }: { settings: Settings }) {
                 <ChipSelect
                   label="Machine size"
                   value={size}
-                  onChange={(next) => save({ size: next })}
+                  onChange={pickSize}
                   menuWidth="w-48"
                   options={sizes.map((s) => ({ value: s.id, label: machineLabel(s), icon: <SizeTag size={s.id} /> }))}
                 />,
@@ -260,29 +283,12 @@ export function TaskDefaults({ settings }: { settings: Settings }) {
 }
 
 /** How work branches are named: a prefix, then words from the task's first message. */
-export function BranchSettings({ settings }: { settings: Settings }) {
-  const update = useUpdateSettings()
-  const [prefix, setPrefix] = useState(settings.branchPrefix)
-  useEffect(() => setPrefix(settings.branchPrefix), [settings.branchPrefix])
-  const trimmed = prefix.trim()
+export function BranchSettings({ settings, onChange }: Omit<SettingsPartProps, 'saved'>) {
+  const trimmed = settings.branchPrefix.trim()
   const shown = trimmed && !/[/_-]$/.test(trimmed) ? `${trimmed}/` : trimmed
 
-  const save = () => {
-    if (trimmed === settings.branchPrefix || update.isPending) return setPrefix(settings.branchPrefix)
-    update.mutate(
-      { branchPrefix: trimmed },
-      {
-        onSuccess: () => toast.success('Branch prefix saved'),
-        onError: (error) => {
-          setPrefix(settings.branchPrefix)
-          toast.error("Couldn't save", { description: apiErrorMessage(error) })
-        },
-      },
-    )
-  }
-
   return (
-    <SettingsSection id="branches" title="Branches" description="For environments set to give each task its own branch, named from its first message. Otherwise tasks work on the base branch.">
+    <SettingsSection id="branches" title="Branches" description="For environments that use their own branch per task.">
       <div className={rowsClass}>
         <div className={rowClass}>
           <div className={rowTextClass}>
@@ -292,14 +298,12 @@ export function BranchSettings({ settings }: { settings: Settings }) {
             </p>
           </div>
           <input
-            value={prefix}
+            value={settings.branchPrefix}
             maxLength={40}
             spellCheck={false}
             placeholder="No prefix"
             aria-label="Branch prefix"
-            onChange={(event) => setPrefix(event.target.value)}
-            onBlur={save}
-            onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+            onChange={(event) => onChange({ branchPrefix: event.target.value })}
             className={fieldClass('sm', 'w-36 font-mono text-[12.5px]')}
           />
         </div>
@@ -308,52 +312,29 @@ export function BranchSettings({ settings }: { settings: Settings }) {
   )
 }
 
-export function DurationSetting({ settings, setting, unit, presets, title, description, saved }: DurationSettingProps) {
-  const update = useUpdateSettings()
+export function DurationSetting({ settings, saved, onChange, setting, unit, presets, title, description }: DurationSettingProps) {
   const current = settings[setting]
-  const limits = settings.limits[setting]
-  const [custom, setCustom] = useState(String(current))
+  const limits = saved.limits[setting]
+  /** The field's text while it's typed in; null = the value. */
+  const [typed, setTyped] = useState<string | null>(null)
   const suffix = unit === 'min' ? 'm' : 'd'
   const isPreset = presets.includes(current)
-
-  const save = (value: number) => {
-    if (value === current || update.isPending) return
-    update.mutate(
-      { [setting]: value },
-      {
-        onSuccess: () => toast.success(saved(value)),
-        onError: (error) => {
-          setCustom(String(current))
-          toast.error("Couldn't save", { description: apiErrorMessage(error) })
-        },
-      },
-    )
-  }
-
-  const saveCustom = () => {
-    const value = Number(custom)
-    if (!Number.isInteger(value) || value < limits.min || value > limits.max) {
-      setCustom(String(current))
-      toast.error(`Pick ${limits.min} to ${limits.max} ${unit}`)
-      return
-    }
-    save(value)
+  const valid = (text: string) => {
+    const value = Number(text)
+    return Number.isInteger(value) && value >= limits.min && value <= limits.max
   }
 
   return (
     <div className="flex flex-col gap-3 py-4">
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-medium tracking-[-0.01em]">{title}</h3>
-          <p className="mt-0.5 max-w-xl text-[13px] leading-5 text-fg-muted">{description}</p>
-        </div>
-        {update.isPending && <Spinner className="mt-0.5 text-fg-subtle" />}
+      <div>
+        <h3 className="text-sm font-medium tracking-[-0.01em]">{title}</h3>
+        <p className="mt-0.5 max-w-xl text-[13px] leading-5 text-fg-muted">{description}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
           label={title}
           value={isPreset ? String(current) : ''}
-          onChange={(value) => save(Number(value))}
+          onChange={(value) => onChange({ [setting]: Number(value) })}
           options={presets.map((preset) => ({ value: String(preset), label: `${preset}${suffix}` }))}
           className="tabular-nums"
         />
@@ -363,10 +344,17 @@ export function DurationSetting({ settings, setting, unit, presets, title, descr
             type="number"
             min={limits.min}
             max={limits.max}
-            value={custom}
-            onChange={(event) => setCustom(event.target.value)}
-            onBlur={saveCustom}
-            onKeyDown={(event) => event.key === 'Enter' && saveCustom()}
+            value={typed ?? String(current)}
+            // Not a value it can have (or not yet): as saved, so a save never sends half a number.
+            onChange={(event) => {
+              setTyped(event.target.value)
+              onChange({ [setting]: valid(event.target.value) ? Number(event.target.value) : saved[setting] })
+            }}
+            onBlur={() => {
+              if (typed !== null && !valid(typed)) toast.error(`Pick ${limits.min} to ${limits.max} ${unit}`)
+              setTyped(null)
+            }}
+            onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
             aria-label={`${title}, in ${unit}`}
             className={fieldClass('sm', `w-16 text-center tabular-nums ${isPreset ? '' : 'shadow-control-focus'}`)}
           />

@@ -221,7 +221,6 @@ export const instaboxProvider: SandboxProvider = {
     defaultTemplate: TEMPLATE,
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: true },
     sizes: sizeOptions((id) => SIZES[id]),
-    beta: true,
     platforms: [
       { os: 'macos', fixedLabel: 'Mac, 24 GB', pauseWhenIdle: false, note: 'Pro plan · $0.50/hour, 24-hour minimum' },
       { os: 'windows', sizes: WINDOWS_SIZES, note: 'Pro plan · license $0.04/CPU-hour' },

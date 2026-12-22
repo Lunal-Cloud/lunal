@@ -30,9 +30,10 @@ export interface OpenOptions {
   length?: number
 }
 
-export function useEditorTabs() {
-  const [tabs, setTabs] = useState<EditorTab[]>([])
-  const [active, setActive] = useState<string | null>(null)
+/** `initial`: the tabs the page had open last time. */
+export function useEditorTabs(initial?: { tabs: EditorTab[]; active: string | null }) {
+  const [tabs, setTabs] = useState<EditorTab[]>(initial?.tabs ?? [])
+  const [active, setActive] = useState<string | null>(initial?.active ?? null)
   const [reveals, setReveals] = useState<Record<string, Reveal>>({})
   const [dirty, setDirtyState] = useState<ReadonlySet<string>>(() => new Set())
   // Read by the callbacks below, which stay the same between renders.

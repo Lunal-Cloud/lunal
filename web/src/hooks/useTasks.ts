@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react'
 import type { AccessMode, RequestReply, RunState } from '@lunal/shared'
 import { retryWhileWaking, wakingRetryDelay } from '@/lib/waking'
 import api from '@/lib/api'
+import { forgetLayout, type ServerLayout } from '@/lib/taskLayout'
 import type { Sandbox } from '@/hooks/useProviders'
 import type { AttachmentInfo, AttachmentPayload } from '@/components/tasks/Attachments'
 
@@ -83,6 +84,8 @@ export interface Task extends TaskSummary {
   environmentId: string | null
   size: string | null
   effort: string | null
+  /** What its page had open last (absent on one made here a moment ago). */
+  layout?: ServerLayout | null
   chats: TaskChat[]
   messages: TaskMessage[]
 }
@@ -552,6 +555,7 @@ export const useDeleteTask = () => {
     },
     onError: (_error, taskId, saved) => restore(queryClient, taskId, saved),
     onSuccess: (_, taskId) => {
+      forgetLayout(taskId)
       queryClient.removeQueries({ queryKey: taskKey(taskId) })
       void queryClient.invalidateQueries({ queryKey: TASKS_KEY })
     },

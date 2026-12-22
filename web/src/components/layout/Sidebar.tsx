@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { IconAdd, IconArchive, IconSearch, IconBot, IconChat, IconCheck, IconChevronRight, IconChevronUpDown, IconCompose, IconCrown, IconCube, IconDelete, IconError, IconLayers, IconDesktop, IconMail, IconMoon, IconMore, IconPanelLeftClose, IconPin, IconReload, IconRename, IconSettings, IconSignOut, IconSun, IconSupport, IconUnarchive, IconUnpin } from '@/icons'
+import { IconAdd, IconArchive, IconSearch, IconBot, IconChat, IconCheck, IconChevronDown, IconChevronRight, IconChevronUpDown, IconCompose, IconCrown, IconCube, IconDelete, IconError, IconLayers, IconDesktop, IconMail, IconMoon, IconMore, IconPanelLeftClose, IconPin, IconReload, IconRename, IconSettings, IconSignOut, IconSun, IconSupport, IconUnarchive, IconUnpin } from '@/icons'
 import Button, { IconButton } from '@/components/ui/Button'
 import { cx } from '@/components/ui/cx'
 import Dialog from '@/components/ui/Dialog'
@@ -9,20 +9,23 @@ import PlanDialog from '@/components/billing/PlanDialog'
 import { formatPrice, useBilling } from '@/hooks/useBilling'
 import Menu, { MenuItem, MenuLabel, MenuSeparator } from '@/components/ui/Menu'
 import { SubRow } from '@/components/tasks/NestedMenu'
-import { FaDiscord, FaXTwitter } from 'react-icons/fa6'
+import { FaDiscord, FaGithub, FaXTwitter } from 'react-icons/fa6'
 import { useTheme } from 'next-themes'
 import { COLOR_THEMES, setColorTheme, useColorTheme } from '@/lib/colorTheme'
 import StatusIcon from '@/components/layout/StatusIcon'
-import { ThreadHoverCard, ThreadMetaLine, useThreadMeta } from '@/components/layout/ThreadMeta'
+import { ThreadHoverCard, ThreadLogos, ThreadMetaLine, useThreadMeta } from '@/components/layout/ThreadMeta'
 import { openCommandPalette, SearchThreadsButton } from '@/components/layout/CommandPalette'
 import { useAuth } from '@/hooks/useAuth'
 import { useGetMe } from '@/hooks/useMe'
+import { useEnvironments } from '@/hooks/useEnvironments'
 import { useDeleteTask, useTasks, useUpdateTask, type TaskSummary } from '@/hooks/useTasks'
 import { apiErrorMessage } from '@/lib/apiError'
 import { useCommands } from '@/lib/shortcuts/dispatcher'
 import { useKeys, useShortcutHint } from '@/lib/shortcuts/store'
 import Shortcut from '@/components/ui/Shortcut'
 import Spinner from '@/components/ui/Spinner'
+import { GROUP_FIRST, GROUP_MORE, groupThreads, visibleThreads, type ThreadGroup } from '@/lib/threadGroups'
+import { useSidebarThreads } from '@/lib/sidebarThreads'
 import { shortAge } from '@/lib/time'
 import { toast } from '@/lib/toast'
 import BetaTag from '@/components/shared/BetaTag'
@@ -39,40 +42,7 @@ const rowClass = (active: boolean) =>
 const navClass = ({ isActive }: { isActive: boolean }) => rowClass(isActive)
 
 export default function Sidebar({ onCollapse, onNavigate }: { onCollapse?: () => void; onNavigate?: () => void }) {
-  // Threads load a page at a time as the list is scrolled; pinned and running ones always come back.
-  const [shown, setShown] = useState(THREADS_PAGE)
-  const [moreFailed, setMoreFailed] = useState(false)
-  const tasks = useTasks(false, shown + 1)
-  // The next page couldn't load: back to the threads already there, with a note under them.
-  if (tasks.isError && !tasks.data && shown > THREADS_PAGE) {
-    setShown(shown - THREADS_PAGE)
-    setMoreFailed(true)
-  }
-  const pinned = (tasks.data ?? []).filter((t) => t.pinned)
-  // Running threads sit in the list like any other (their spinner marks them), always shown, newest first.
-  const running = (tasks.data ?? []).filter((t) => !t.pinned && t.status === 'RUNNING')
-  const others = (tasks.data ?? []).filter((t) => !t.pinned && t.status !== 'RUNNING')
-  // While a page loads, the list is still the shorter one before it: the same rows, so its spinner stays in view.
-  const loadingMore = tasks.isPlaceholderData
-  const rest = [...running, ...others.slice(0, loadingMore ? shown - THREADS_PAGE : shown)].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
-  const hasMore = loadingMore || (others.length > shown && shown + THREADS_PAGE < THREADS_MAX)
-  const loadMore = () => {
-    setMoreFailed(false)
-    if (loadingMore) void tasks.refetch()
-    else setShown(shown + THREADS_PAGE)
-  }
-
-  // ⌘⇧[ / ⌘⇧]: the task above or below the open one, as listed here.
-  const navigate = useNavigate()
-  const location = useLocation()
-  const step = (by: 1 | -1) => {
-    const order = [...pinned, ...rest]
-    if (!order.length) return
-    const at = order.findIndex((task) => location.pathname === `/tasks/${task.id}`)
-    const next = at === -1 ? (by === 1 ? order[0] : order.at(-1)) : order[(at + by + order.length) % order.length]
-    if (next) void navigate(`/tasks/${next.id}`)
-  }
-  useCommands({ 'task.previous': () => step(-1), 'task.next': () => step(1) })
+  const threads = useSidebarThreads()
   const sidebarHint = useShortcutHint('sidebar.toggle')
   const newTaskKey = useKeys('task.new')[0]
 
@@ -119,36 +89,181 @@ export default function Sidebar({ onCollapse, onNavigate }: { onCollapse?: () =>
         className="group/list mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-4 [mask-image:linear-gradient(to_bottom,#000_calc(100%-20px),transparent)]"
         onClick={onNavigate}
       >
-        {!tasks.data && tasks.errorUpdateCount > 0 ? (
-          // Only with nothing to show: a refresh that fails keeps the threads already there. By the count, not
-          // isError, which each retry clears: the note stays put while it tries again.
-          <ThreadsError error={tasks.error} retrying={tasks.isFetching} onRetry={() => void tasks.refetch()} />
-        ) : tasks.isLoading ? (
-          // The heading and its buttons are there at once; only the rows wait.
-          <TaskGroup label="Threads" action={<ThreadsActions />} tasks={[]} loading />
-        ) : (
-          <>
-            {pinned.length > 0 && <TaskGroup label="Pinned" tasks={pinned} />}
-            <TaskGroup
-              label="Threads"
-              action={<ThreadsActions />}
-              tasks={rest}
-              empty={{ title: 'No threads yet', hint: 'Start one with New task' }}
-            />
-            {/* Archived comes after the last thread, so it isn't pushed down as more load. */}
-            {hasMore ? (
-              <MoreThreads shown={shown} loading={loadingMore && tasks.isFetching} failed={moreFailed} onLoad={loadMore} />
-            ) : (
-              <ArchivedGroup />
-            )}
-          </>
-        )}
+        {threads === 'environments' ? <EnvironmentThreads /> : <ThreadList />}
       </div>
 
       <OnboardingCard onNavigate={onNavigate} />
       <PlanButton />
       <UserRow />
     </div>
+  )
+}
+
+/** The sidebar's threads, a page at a time as the list is scrolled; pinned and running ones always come back. */
+function useThreadPages(page: number) {
+  const [shown, setShown] = useState(page)
+  const [moreFailed, setMoreFailed] = useState(false)
+  const tasks = useTasks(false, shown + 1)
+  // The next page couldn't load: back to the threads already there, with a note under them.
+  if (tasks.isError && !tasks.data && shown > page) {
+    setShown(shown - page)
+    setMoreFailed(true)
+  }
+  const pinned = (tasks.data ?? []).filter((t) => t.pinned)
+  const unpinned = (tasks.data ?? []).filter((t) => !t.pinned)
+  // While a page loads, the list is still the shorter one before it: the same rows, so its spinner stays in view.
+  const loadingMore = tasks.isPlaceholderData
+  const hasMore = loadingMore || (unpinned.filter((t) => t.status !== 'RUNNING').length > shown && shown + page < THREADS_MAX)
+  const loadMore = () => {
+    setMoreFailed(false)
+    if (loadingMore) void tasks.refetch()
+    else setShown(shown + page)
+  }
+  return { tasks, pinned, unpinned, shown, loadingMore, hasMore, moreFailed, loadMore }
+}
+
+/** ⌘⇧[ / ⌘⇧]: the task above or below the open one, in the order they're listed. */
+function useStepThreads(order: TaskSummary[]) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const step = (by: 1 | -1) => {
+    if (!order.length) return
+    const at = order.findIndex((task) => location.pathname === `/tasks/${task.id}`)
+    const next = at === -1 ? (by === 1 ? order[0] : order.at(-1)) : order[(at + by + order.length) % order.length]
+    if (next) void navigate(`/tasks/${next.id}`)
+  }
+  useCommands({ 'task.previous': () => step(-1), 'task.next': () => step(1) })
+}
+
+/** Every thread in one list, newest first. */
+function ThreadList() {
+  const { tasks, pinned, unpinned, shown, loadingMore, hasMore, moreFailed, loadMore } = useThreadPages(LIST_PAGE)
+  // Running threads sit in the list like any other (their spinner marks them), always shown.
+  const running = unpinned.filter((t) => t.status === 'RUNNING')
+  const others = unpinned.filter((t) => t.status !== 'RUNNING')
+  const rest = [...running, ...others.slice(0, loadingMore ? shown - LIST_PAGE : shown)].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+  useStepThreads([...pinned, ...rest])
+
+  // Only with nothing to show: a refresh that fails keeps the threads already there. By the count, not
+  // isError, which each retry clears: the note stays put while it tries again.
+  if (!tasks.data && tasks.errorUpdateCount > 0) {
+    return <ThreadsError error={tasks.error} retrying={tasks.isFetching} onRetry={() => void tasks.refetch()} />
+  }
+  // The heading and its buttons are there at once; only the rows wait.
+  if (tasks.isLoading) {
+    return (
+      <ThreadSection label="Threads" action={<ThreadsActions />} loading>
+        {LIST_SKELETON.map((width, index) => (
+          <TaskRowSkeleton key={index} width={width} />
+        ))}
+      </ThreadSection>
+    )
+  }
+  return (
+    <>
+      <PinnedThreads tasks={pinned} />
+      <ThreadSection label="Threads" action={<ThreadsActions />} empty={rest.length === 0}>
+        {rest.map((task) => (
+          <TaskRow key={task.id} task={task} />
+        ))}
+      </ThreadSection>
+      {/* Archived comes after the last thread, so it isn't pushed down as more load. */}
+      {hasMore ? <MoreThreads shown={shown} loading={loadingMore && tasks.isFetching} failed={moreFailed} onLoad={loadMore} /> : <ArchivedGroup />}
+    </>
+  )
+}
+
+/** Threads under the environment they run in (Settings, Appearance, Sidebar). */
+function EnvironmentThreads() {
+  const { tasks, pinned, unpinned, shown, loadingMore, hasMore, moreFailed, loadMore } = useThreadPages(GROUPED_PAGE)
+  const environments = useEnvironments()
+  const { taskId } = useParams()
+  const [opened, setOpened] = useOpenGroups()
+  /** How many threads a group shows, once Show more was used on it. */
+  const [groupShown, setGroupShown] = useState<Record<string, number>>({})
+  const rows = groupThreads(unpinned, environments.data ?? []).map((group) => {
+    // Until you open or shut it, a group is open when it has threads.
+    const open = opened[group.key] ?? group.threads.length > 0
+    const count = groupShown[group.key] ?? GROUP_FIRST
+    return { group, open, count, visible: visibleThreads(group, { open, limit: count, activeId: taskId }) }
+  })
+  useStepThreads([...pinned, ...rows.flatMap((row) => row.visible)])
+
+  if (!tasks.data && tasks.errorUpdateCount > 0) {
+    return <ThreadsError error={tasks.error} retrying={tasks.isFetching} onRetry={() => void tasks.refetch()} />
+  }
+  if (tasks.isLoading || environments.isLoading) {
+    return (
+      <ThreadSection label="Threads" action={<ThreadsActions />} loading>
+        {GROUPED_SKELETON.map((row, index) => (
+          <GroupedRowSkeleton key={index} {...row} />
+        ))}
+      </ThreadSection>
+    )
+  }
+  return (
+    <>
+      <PinnedThreads tasks={pinned} />
+      <ThreadSection label="Threads" action={<ThreadsActions />} empty={rows.length === 0 && pinned.length === 0}>
+        {rows.map(({ group, open, count, visible }) => (
+          <EnvironmentGroup
+            key={group.key}
+            group={group}
+            open={open}
+            visible={visible}
+            emptyLabel={loadingMore ? 'Loading…' : hasMore ? 'No recent threads' : 'No threads yet'}
+            onToggle={() => {
+              setOpened(group.key, !open)
+              // Its threads may just be older than the ones loaded.
+              if (!open && group.threads.length === 0 && hasMore) loadMore()
+            }}
+            onShowMore={() => setGroupShown((all) => ({ ...all, [group.key]: count + GROUP_MORE }))}
+          />
+        ))}
+      </ThreadSection>
+      {hasMore ? <MoreThreads shown={shown} loading={loadingMore && tasks.isFetching} failed={moreFailed} onLoad={loadMore} /> : <ArchivedGroup />}
+    </>
+  )
+}
+
+function PinnedThreads({ tasks }: { tasks: TaskSummary[] }) {
+  if (!tasks.length) return null
+  return (
+    <ThreadSection label="Pinned">
+      {tasks.map((task) => (
+        <TaskRow key={task.id} task={task} />
+      ))}
+    </ThreadSection>
+  )
+}
+
+/** A heading that stays at the top while its rows scroll under it. */
+function ThreadSection({
+  label,
+  action,
+  empty = false,
+  loading = false,
+  children,
+}: {
+  label: string
+  action?: ReactNode
+  /** Says there are no threads yet, in place of the rows. */
+  empty?: boolean
+  /** The rows are placeholders. */
+  loading?: boolean
+  children: ReactNode
+}) {
+  return (
+    <section className="mb-4">
+      <GroupHeading label={label} action={action} />
+      {empty ? (
+        <NoThreads />
+      ) : (
+        <ul aria-busy={loading || undefined} aria-label={loading ? 'Loading threads' : undefined} className={cx('flex flex-col gap-0.5', loading && 'animate-pulse')}>
+          {children}
+        </ul>
+      )}
+    </section>
   )
 }
 
@@ -174,32 +289,52 @@ function SearchEverything() {
 
 /** The Threads heading's buttons: search threads, and a new task. */
 function ThreadsActions() {
+  const navigate = useNavigate()
+  const hint = useShortcutHint('task.new')
   return (
     <span className="-my-1 -mr-1.5 ml-auto flex items-center gap-0.5">
       <SearchThreadsButton />
-      <NewTaskButton />
+      {/* (Its click goes on to the list's, which shuts the phone drawer.) */}
+      <IconButton label="New task" shortcut={hint} size="xs" onClick={() => void navigate('/tasks/new')} className="size-6! rounded-[6px]! text-fg-subtle hover:text-foreground">
+        <IconAdd className="size-3.5" />
+      </IconButton>
     </span>
   )
 }
 
-/** The + on the Threads heading: the new task page. (Its click goes on to the list's, which shuts the phone drawer.) */
-function NewTaskButton() {
-  const navigate = useNavigate()
-  const hint = useShortcutHint('task.new')
-  return (
-    <IconButton label="New task" shortcut={hint} size="xs" onClick={() => void navigate('/tasks/new')} className="size-6! rounded-[6px]! text-fg-subtle hover:text-foreground">
-      <IconAdd className="size-3.5" />
-    </IconButton>
-  )
+const OPEN_GROUPS_KEY = 'sidebar-open-groups'
+
+/** The groups you opened or shut, remembered in this browser. */
+function useOpenGroups() {
+  const [opened, setOpened] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(OPEN_GROUPS_KEY) ?? '{}')
+      return saved && typeof saved === 'object' ? (saved as Record<string, boolean>) : {}
+    } catch {
+      return {}
+    }
+  })
+  const set = (key: string, open: boolean) => {
+    const next = { ...opened, [key]: open }
+    setOpened(next)
+    try {
+      localStorage.setItem(OPEN_GROUPS_KEY, JSON.stringify(next))
+    } catch {
+      // Private mode: remembered for this page only.
+    }
+  }
+  return [opened, set] as const
 }
 
-/** Threads shown at first, and added each time the list is scrolled to its end. */
-const THREADS_PAGE = 20
+/** Threads loaded at first, and added each time the list is scrolled to its end. */
+const LIST_PAGE = 20
+/** The same, grouped by environment: enough at once to fill them. */
+const GROUPED_PAGE = 200
 /** The most the server lists at once; older ones are found with search. */
 const THREADS_MAX = 500
 
 /** Title widths of the placeholder rows while threads load, so they don't look like one block. */
-const SKELETON_ROWS = [72, 54, 80, 62, 46, 68, 58]
+const LIST_SKELETON = [72, 54, 80, 62, 46, 68, 58]
 
 /** A thread row's shape while threads load: the title with its age on the right, and the line under it. */
 function TaskRowSkeleton({ width }: { width: number }) {
@@ -216,51 +351,44 @@ function TaskRowSkeleton({ width }: { width: number }) {
   )
 }
 
-function TaskGroup({
-  label,
-  action,
-  tasks,
-  empty,
-  loading = false,
-}: {
-  label: string
-  action?: ReactNode
-  tasks: TaskSummary[]
-  /** Shown, with an icon, when the group has no threads. */
-  empty?: { title: string; hint?: string }
-  /** Placeholder rows under the heading. */
-  loading?: boolean
-}) {
+/** Placeholder rows, grouped: environments, and threads indented under them. */
+const GROUPED_SKELETON = [
+  { width: 38, nested: false },
+  { width: 72, nested: true },
+  { width: 54, nested: true },
+  { width: 46, nested: false },
+  { width: 80, nested: true },
+  { width: 34, nested: false },
+  { width: 62, nested: true },
+]
+
+function GroupedRowSkeleton({ width, nested }: { width: number; nested: boolean }) {
   return (
-    <section className="mb-4">
-      <h2 className="sticky top-0 z-10 flex items-center bg-sidebar px-2.5 pt-2 pb-1.5 text-[12.5px] font-semibold text-fg-muted after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-linear-to-b after:from-sidebar after:to-transparent after:opacity-0 after:transition-opacity after:duration-150 after:content-[''] group-data-[scrolled=true]/list:after:opacity-100">
-        {label}
-        {action}
-      </h2>
-      {loading ? (
-        <ul aria-busy="true" aria-label="Loading threads" className="flex animate-pulse flex-col gap-0.5">
-          {SKELETON_ROWS.map((width, index) => (
-            <TaskRowSkeleton key={index} width={width} />
-          ))}
-        </ul>
-      ) : tasks.length === 0 ? (
-        empty && (
-          <div className="flex flex-col items-center gap-2 px-4 pt-6 pb-2 text-center">
-            <span className="flex text-fg-subtle">
-              <IconChat className="size-5.5" />
-            </span>
-            <p className="text-[13px] font-medium text-fg-muted">{empty.title}</p>
-            {empty.hint && <p className="-mt-1.5 text-[12.5px] text-fg-faint">{empty.hint}</p>}
-          </div>
-        )
-      ) : (
-        <ul className="flex flex-col gap-0.5">
-          {tasks.map((task) => (
-            <TaskRow key={task.id} task={task} />
-          ))}
-        </ul>
-      )}
-    </section>
+    <li className={cx('flex h-8 items-center gap-2 pr-2.5', nested ? NESTED_INDENT : 'pl-2.5')}>
+      {!nested && <span className="size-4 shrink-0 rounded-[4px] bg-wash-strong" />}
+      <span className={cx('h-2.5 rounded-full', nested ? 'bg-wash' : 'bg-wash-strong')} style={{ width: `${width}%` }} />
+    </li>
+  )
+}
+
+function GroupHeading({ label, action }: { label: string; action?: ReactNode }) {
+  return (
+    <h2 className="sticky top-0 z-10 flex items-center bg-sidebar px-2.5 pt-2 pb-1.5 text-[12.5px] font-semibold text-fg-muted after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-linear-to-b after:from-sidebar after:to-transparent after:opacity-0 after:transition-opacity after:duration-150 after:content-[''] group-data-[scrolled=true]/list:after:opacity-100">
+      {label}
+      {action}
+    </h2>
+  )
+}
+
+function NoThreads() {
+  return (
+    <div className="flex flex-col items-center gap-2 px-4 pt-6 pb-2 text-center">
+      <span className="flex text-fg-subtle">
+        <IconChat className="size-5.5" />
+      </span>
+      <p className="text-[13px] font-medium text-fg-muted">No threads yet</p>
+      <p className="-mt-1.5 text-[12.5px] text-fg-faint">Start one with New task</p>
+    </div>
   )
 }
 
@@ -314,10 +442,7 @@ function ThreadsError({ error, retrying, onRetry }: { error: unknown; retrying: 
   if (error && error !== last) setLast(error)
   return (
     <section className="mb-4">
-      <h2 className="flex items-center px-2.5 pt-2 pb-1.5 text-[12.5px] font-semibold text-fg-muted">
-        Threads
-        <ThreadsActions />
-      </h2>
+      <GroupHeading label="Threads" action={<ThreadsActions />} />
       <div role="alert" className="flex flex-col items-center gap-2 px-4 pt-6 pb-2 text-center">
         <span className="flex text-fg-subtle">
           <IconError className="size-5.5" />
@@ -344,7 +469,86 @@ function ThreadsError({ error, retrying, onRetry }: { error: unknown; retrying: 
   )
 }
 
-function TaskRow({ task }: { task: TaskSummary }) {
+/** Rows under an environment start where its name does: past the icon and its gap. */
+const NESTED_INDENT = 'pl-[34px]'
+
+/** An environment (or, for threads without one, a repo): click to open or shut it; its threads are indented under it. */
+function EnvironmentGroup({
+  group,
+  open,
+  visible,
+  emptyLabel,
+  onToggle,
+  onShowMore,
+}: {
+  group: ThreadGroup
+  open: boolean
+  visible: TaskSummary[]
+  /** Shown when it's open with no threads. */
+  emptyLabel: string
+  onToggle: () => void
+  onShowMore: () => void
+}) {
+  // A thread at work that its shut group hides.
+  const hiddenRunning = group.threads.some((t) => t.status === 'RUNNING' && !visible.includes(t))
+  return (
+    <li>
+      <div className="group/env relative">
+        <button
+          type="button"
+          aria-expanded={open}
+          title={group.name}
+          onClick={(event) => {
+            // Keep the mobile drawer open while expanding.
+            event.stopPropagation()
+            onToggle()
+          }}
+          className="flex h-8 w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-[13.5px] font-medium text-fg-muted transition-colors duration-150 group-hover/env:bg-wash group-hover/env:text-foreground"
+        >
+          <span className="flex size-4 shrink-0 items-center justify-center text-fg-subtle">
+            {group.environmentId ? <IconLayers className="size-4" /> : <FaGithub className="size-3.5" />}
+          </span>
+          <span className="truncate">{group.name}</span>
+          {hiddenRunning && <StatusIcon status="RUNNING" />}
+          <IconChevronRight
+            className={cx(
+              'ml-auto size-3.5 shrink-0 text-fg-subtle opacity-0 transition-[opacity,transform] duration-200 ease-soft group-hover/env:opacity-100 touch:opacity-100',
+              open && 'rotate-90',
+            )}
+          />
+        </button>
+      </div>
+      {(open || visible.length > 0) && (
+        <ul className="mt-0.5 flex flex-col gap-0.5">
+          {visible.map((task) => (
+            <TaskRow key={task.id} task={task} nested />
+          ))}
+          {open && group.threads.length === 0 && (
+            <li className={cx('flex h-8 items-center text-[13px] text-fg-faint', NESTED_INDENT)}>{emptyLabel}</li>
+          )}
+          {open && visible.length < group.threads.length && (
+            <li className="flex h-8 items-center justify-center">
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onShowMore()
+                }}
+                className="flex h-6 items-center gap-1 px-2.5 text-[12.5px] font-medium text-fg-muted transition-colors duration-150 hover:text-foreground"
+              >
+                Show more
+                <IconChevronDown className="size-3" />
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </li>
+  )
+}
+
+/** A thread. `nested` under its environment: one line, its logos beside the title. */
+function TaskRow({ task, nested = false }: { task: TaskSummary; nested?: boolean }) {
   const { taskId } = useParams()
   const navigate = useNavigate()
   const active = taskId === task.id
@@ -387,7 +591,8 @@ function TaskRow({ task }: { task: TaskSummary }) {
   }
 
   const itemClass = cx(
-    'flex items-center gap-2 rounded-[6px] px-2.5 text-[13.5px] transition-colors duration-150',
+    'flex items-center gap-2 rounded-[6px] pr-2.5 text-[13.5px] transition-colors duration-150',
+    nested ? NESTED_INDENT : 'pl-2.5',
     // Active shows in the color only: a bolder title would be wider and shift.
     active || menuOpen ? 'bg-wash-strong text-foreground' : 'text-fg-muted group-hover:bg-wash group-hover:text-foreground',
   )
@@ -429,14 +634,21 @@ function TaskRow({ task }: { task: TaskSummary }) {
           />
         </div>
       ) : (
-        <Link to={`/tasks/${task.id}`} className={cx(itemClass, 'min-h-8 flex-col items-stretch gap-0 py-1.5')}>
+        <Link to={`/tasks/${task.id}`} className={cx(itemClass, 'min-h-8 flex-col items-stretch gap-0 py-1.5', nested && 'justify-center')}>
           {/* The title (room on the right for the age); a spinner before it while it runs. */}
-          <span className="flex min-w-0 items-center gap-2 pr-8 leading-[18px]">
-            {running && <StatusIcon status={task.status} />}
+          <span className={cx('flex min-w-0 items-center gap-2 leading-[18px]', nested ? 'pr-9' : 'pr-8')}>
+            {/* Nested, the spinner sits under the environment's icon, so titles stay lined up. */}
+            {running && (
+              <span className={cx('flex', nested && 'absolute left-2.5')}>
+                <StatusIcon status={task.status} />
+              </span>
+            )}
             <span className="truncate">{task.title}</span>
+            {/* Nested, its sandbox and agents are on the title's line, before the age. */}
+            {nested && <ThreadLogos meta={meta} className="ml-auto" />}
           </span>
           {/* Below: where it runs on the left; its sandbox and agents at the far right. */}
-          <ThreadMetaLine meta={meta} className="-mt-0.5" />
+          {!nested && <ThreadMetaLine meta={meta} className="-mt-0.5" />}
         </Link>
       )}
 
@@ -446,7 +658,8 @@ function TaskRow({ task }: { task: TaskSummary }) {
           <span
             className={cx(
               // On the title's line.
-              'pointer-events-none absolute top-1.5 right-2.5 flex h-[18px] items-center text-[12px] text-fg-faint tabular-nums transition-opacity duration-150',
+              nested ? 'top-[7px]' : 'top-1.5',
+              'pointer-events-none absolute right-2.5 flex h-[18px] items-center text-[12px] text-fg-faint tabular-nums transition-opacity duration-150',
               'group-focus-within:opacity-0 group-hover:opacity-0 touch:opacity-0',
               menuOpen && 'opacity-0',
             )}

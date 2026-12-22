@@ -76,7 +76,6 @@ export const isloProvider: SandboxProvider = {
     defaultTemplate: env.SANDBOX_IMAGE,
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: false },
     sizes: sizeOptions(),
-    beta: true,
   },
 
   verify: (credentials) =>

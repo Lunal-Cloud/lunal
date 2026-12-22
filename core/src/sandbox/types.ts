@@ -180,8 +180,6 @@ export interface ProviderInfo extends ConnectorInfo {
   sizes: SizeOption[]
   /** The one machine every sandbox gets, when the size is fixed (an E2B template). */
   fixedSize?: Machine
-  /** Not yet run against a real account: shown as Beta. */
-  beta?: boolean
   /** Operating systems besides Linux its sandboxes can run. */
   platforms?: PlatformInfo[]
   /**

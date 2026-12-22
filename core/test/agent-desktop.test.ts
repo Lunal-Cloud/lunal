@@ -8,7 +8,6 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('../src/lib/prisma.ts', () => ({ prisma: { sandbox: { findUniqueOrThrow: async () => ({ userId: 'user' }) } } }))
 vi.mock('../src/services/task-service.ts', () => ({ taskSandbox: vi.fn() }))
-vi.mock('../src/services/preview-gateway.ts', () => ({ previewOrigin: () => 'https://box.example' }))
 vi.mock('../src/services/daemon-service.ts', () => ({ callSandbox: mocks.call }))
 vi.mock('../src/services/daemon-gateway.ts', () => ({
   notifyDaemon: mocks.notify,

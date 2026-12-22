@@ -8,6 +8,7 @@ import { callDaemon, followDaemon, notifyDaemon, waitForDaemon } from './daemon-
 import { callSandbox, ensureDaemon } from './daemon-service.js'
 import { sandboxToucher } from './sandbox-service.js'
 import { markSetup, setupKey, type SandboxSetup } from './sandbox-setup.js'
+import { liveSharedVars } from './sandbox-vars.js'
 import { timeEnd, timeMark } from '../lib/timing.js'
 
 /*
@@ -411,19 +412,23 @@ export const startAgentRun = async (input: StartAgentInput) => {
   })
   timeMark(input.messageId, 'tracked')
   try {
-    const [history, message] = await Promise.all([
+    const [history, message, shared] = await Promise.all([
       input.sessionId && HISTORY_FALLBACK.has(runtime.kind) ? chatHistory(input.chatId, [input.messageId]) : undefined,
       input.message,
+      liveSharedVars(input.sandboxId),
       phased,
     ])
     timeMark(input.messageId, 'files')
     if (input.cancelled?.()) throw new HttpError(409, 'stopped', 'Stopped.')
+    const setup = agentSetup(credential)
     await startWhenFree(() => callSandbox(input.userId, input.sandboxId, 'agent.start', {
       chatId: input.chatId,
       runId,
       agent: runtime.kind,
       cwd: input.cwd,
-      ...agentSetup(credential),
+      ...setup,
+      // Shared variables changed since the sandbox was made; the agent's own settings win.
+      env: { ...shared, ...setup.env },
       sessionId: input.sessionId ?? undefined,
       history,
       prompt: {

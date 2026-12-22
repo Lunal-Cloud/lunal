@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Outlet, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import { IconMenu, IconPanelLeftOpen } from '@/icons'
 import Sidebar from '@/components/layout/Sidebar'
@@ -8,11 +8,15 @@ import SettingsSidebar from '@/components/settings/SettingsSidebar'
 import { IconButton } from '@/components/ui/Button'
 import { cx } from '@/components/ui/cx'
 import QuickInputHost from '@/components/tasks/QuickInput'
+import SidebarResizer from '@/components/tasks/SidebarResizer'
 import { useSettings } from '@/hooks/useSettings'
 import { useCommands } from '@/lib/shortcuts/dispatcher'
 import { setKeybindingOverrides, useShortcutHint } from '@/lib/shortcuts/store'
+import { MAIN_SIDEBAR } from '@/lib/sidebarWidth'
 
 const COLLAPSED_KEY = 'sidebar-collapsed'
+/** As dragged, but never so wide that a narrower window's page has no room. */
+const SIDEBAR_WIDTH_CLASS = 'w-[min(var(--sidebar-width),40vw)]'
 
 /** What the shell gives its pages. */
 export interface ShellContext {
@@ -45,6 +49,8 @@ const readCollapsed = () => {
 /** Sidebar + page. Desktop: collapsible column. Mobile: slide-over drawer. */
 export default function AppShell() {
   const [collapsed, setCollapsed] = useState(readCollapsed)
+  const [sidebarWidth, setSidebarWidth] = useState(MAIN_SIDEBAR.read)
+  const [resizing, setResizing] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const closeDrawer = useCallback(() => setDrawerOpen(false), [])
   const openMenu = useCallback(() => setDrawerOpen(true), [])
@@ -140,18 +146,23 @@ export default function AppShell() {
     // inset, rounded panel beside it. Phones: the page fills the screen.
     <div className="flex h-dvh overflow-hidden bg-background md:bg-sidebar">
       {/* Slides shut: the column narrows while the sidebar keeps its width, clipped. */}
-      <aside
-        className={cx(
-          'hidden shrink-0 overflow-hidden transition-[width,opacity] duration-300 ease-soft select-none motion-reduce:transition-none md:block',
-          collapsed ? 'w-0 opacity-0' : 'w-64',
-        )}
-        inert={collapsed}
-        aria-hidden={collapsed || undefined}
-      >
-        <div className="h-full w-64">
-          {inSettings ? <SettingsSidebar backTo={backTo} onCollapse={() => setCollapsed(true)} /> : <Sidebar onCollapse={() => setCollapsed(true)} />}
-        </div>
-      </aside>
+      <div className="relative hidden shrink-0 md:block" style={{ '--sidebar-width': `${sidebarWidth}px` } as CSSProperties} data-sidebar-width>
+        <aside
+          className={cx(
+            'h-full overflow-hidden select-none',
+            // Only opening and closing slide; a drag follows at once.
+            resizing ? 'transition-none' : 'transition-[width,opacity] duration-300 ease-soft motion-reduce:transition-none',
+            collapsed ? 'w-0 opacity-0' : SIDEBAR_WIDTH_CLASS,
+          )}
+          inert={collapsed}
+          aria-hidden={collapsed || undefined}
+        >
+          <div className={cx('h-full', SIDEBAR_WIDTH_CLASS)}>
+            {inSettings ? <SettingsSidebar backTo={backTo} onCollapse={() => setCollapsed(true)} /> : <Sidebar onCollapse={() => setCollapsed(true)} />}
+          </div>
+        </aside>
+        {!collapsed && <SidebarResizer edge="right" limits={MAIN_SIDEBAR} width={sidebarWidth} onResize={setSidebarWidth} onDragChange={setResizing} />}
+      </div>
 
       <AnimatePresence>
         {drawerOpen && (

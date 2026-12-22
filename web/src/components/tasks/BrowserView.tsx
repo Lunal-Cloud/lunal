@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import Button from '@/components/ui/Button'
 import ChipSelect from '@/components/tasks/ChipSelect'
 import { toast } from '@/lib/toast'
 import { IconArrowRight, IconBug, IconGlobe, IconInfo, IconOpen, IconReload, IconRotate } from '@/icons'
@@ -164,14 +165,17 @@ function DevtoolsPanel({
  */
 export default function BrowserView({
   task,
+  initialAddress,
   open,
   onTabInfo,
 }: {
   task: Task
+  /** What the tab had open last time: loaded again. */
+  initialAddress?: string | null
   /** An address to open, from a link in the chat; a new nonce opens it again. */
   open?: { address: string; nonce: number } | null
   /** What its tab shows: the page's title (or address) and favicon. */
-  onTabInfo?: (info: { label: string; icon: string | null }) => void
+  onTabInfo?: (info: { label: string; icon: string | null; address: string }) => void
 }) {
   const sandboxId = task.sandbox?.id
   const [devtoolsOpen, setDevtoolsOpen] = useState(false)
@@ -218,7 +222,7 @@ export default function BrowserView({
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
   }
-  const [address, setAddress] = useState('localhost:3000')
+  const [address, setAddress] = useState(initialAddress ?? 'localhost:3000')
   const [page, setPage] = useState<Page | null>(null)
   const [loading, setLoading] = useState(false)
   /** Bumped to reload the frame. */
@@ -287,11 +291,15 @@ export default function BrowserView({
     window.addEventListener('pointerup', up)
   }
 
-  const go = async (to = address) => {
+  /** The address that couldn't be loaded again when the page opened: said in the tab, not in a toast. */
+  const [notRestored, setNotRestored] = useState<string | null>(null)
+
+  const go = async (to = address, restoring = false) => {
     const target = parseAddress(to)
     if (!target) return void toast.error('Enter a local address, like localhost:3000 or just 3000.')
     if (!sandboxId) return void toast.error('This task has no sandbox yet. Send a message to start one.')
     setLoading(true)
+    setNotRestored(null)
     try {
       const preview = (await api.post(`/tasks/${task.id}/preview`, { port: target.port })).data.data as {
         url: string
@@ -300,12 +308,13 @@ export default function BrowserView({
       const display = `localhost:${target.port}${target.path === '/' ? '' : target.path}`
       setAddress(display)
       const url = `${preview.url.replace(/\/$/, '')}${target.path}`
-      onTabInfo?.({ label: display, icon: faviconOf(url) })
+      onTabInfo?.({ label: display, icon: faviconOf(url), address: display })
       setPage({ address: display, url: `${preview.url.replace(/\/$/, '')}${target.path}`, devtools: preview.devtools })
       setFrameLoading(true)
       setReloads((value) => value + 1)
     } catch (cause) {
-      toast.error(apiErrorMessage(cause, "Couldn't open a preview for that port."))
+      if (restoring) setNotRestored(to)
+      else toast.error(apiErrorMessage(cause, "Couldn't open a preview for that port."))
     } finally {
       setLoading(false)
     }
@@ -328,7 +337,7 @@ export default function BrowserView({
       const address = `localhost:${port}${path === '/' ? '' : path}`
       const title = typeof data.title === 'string' ? data.title.trim().slice(0, 200) : ''
       const icon = typeof data.icon === 'string' && /^(https?:|data:image\/)/.test(data.icon) ? data.icon : faviconOf(page.url)
-      tabInfo.current?.({ label: title || address, icon })
+      tabInfo.current?.({ label: title || address, icon, address })
       setNav({ back: data.back === true, forward: data.forward === true })
       // An app's own navigation shows in the address bar, unless you're typing there.
       if (port && document.activeElement?.getAttribute('aria-label') !== 'Address') setAddress(address)
@@ -336,6 +345,15 @@ export default function BrowserView({
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   }, [page])
+
+  // Back on the page it had open, unless a link was just clicked for this tab.
+  const restored = useRef(false)
+  useEffect(() => {
+    if (restored.current || !initialAddress || open || !sandboxId) return
+    restored.current = true
+    void go(initialAddress, true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it opens
+  }, [])
 
   // A link clicked in the chat.
   const opened = useRef<number | null>(null)
@@ -520,9 +538,16 @@ export default function BrowserView({
               <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-fg-subtle select-none">
                 <IconGlobe className="size-14 text-fg-faint opacity-70 [&_[stroke-width]]:[stroke-width:1]" />
                 <div className="flex flex-col gap-1">
-                  <p className="text-[15px] font-medium text-fg-muted">No page open</p>
-                  <p className="text-[13px]">Start a dev server in the Terminal, then open its address above</p>
+                  <p className="text-[15px] font-medium text-fg-muted">{notRestored ? `Couldn’t open ${hostOf(notRestored)}` : 'No page open'}</p>
+                  <p className="text-[13px]">
+                    {notRestored ? 'The sandbox may still be waking up' : 'Start a dev server in the Terminal, then open its address above'}
+                  </p>
                 </div>
+                {notRestored && (
+                  <Button size="sm" onClick={() => void go(notRestored)}>
+                    Try again
+                  </Button>
+                )}
               </div>
             )}
           </div>

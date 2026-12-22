@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { FaGithub } from 'react-icons/fa'
 import { Link } from 'react-router-dom'
-import { IconAdd, IconArrowUpRight, IconChevronRight, IconCheckCircle, IconError, IconLock, IconMore, IconSearch, IconUnlink } from '@/icons'
+import { IconAdd, IconArrowUpRight, IconChevronRight, IconCheckCircle, IconError, IconLock, IconMore, IconUnlink } from '@/icons'
 import { rowsClass, SettingsSection } from '@/components/settings/SettingsFrame'
 import Badge from '@/components/ui/Badge'
 import { IconButton } from '@/components/ui/Button'
 import { cx } from '@/components/ui/cx'
 import Menu, { MenuItem } from '@/components/ui/Menu'
+import SearchField from '@/components/ui/SearchField'
 import { Loading } from '@/components/ui/Spinner'
 import { buttonClass } from '@/components/ui/classes'
 import { useDisconnectGithub, useGithubRepos, useGithubStatus, type GithubInstallation } from '@/hooks/useGithub'
@@ -220,20 +221,15 @@ function Repositories({ installations }: { installations: GithubInstallation[] }
   if (!installations.length) return null
   return (
     <SettingsSection title="Repositories" description="What the agent can clone, and push to where you have write access.">
-      <label className="mb-2 flex h-9 items-center gap-2 rounded-[8px] bg-surface px-3 text-fg-subtle shadow-card focus-within:shadow-control-focus">
-        <IconSearch className="size-4 shrink-0" />
-        <input
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value)
-            setShown(PAGE)
-          }}
-          placeholder="Search repositories"
-          aria-label="Search repositories"
-          className="min-w-0 flex-1 bg-transparent text-[13.5px] text-foreground outline-none placeholder:text-fg-faint focus-visible:outline-none"
-        />
-        {repos.data && <span className="text-[12px] tabular-nums">{matches.length}</span>}
-      </label>
+      <SearchField
+        value={query}
+        onChange={(value) => {
+          setQuery(value)
+          setShown(PAGE)
+        }}
+        label="Search repositories"
+        count={repos.data && matches.length}
+      />
       {repos.isLoading ? (
         <Loading className="py-10" />
       ) : repos.isError ? (

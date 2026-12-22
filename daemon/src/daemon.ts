@@ -8,6 +8,7 @@ import { registerExec } from './exec.ts'
 import { registerFiles } from './files.ts'
 import { registerHealth } from './health.ts'
 import { registerPorts } from './ports.ts'
+import { registerPreviewLinks } from './preview-links.ts'
 import { log } from './log.ts'
 import { Rpc } from './rpc.ts'
 import { registerTerminal } from './terminal.ts'
@@ -27,6 +28,7 @@ registerFiles(rpc)
 registerTerminal(rpc)
 registerPorts(rpc)
 registerDesktop(rpc)
+registerPreviewLinks(rpc)
 registerAgents(rpc)
 
 const terminalPort = serveTerminals(config.token) ?? undefined

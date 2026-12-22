@@ -6,6 +6,28 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
 
+## web 0.1.0-beta.27 - 2026-12-22
+
+- Expo's QR code opens on your phone. It now holds the sandbox's public link, so you scan it as usual, with no tunnel. Terminals opened before this need reopening. Anyone with the code can open that preview.
+- Agents can get the public link to any port in their sandbox, for your phone, a webhook or a mobile app's API.
+- The sidebar can group threads by environment: pick it in Settings → Appearance. Drag the sidebar's edge to resize it.
+- Threads show their sandbox and agent logos beside the title.
+- Changed environment variables now reach start scripts, and terminals brought back in a new sandbox.
+
+## web 0.1.0-beta.26 - 2026-12-22
+
+- Changes to an environment, or in Settings → General and Sandboxes → Settings, wait for you: a bar at the bottom of the page has Save changes and Discard. The browser asks before closing the tab while something isn't saved.
+- An empty chat shows its agent's logo.
+
+## web 0.1.0-beta.25 - 2026-12-22
+
+- A task opens the way you left it: its view, chat, open files, browser pages, terminals and sidebar come back after switching tasks, a refresh, in a new tab or on another device.
+- A terminal open in two windows no longer jumps between them. The older window says so, with Use it here to take it back.
+- Changed environment variables reach running sandboxes with your next message. Only the .env files and variables that changed are touched, and the setup script doesn't run again for them.
+- Your sandboxes, under Sandboxes → Settings, are listed by task and stay in step with the providers: one you delete or pause in a provider's dashboard changes here too. Terminate asks first.
+- Environments, Agents and Sandboxes have a search field.
+- Checking on a paused Superserve sandbox no longer wakes it.
+
 ## web 0.1.0-beta.24 - 2026-12-22
 
 - Every agent can use your terminals and the desktop. It reads and types in the terminal tabs you have open, and starts, looks at, clicks and types on the same desktop you watch. When access asks first, typing and clicking ask, showing exactly what will be typed or where it will click. Looking never asks.

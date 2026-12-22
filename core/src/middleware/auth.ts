@@ -2,6 +2,7 @@ import { getAuth } from '@clerk/express'
 import type { NextFunction, Request, Response } from 'express'
 import type { Role, User } from '../generated/prisma/client.js'
 import { forbidden, unauthorized } from '../lib/http-error.js'
+import { isAzpAllowedWithoutOrigin } from '../lib/origins.js'
 import { getOrProvisionUser, refreshLocation } from '../services/user-service.js'
 
 declare global {
@@ -16,12 +17,13 @@ declare global {
 
 /**
  * Requires a valid Clerk session token (signature, expiry and `azp` are
- * checked by clerkMiddleware), then loads the local user and enforces
- * app-level access rules.
+ * checked by clerkMiddleware, or here for native apps, which send no Origin),
+ * then loads the local user and enforces app-level access rules.
  */
 export const requireAuth = async (req: Request, _res: Response, next: NextFunction) => {
   const auth = getAuth(req, { acceptsToken: 'session_token' })
   if (!auth.isAuthenticated) throw unauthorized()
+  if (!req.headers.origin && !isAzpAllowedWithoutOrigin(auth.sessionClaims.azp)) throw unauthorized()
 
   const user = await getOrProvisionUser(auth.userId)
   if (!user) throw unauthorized()

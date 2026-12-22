@@ -1,5 +1,5 @@
 import { DAEMON_TERMINAL_PORT, type AccessMode, type PromptPart, type RequestReply } from '@lunal/shared'
-import { Prisma, type Sandbox, type Task, type TaskAttachment, type TaskChat, type TaskMessage, type TaskStatus } from '../generated/prisma/client.js'
+import { Prisma, type Sandbox, type Task, type TaskAttachment, type TaskChat, type TaskLayout, type TaskMessage, type TaskStatus } from '../generated/prisma/client.js'
 import { isProduction } from '../config/env.js'
 import { errorReason } from '../lib/error-reason.js'
 import { badRequest, conflict, HttpError, notFoundError } from '../lib/http-error.js'
@@ -19,6 +19,8 @@ import { ensureGitLogin, freshenGitLogin } from './git-login.js'
 import { checkSandboxKey, createSandbox, destroySandbox, refreshSandbox, toSandboxDto } from './sandbox-service.js'
 import { deleteTaskSnapshots, restoreSnapshot, snapshotsEnabled } from './snapshot-service.js'
 import { setupOf } from './sandbox-setup.js'
+import { envFilesCurrent, noteFileVars, noteSharedVars, updateEnvFiles } from './sandbox-vars.js'
+import { toLayoutDto } from './task-layout.js'
 import { reopenTerminals, runStartScripts } from './terminal-resume.js'
 
 /*
@@ -121,7 +123,7 @@ export const taskRepos = (task: Pick<Task, 'repos' | 'repoFullName' | 'baseBranc
     ? (task.repos as unknown as RepoRef[])
     : [{ fullName: task.repoFullName, baseBranch: task.baseBranch }]
 
-export const toTaskDto = (task: TaskWithSandbox & { chats: TaskChat[]; messages: (TaskMessage & { attachments?: AttachmentInfo[] })[] }) => ({
+export const toTaskDto = (task: TaskWithSandbox & { layout?: TaskLayout | null; chats: TaskChat[]; messages: (TaskMessage & { attachments?: AttachmentInfo[] })[] }) => ({
   ...toTaskSummary(task),
   baseBranch: task.baseBranch,
   repos: taskRepos(task),
@@ -133,6 +135,8 @@ export const toTaskDto = (task: TaskWithSandbox & { chats: TaskChat[]; messages:
   size: task.size,
   os: (task.os ?? 'linux') as SandboxOs,
   sandbox: task.sandbox ? toSandboxDto(task.sandbox) : null,
+  /** What its page had open. */
+  layout: toLayoutDto(task.layout),
   chats: task.chats.map(toChatDto),
   messages: task.messages.map(toMessageDto),
 })
@@ -175,6 +179,7 @@ export const getAttachment = async (userId: string, taskId: string, attachmentId
 /** What a task is read with: its sandbox, chats and messages (with their files' details). */
 const TASK_INCLUDE = {
   sandbox: true,
+  layout: true,
   chats: { orderBy: { number: 'asc' } },
   messages: { orderBy: { createdAt: 'asc' }, include: { attachments: { select: ATTACHMENT_INFO, orderBy: { createdAt: 'asc' } } } },
 } satisfies Prisma.TaskInclude
@@ -573,6 +578,7 @@ const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | 
     // Where a provider opens ports only when a sandbox is made: for terminals straight from the daemon.
     ports: [DAEMON_TERMINAL_PORT],
   })
+  if (environment) await noteSharedVars(sandbox.id, environmentVars(environment))
   // The saved work (snapshotId) stays until it's restored into this one.
   await prisma.task.update({ where: { id: task.id }, data: { sandboxId: sandbox.id } })
   return sandbox
@@ -589,6 +595,7 @@ const prepareWork = async (userId: string, task: Task, sandbox: Sandbox, phase: 
   const environment = task.environmentId ? await prisma.environment.findUnique({ where: { id: task.environmentId } }) : null
   const varsByRepo = environment ? repoEnvironmentVars(environment) : {}
   if (Object.keys(varsByRepo).length) await writeRepoEnvFiles(userId, ready.id, sandboxRepos(ready), varsByRepo)
+  if (environment) await noteFileVars(ready.id, varsByRepo)
   return ready
 }
 
@@ -677,14 +684,15 @@ const missedPrompts = async (chatId: string, before: string) => {
 
 /**
  * The task's sandbox if it's ready to work in as it is: running, its daemon
- * connected, its work in place and the environment's scripts run. Database
+ * connected, its work in place, its .env files as the environment has them now
+ * and the environment's scripts run. Database
  * reads only. Else null, and readyTaskSandbox does what's missing.
  */
 const readySandbox = async (userId: string, taskId: string) => {
   const task = await prisma.task.findFirst({ where: { id: taskId, userId }, select: { sandbox: true, environment: true } })
   const sandbox = task?.sandbox
   if (!sandbox || sandbox.status !== 'RUNNING' || !daemonStatus(sandbox.id).connected || !sandboxRepos(sandbox).length) return null
-  return environmentScriptsDone(sandbox, task.environment) ? sandbox : null
+  return envFilesCurrent(sandbox, task.environment) && environmentScriptsDone(sandbox, task.environment) ? sandbox : null
 }
 
 /**
@@ -706,8 +714,10 @@ const readyTaskSandbox = (userId: string, taskId: string, phase: Phase) =>
     const ready = fresh ? await prepareWork(userId, task, sandbox, phase) : sandbox
     // git logs in to GitHub by itself here (for a push from the terminal or by the agent).
     await ensureGitLogin(userId, ready)
-    // The environment's setup and update scripts, unless they've already run here as they are now.
     const environment = task.environment
+    // Variables changed since its .env files were written.
+    if (!fresh) await updateEnvFiles(userId, ready, environment)
+    // The environment's setup and update scripts, unless they've already run here as they are now.
     await runEnvironmentScripts(userId, ready, environment, phase)
     // What was running before: the saved terminals, then the start scripts (dev servers). In the
     // background: the agent doesn't wait for them, and they never fail the run.

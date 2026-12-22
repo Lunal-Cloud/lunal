@@ -1,6 +1,7 @@
 import { useTheme } from 'next-themes'
 import { cx } from '@/components/ui/cx'
 import { COLOR_THEMES, setColorTheme, themeById, useColorTheme, type Palette } from '@/lib/colorTheme'
+import { setSidebarThreads, useSidebarThreads, type SidebarThreads } from '@/lib/sidebarThreads'
 
 const mix = (a: string, percent: number, b: string) => `color-mix(in srgb, ${a} ${percent}%, ${b})`
 
@@ -70,6 +71,85 @@ export function ModePicker() {
             className={cx(
               'mt-1.5 block text-[12.5px] font-medium transition-colors',
               mode === option.value ? 'text-foreground' : 'text-fg-subtle group-hover:text-foreground',
+            )}
+          >
+            {option.label}
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The app's sidebar in miniature, in the current theme: threads in one list, or under their environments. */
+function SidebarPreview({ threads }: { threads: SidebarThreads }) {
+  const bar = (width: string, strength: string) => <span className={cx('block h-[3px] rounded-full bg-foreground', strength)} style={{ width }} />
+  // The sandbox's and the agent's logos.
+  const logos = (
+    <span className="ml-auto flex shrink-0 gap-[3px]">
+      <span className="size-1 rounded-[1px] bg-foreground/30" />
+      <span className="size-1 rounded-full bg-brand" />
+    </span>
+  )
+  return (
+    <span className="flex size-full bg-sidebar">
+      <span className="flex w-[66%] flex-col px-2.5 pt-2.5">
+        {threads === 'list' ? (
+          // Two lines each: the title, then where it runs and its logos.
+          <span className="flex flex-col gap-[9px]">
+            {['72%', '48%', '64%', '56%'].map((width) => (
+              <span key={width} className="flex flex-col gap-1">
+                {bar(width, 'opacity-50')}
+                <span className="flex items-center">
+                  {bar('30%', 'opacity-20')}
+                  {logos}
+                </span>
+              </span>
+            ))}
+          </span>
+        ) : (
+          <span className="flex flex-col gap-2.5">
+            {[['58%', '40%', '66%'], ['50%', '62%']].map((group, index) => (
+              <span key={index} className="flex flex-col gap-[7px]">
+                <span className="flex items-center gap-1">
+                  <span className="size-1.5 shrink-0 rounded-[2px] bg-foreground/45" />
+                  {bar(index ? '34%' : '42%', 'opacity-60')}
+                </span>
+                {group.map((width) => (
+                  <span key={width} className="flex items-center pl-2.5">
+                    {bar(width, 'opacity-25')}
+                    {logos}
+                  </span>
+                ))}
+              </span>
+            ))}
+          </span>
+        )}
+      </span>
+      {/* The page beside it, running off the tile. */}
+      <span className="my-1.5 flex-1 rounded-l-[4px] bg-background shadow-[0_0_0_var(--hairline)_var(--border)]" />
+    </span>
+  )
+}
+
+/** How the sidebar lists threads, each way shown as a little sidebar. */
+export function SidebarThreadsPicker() {
+  const chosen = useSidebarThreads()
+  const options: { value: SidebarThreads; label: string }[] = [
+    { value: 'list', label: 'List' },
+    { value: 'environments', label: 'By environment' },
+  ]
+  return (
+    <div role="radiogroup" aria-label="Threads" className="grid w-full grid-cols-2 gap-2.5 sm:w-[300px] sm:shrink-0">
+      {options.map((option) => (
+        <button key={option.value} type="button" role="radio" aria-checked={chosen === option.value} onClick={() => setSidebarThreads(option.value)} className="group text-center">
+          <span className={tileClass(chosen === option.value)}>
+            <SidebarPreview threads={option.value} />
+          </span>
+          <span
+            className={cx(
+              'mt-1.5 block text-[12.5px] font-medium transition-colors',
+              chosen === option.value ? 'text-foreground' : 'text-fg-subtle group-hover:text-foreground',
             )}
           >
             {option.label}

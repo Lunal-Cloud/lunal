@@ -259,6 +259,8 @@ export interface DaemonNotifications {
   'agent.input': { chatId: string; input: Exclude<AgentInput, { type: 'prompt' | 'steer' }> }
   /** Answers `desktop.start`: the desktop is on, or why it isn't. */
   'desktop.started': { id: string; error?: string }
+  /** Answers `preview.link`: the link, or why there's none. */
+  'preview.linked': { id: string; url?: string; error?: string }
 }
 
 export type DaemonNotification = keyof DaemonNotifications
@@ -292,6 +294,12 @@ export interface DaemonEvents {
    * `desktop.started`. Only for a core whose `welcome` says `desktopStart`.
    */
   'desktop.start': { id: string }
+  /**
+   * An agent wants the public link to a port in the sandbox. Core signs those,
+   * and answers with `preview.linked`. Only for a core whose `welcome` says
+   * `previewLinks`.
+   */
+  'preview.link': { id: string; port: number }
 }
 
 export type DaemonEvent = keyof DaemonEvents
@@ -340,6 +348,8 @@ export interface WelcomeMessage {
   binaryTerminal?: boolean
   /** Core starts the desktop when an agent asks (`desktop.start`). Older cores leave it out. */
   desktopStart?: boolean
+  /** Core gives an agent links to its sandbox's ports (`preview.link`). Older cores leave it out. */
+  previewLinks?: boolean
 }
 
 export interface PongMessage {
@@ -421,7 +431,7 @@ export const parseCoreMessage = (raw: string): CoreMessage | null => {
   switch (message.type) {
     case 'welcome':
       return isString(message.sandboxId, 64) && isNumber(message.heartbeatMs) && message.heartbeatMs >= 1000
-        ? { type: 'welcome', sandboxId: message.sandboxId, heartbeatMs: message.heartbeatMs, binaryTerminal: message.binaryTerminal === true, desktopStart: message.desktopStart === true }
+        ? { type: 'welcome', sandboxId: message.sandboxId, heartbeatMs: message.heartbeatMs, binaryTerminal: message.binaryTerminal === true, desktopStart: message.desktopStart === true, previewLinks: message.previewLinks === true }
         : null
     case 'pong':
       return isNumber(message.at) ? { type: 'pong', at: message.at } : null

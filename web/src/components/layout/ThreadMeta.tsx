@@ -62,49 +62,57 @@ export function useThreadMeta(task: TaskSummary) {
 
 export type ThreadMeta = ReturnType<typeof useThreadMeta>
 
-/** The line under a thread's title. `ringColor` is what the agent tiles sit on (they overlap with a ring of it). */
+/** Its sandbox provider's logo, then its agents'. `ringColor` is what the agent tiles sit on (they overlap with a ring of it). */
+export function ThreadLogos({ meta, className, ringColor = 'var(--sidebar)' }: { meta: ThreadMeta; className?: string; ringColor?: string }) {
+  if (!meta.sandboxName && !meta.agents.length) return null
+  return (
+    <span style={{ '--ring-bg': ringColor } as CSSProperties} className={cx('flex shrink-0 items-center gap-2.5', className)}>
+      {meta.sandboxName && (
+        <span className="flex" title={meta.sandboxName}>
+          {meta.sandboxId && hasSandboxLogo(meta.sandboxId) ? (
+            <SandboxLogo provider={meta.sandboxId} className="size-3.5" />
+          ) : (
+            <IconCube className="size-3.5 text-fg-faint" />
+          )}
+        </span>
+      )}
+      {/* Its agents: overlapping round tiles when there are several. */}
+      {meta.agents.length > 0 && (
+        <span className="flex items-center" title={meta.agents.map((a) => a.name).join(', ')}>
+          {meta.agents.length === 1 ? (
+            <AgentLogo agent={meta.agents[0]!.id} name={meta.agents[0]!.name} className="size-3.5" />
+          ) : (
+            meta.agents.map((agent, index) => (
+              <span
+                key={agent.id}
+                style={{ zIndex: meta.agents.length - index }}
+                className={cx(
+                  'relative grid size-[18px] shrink-0 place-items-center rounded-full bg-surface shadow-[0_0_0_1.5px_var(--ring-bg)]',
+                  index > 0 && '-ml-1.5',
+                )}
+              >
+                <AgentLogo agent={agent.id} name={agent.name} className="size-3" />
+              </span>
+            ))
+          )}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** The line under a thread's title: where it runs, then its logos. */
 export function ThreadMetaLine({ meta, className, ringColor = 'var(--sidebar)' }: { meta: ThreadMeta; className?: string; ringColor?: string }) {
   if (!meta.place && !meta.sandboxName && !meta.agents.length) return null
   return (
-    <span style={{ '--ring-bg': ringColor } as CSSProperties} className={cx('flex h-4 min-w-0 items-center gap-2', className)}>
+    <span className={cx('flex h-4 min-w-0 items-center gap-2', className)}>
       {meta.place && (
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12.5px] leading-none font-normal text-fg-subtle">
           {meta.placeIsEnvironment ? <IconLayers className="size-3.5 shrink-0" /> : <FaGithub className="size-3.5 shrink-0" />}
           <span className="truncate pb-px">{meta.place}</span>
         </span>
       )}
-      <span className="ml-auto flex shrink-0 items-center gap-2.5">
-        {meta.sandboxName && (
-          <span className="flex" title={meta.sandboxName}>
-            {meta.sandboxId && hasSandboxLogo(meta.sandboxId) ? (
-              <SandboxLogo provider={meta.sandboxId} className="size-3.5" />
-            ) : (
-              <IconCube className="size-3.5 text-fg-faint" />
-            )}
-          </span>
-        )}
-        {/* Its agents: overlapping round tiles when there are several. */}
-        {meta.agents.length > 0 && (
-          <span className="flex items-center" title={meta.agents.map((a) => a.name).join(', ')}>
-            {meta.agents.length === 1 ? (
-              <AgentLogo agent={meta.agents[0]!.id} name={meta.agents[0]!.name} className="size-3.5" />
-            ) : (
-              meta.agents.map((agent, index) => (
-                <span
-                  key={agent.id}
-                  style={{ zIndex: meta.agents.length - index }}
-                  className={cx(
-                    'relative grid size-[18px] shrink-0 place-items-center rounded-full bg-surface shadow-[0_0_0_1.5px_var(--ring-bg)]',
-                    index > 0 && '-ml-1.5',
-                  )}
-                >
-                  <AgentLogo agent={agent.id} name={agent.name} className="size-3" />
-                </span>
-              ))
-            )}
-          </span>
-        )}
-      </span>
+      <ThreadLogos meta={meta} ringColor={ringColor} className="ml-auto" />
     </span>
   )
 }

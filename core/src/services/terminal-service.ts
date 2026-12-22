@@ -14,6 +14,7 @@ import { callDaemon, daemonStatus, daemonTokenVersion, followDaemon, notifyDaemo
 import { ensureDaemon } from './daemon-service.js'
 import { freshenGitLogin } from './git-login.js'
 import { getSandboxBrowserUrl, sandboxToucher, withSandboxAwake } from './sandbox-service.js'
+import { liveSharedVars } from './sandbox-vars.js'
 import { taskSandbox } from './task-service.js'
 import { getOrProvisionUser } from './user-service.js'
 
@@ -48,7 +49,7 @@ import { getOrProvisionUser } from './user-service.js'
  *   { type: 'close' }                               kill the shell (closing the socket only detaches)
  * Server → client:
  *   binary frames                         terminal output
- *   { type: 'ready' } | { type: 'exit', code } | { type: 'error', message }
+ *   { type: 'ready' } | { type: 'exit', code } | { type: 'error', message, code? }   code 'taken': another window has it now
  *   { type: 'reconnecting' }              the sandbox's link dropped; 'reset' + output + 'ready' follow when it's back
  *   { type: 'reset' }                     clear the screen: the output that follows is the shell's whole recent history
  *   { type: 'direct', url, ticket }       the shell can be had straight from the daemon (DAEMON_TERMINAL_PORT in @lunal/shared)
@@ -148,8 +149,8 @@ const send = (socket: WebSocket, message: object) => {
 }
 
 /** Sends a final status message and closes. */
-const fail = (socket: WebSocket, message: string) => {
-  send(socket, { type: 'error', message })
+const fail = (socket: WebSocket, message: string, code?: 'taken') => {
+  send(socket, { type: 'error', message, code })
   socket.close(1008, 'error')
 }
 
@@ -321,8 +322,11 @@ const link = (shell: Shell): Promise<void> => {
         shell.linked = true
         replay(shell, Buffer.from(picked.data, 'base64'))
       } else {
-        const sandbox = await prisma.sandbox.findUnique({ where: { id: sandboxId }, select: { repoPath: true } })
-        await callDaemon(sandboxId, 'terminal.open', { id: shell.id, cols: shell.cols, rows: shell.rows, cwd: sandbox?.repoPath ?? undefined })
+        const [sandbox, env] = await Promise.all([
+          prisma.sandbox.findUnique({ where: { id: sandboxId }, select: { repoPath: true } }),
+          liveSharedVars(sandboxId),
+        ])
+        await callDaemon(sandboxId, 'terminal.open', { id: shell.id, cols: shell.cols, rows: shell.rows, cwd: sandbox?.repoPath ?? undefined, env })
         shell.linked = true
         if (hadShell) replay(shell, Buffer.alloc(0), 'The sandbox restarted. This is a new shell.')
       }
@@ -458,7 +462,7 @@ const handleConnection = (socket: WebSocket, taskId: string, origin?: string) =>
     attached = shell
     if (shell.expiry) clearTimeout(shell.expiry)
     shell.expiry = null
-    if (previous && previous !== socket) fail(previous, 'This terminal was opened in another window.')
+    if (previous && previous !== socket) fail(previous, 'This terminal was opened in another window.', 'taken')
 
     shell.offeredTo = null
     shell.direct = false

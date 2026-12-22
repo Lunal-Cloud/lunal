@@ -52,10 +52,11 @@ import { quickInput } from '@/lib/quickInput'
 import { useCommands } from '@/lib/shortcuts/dispatcher'
 import { useShortcutHint } from '@/lib/shortcuts/store'
 import { parseTarget } from '@/lib/gitStatus'
+import AgentLogo from '@/components/agents/AgentLogo'
 import AgentMenu from '@/components/tasks/AgentMenu'
 import Markdown from '@/components/tasks/Markdown'
 import SidebarResizer from '@/components/tasks/SidebarResizer'
-import TaskSidebar, { type SidebarTab } from '@/components/tasks/TaskSidebar'
+import TaskSidebar from '@/components/tasks/TaskSidebar'
 import {
   useCloseChat,
   useCreateChat,
@@ -82,6 +83,7 @@ import { useLiveRun } from '@/lib/liveRun'
 import { duration } from '@/lib/time'
 import { readSidebarWidth } from '@/lib/sidebarWidth'
 import { matches, PHONE } from '@/lib/media'
+import { flushLayout, layoutFor, saveLayout, type SavedPage, type SavedTerminals, type SidebarTab, type TaskLayout, type TaskView as View } from '@/lib/taskLayout'
 import { MenuButton, type ShellContext } from '@/components/layout/AppShell'
 import { toast } from '@/lib/toast'
 import { confirm } from '@/components/ui/ConfirmDialog'
@@ -125,7 +127,21 @@ export default function TaskPage() {
     )
   }
   // Keyed so switching tasks resets the draft and scroll position.
-  return <TaskView key={task.data.id} task={task.data} />
+  return <OpenTask key={task.data.id} task={task.data} fresh={task.isFetchedAfterMount} />
+}
+
+/** Opens the task as its page was left, here or on another device. */
+function OpenTask({ task, fresh }: { task: Task; /** Loaded since the page opened, not from the cache. */ fresh: boolean }) {
+  const [opened, setOpened] = useState(() => layoutFor(task.id, task.layout))
+  // Shown from the cache first: if another device changed it since, it opens again as that left it. Only
+  // now, not later: a page in use never changes under you.
+  const [checked, setChecked] = useState(fresh)
+  if (fresh && !checked) {
+    setChecked(true)
+    const latest = layoutFor(task.id, task.layout)
+    if (latest.elsewhere && latest.savedAt > opened.savedAt) setOpened(latest)
+  }
+  return <TaskView key={opened.savedAt} task={task} saved={opened.layout} />
 }
 
 /** Below this width the task's header takes two rows. */
@@ -134,40 +150,45 @@ const COMPACT_HEADER_PX = 640
 // Loads once someone opens the desktop.
 const DesktopView = lazy(() => import('@/components/tasks/DesktopView'))
 
-/** What fills the page: the conversation, the code editor, a browser on the sandbox, or its desktop. */
-type View = 'chat' | 'editor' | 'browser' | 'desktop'
-type BrowserTab = { id: string; label: string; icon: string | null }
+type BrowserTab = SavedPage
 const SIDEBAR_KEY = 'task-sidebar'
-// The sidebar reopens on the next visit, on Files or Changes; a terminal is
-// never reopened automatically. Nor is it below lg, where it would cover the chat.
+const WIDE = '(min-width: 1024px)'
+// A task opened for the first time gets the sidebar as it was in the last one, on Files, Search or
+// Changes (never a terminal). Below lg it starts shut: there it would cover the chat.
 const readSidebar = (): { open: boolean; tab: SidebarTab } => {
   try {
     const saved = localStorage.getItem(SIDEBAR_KEY)
-    return { open: !!saved && matches('(min-width: 1024px)'), tab: saved === 'changes' || saved === 'search' ? saved : 'files' }
+    return { open: !!saved && matches(WIDE), tab: saved === 'changes' || saved === 'search' ? saved : 'files' }
   } catch {
     return { open: false, tab: 'files' }
   }
 }
 
-function TaskView({ task }: { task: Task }) {
+function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   const { sidebarCollapsed } = useOutletContext<ShellContext>()
   const queryClient = useQueryClient()
-  const [view, setView] = useState<View>('chat')
+  const location = useLocation()
+  const find = (location.state as FindState | null)?.find
+  // A search result is in the chat, whatever was open.
+  const [view, setView] = useState<View>(find ? 'chat' : (saved?.view ?? 'chat'))
   /** The editor stays mounted once opened, so switching to chat never drops unsaved edits. */
-  const [editorOpened, setEditorOpened] = useState(false)
+  const [editorOpened, setEditorOpened] = useState(view === 'editor')
   /**
    * The browser's tabs, each its own page; like the editor they stay
    * mounted, so a page is still there when you come back.
    */
-  const [browserTabs, setBrowserTabs] = useState<BrowserTab[]>([])
-  const [activeBrowser, setActiveBrowser] = useState<string | null>(null)
+  const [browserTabs, setBrowserTabs] = useState<BrowserTab[]>(saved?.pages ?? [])
+  const [activeBrowser, setActiveBrowser] = useState<string | null>(saved?.activePage ?? null)
+  /** Pages shown since the task opened. One from last time loads when it's first shown, not all at once. */
+  const [shownPages, setShownPages] = useState<ReadonlySet<string>>(new Set())
+  if (view === 'browser' && activeBrowser && !shownPages.has(activeBrowser)) setShownPages(new Set(shownPages).add(activeBrowser))
   const browserRef = useRef({ tabs: browserTabs, active: activeBrowser })
   useEffect(() => {
     browserRef.current = { tabs: browserTabs, active: activeBrowser }
   }, [browserTabs, activeBrowser])
   const newBrowserTab = useCallback(() => {
     const id = crypto.randomUUID()
-    setBrowserTabs((list) => [...list, { id, label: 'New Tab', icon: null }])
+    setBrowserTabs((list) => [...list, { id, label: 'New Tab', icon: null, address: null }])
     setActiveBrowser(id)
     return id
   }, [])
@@ -179,7 +200,8 @@ function TaskView({ task }: { task: Task }) {
     if (!rest.length && view === 'browser') setView('chat')
   }
   /** And the desktop, so its connection survives switching views. */
-  const [desktopOpened, setDesktopOpened] = useState(false)
+  const [desktopOpened, setDesktopOpened] = useState(view === 'desktop')
+  const [desktopOn, setDesktopOn] = useState(saved?.desktop ?? false)
   /** A local link clicked in the chat, for a browser tab to open. */
   const [browserRequest, setBrowserRequest] = useState<{ address: string; nonce: number; tab: string } | null>(null)
   const showView = (next: View) => {
@@ -199,16 +221,19 @@ function TaskView({ task }: { task: Task }) {
     [newBrowserTab],
   )
 
-  const tabs = useEditorTabs()
+  const tabs = useEditorTabs(saved ? { tabs: saved.files, active: saved.activeFile } : undefined)
   const open = (target: string, options?: OpenOptions) => {
     tabs.open(target, options)
     showView('editor')
   }
 
-  const [sidebar, setSidebarState] = useState(readSidebar)
+  const [sidebar, setSidebarState] = useState(() => (saved ? { ...saved.sidebar, open: saved.sidebar.open && matches(WIDE) } : readSidebar()))
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
   /** Mounts the terminal panel once opened. The shells keep running on the server, even after the page is left. */
-  const [terminalStarted, setTerminalStarted] = useState(false)
+  const [terminalStarted, setTerminalStarted] = useState(sidebar.open && sidebar.tab === 'terminal')
+  /** They came back with the page: they don't take the keyboard from the chat. */
+  const [terminalQuiet, setTerminalQuiet] = useState(terminalStarted)
+  const [terminals, setTerminals] = useState<SavedTerminals | null>(saved?.terminals ?? null)
   const [resizing, setResizing] = useState(false)
   /** The sidebar's contents stay while it slides shut, then go (unless a terminal keeps them). */
   const [sidebarContent, setSidebarContent] = useState(sidebar.open)
@@ -216,6 +241,7 @@ function TaskView({ task }: { task: Task }) {
   const setSidebar = (next: { open: boolean; tab: SidebarTab }) => {
     setSidebarState(next)
     if (next.open && next.tab === 'terminal') setTerminalStarted(true)
+    else setTerminalQuiet(false)
     try {
       localStorage.setItem(SIDEBAR_KEY, next.open ? (next.tab === 'terminal' ? 'files' : next.tab) : '')
     } catch {
@@ -270,12 +296,35 @@ function TaskView({ task }: { task: Task }) {
     })
   const createChat = useCreateChat(task.id)
   const closeChat = useCloseChat(task.id)
-  const [chatId, setChatId] = useState(task.chats[0]?.id)
+  const [chatId, setChatId] = useState(() => (saved?.chatId && task.chats.some((c) => c.id === saved.chatId) ? saved.chatId : task.chats[0]?.id))
   // The tab shown last: kept for the moment a picked one isn't in the task yet (a new tab, a frame
   // before it's added), instead of jumping to the first tab and back.
   const [shownId, setShownId] = useState(chatId)
   const chat = task.chats.find((c) => c.id === chatId) ?? task.chats.find((c) => c.id === shownId) ?? task.chats[0]
   if (chat && chat.id !== shownId) setShownId(chat.id)
+
+  // What's open, remembered for the next visit: here, in a new tab or on another device.
+  const layout: TaskLayout = {
+    view,
+    chatId: chat?.id ?? null,
+    files: tabs.tabs,
+    activeFile: tabs.active,
+    pages: browserTabs,
+    activePage: activeBrowser,
+    terminals,
+    desktop: desktopOn,
+    // Shut on a small screen because it would cover the page: not a choice for wide ones.
+    sidebar: { open: matches(WIDE) ? sidebar.open : (saved?.sidebar.open ?? false), tab: sidebar.tab },
+  }
+  const layoutKey = JSON.stringify(layout)
+  const savedKey = useRef(layoutKey)
+  useEffect(() => {
+    if (savedKey.current === layoutKey) return
+    savedKey.current = layoutKey
+    saveLayout(task.id, JSON.parse(layoutKey) as TaskLayout)
+  }, [task.id, layoutKey])
+  useEffect(() => () => flushLayout(task.id), [task.id])
+
   const newChats = useNewChats(task.id)
   /** A tab the server hasn't made yet: it takes no messages and can't close. */
   const unsaved = (id: string | undefined) => isPendingChat(id) || (!!id && newChats.includes(id))
@@ -327,6 +376,8 @@ function TaskView({ task }: { task: Task }) {
     setFarFromBottom(fromBottom > 300)
     setScrolled(el.scrollTop > 4)
   }
+  /** Nothing said in the chat yet: its agent, whose logo stands in the middle (once it's known). */
+  const emptyAgent = chat && !messages.length && !steering[chat.id]?.length && agentOf(harness).id ? agentOf(harness) : null
   const running = chat?.status === 'RUNNING'
   const [access, setAccess] = useAccessMode()
   const refreshTask = useRefreshTask(task.id)
@@ -442,14 +493,14 @@ function TaskView({ task }: { task: Task }) {
   }, [chat?.id])
 
   // A thread search result opens on the message it was found by: its chat, scrolled to it, its words marked.
-  const location = useLocation()
   const navigate = useNavigate()
-  const find = (location.state as FindState | null)?.find
   useEffect(() => {
-    if (find && task.chats.some((c) => c.id === find.chatId)) setChatId(find.chatId)
+    if (!find || !task.chats.some((c) => c.id === find.chatId)) return
+    setChatId(find.chatId)
+    setView('chat')
   }, [find, task.chats])
   useEffect(() => {
-    if (!find || chat?.id !== find.chatId) return
+    if (!find || view !== 'chat' || chat?.id !== find.chatId) return
     const index = messages.findIndex((m) => m.id === find.messageId)
     const el = index === -1 ? undefined : listRef.current?.children[index]
     if (!el) return
@@ -462,7 +513,7 @@ function TaskView({ task }: { task: Task }) {
       void navigate(location.pathname + location.search, { replace: true, state: null })
     })
     return () => cancelAnimationFrame(frame)
-  }, [find, chat?.id, messages, navigate, location.pathname, location.search])
+  }, [find, view, chat?.id, messages, navigate, location.pathname, location.search])
   // The marks go with the chat they're in.
   useEffect(() => () => clearWordHighlights(), [chat?.id])
 
@@ -539,14 +590,15 @@ function TaskView({ task }: { task: Task }) {
               <EditorArea task={task} tabs={tabs} onOpenFile={open} onQuickOpen={quickOpen} onSearch={searchFiles} />
             </div>
           )}
-          {browserTabs.map((tab) => (
+          {browserTabs.filter((tab) => shownPages.has(tab.id)).map((tab) => (
             <div key={tab.id} className={`min-h-0 min-w-0 flex-1 ${view === 'browser' && tab.id === activeBrowser ? '' : 'hidden'}`}>
               <BrowserView
                 task={task}
+                initialAddress={tab.address}
                 open={browserRequest?.tab === tab.id ? browserRequest : null}
                 onTabInfo={(info) =>
                   setBrowserTabs((list) =>
-                    list.map((item) => (item.id === tab.id && (item.label !== info.label || item.icon !== info.icon) ? { ...item, ...info } : item)),
+                    list.map((item) => (item.id === tab.id && (item.label !== info.label || item.icon !== info.icon || item.address !== info.address) ? { ...item, ...info } : item)),
                   )
                 }
               />
@@ -555,7 +607,7 @@ function TaskView({ task }: { task: Task }) {
           {desktopOpened && (
             <div className={`min-h-0 min-w-0 flex-1 ${view === 'desktop' ? '' : 'hidden'}`}>
               <Suspense fallback={<Loading className="h-full" />}>
-                <DesktopView task={task} visible={view === 'desktop'} />
+                <DesktopView task={task} visible={view === 'desktop'} wasOn={desktopOn} onPower={setDesktopOn} />
               </Suspense>
             </div>
           )}
@@ -570,8 +622,23 @@ function TaskView({ task }: { task: Task }) {
             <div
               ref={scrollRef}
               onScroll={(event) => measureScroll(event.currentTarget)}
-              className="min-h-0 flex-1 overflow-y-auto"
+              className={cx('min-h-0 flex-1 overflow-y-auto', emptyAgent && 'relative')}
             >
+              {emptyAgent && (
+                <div className="pointer-events-none absolute inset-0 grid place-items-center">
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.div
+                      key={emptyAgent.id}
+                      initial={{ opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.1 } }}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    >
+                      <AgentLogo agent={emptyAgent.id} name={emptyAgent.name} className="size-20" />
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
+              )}
               <ol ref={listRef} className="chat-log mx-auto flex w-full max-w-3xl flex-col gap-10 px-4 pt-4 pb-10 sm:pt-8">
                 {messages.map((message) =>
                   message.role === 'USER' ? (
@@ -762,7 +829,11 @@ function TaskView({ task }: { task: Task }) {
                 if (!window.matchMedia('(min-width: 1024px)').matches) setSidebar({ ...sidebar, open: false })
               }}
               terminalStarted={terminalStarted}
+              terminals={terminals}
+              onTerminalsChange={setTerminals}
+              terminalQuiet={terminalQuiet}
               onTerminalKill={() => {
+                setTerminals(null)
                 setTerminalStarted(false)
                 setSidebar({ open: sidebar.open, tab: 'files' })
               }}

@@ -30,6 +30,8 @@ const lunalTool = (step: Extract<WorkStep, { kind: 'tool' }>): [string, string, 
       return ['Typing in your terminal', 'Typed in your terminal', text('text')]
     case 'terminal.press_key':
       return ['Pressing in your terminal', 'Pressed in your terminal', text('key')]
+    case 'preview.link':
+      return ['Getting a public link', 'Got a public link', `port ${text('port')}`]
     case 'desktop.start':
       return ['Starting the desktop', 'Started the desktop', '']
     case 'desktop.screenshot':
@@ -76,7 +78,7 @@ const describe = (step: WorkStep, running: boolean): { verb: string; subject: st
     case 'tool': {
       const desktop = step.source === 'desktop' || step.source === 'computer'
       const ours = lunalTool(step)
-      if (ours) return { verb: tense(ours[0], ours[1]), subject: ours[2], icon: desktop ? IconClick : IconConsole }
+      if (ours) return { verb: tense(ours[0], ours[1]), subject: ours[2], icon: desktop ? IconClick : step.source === 'preview' ? IconGlobe : IconConsole }
       return { verb: step.name.replace(/_/g, ' '), subject: step.source ?? '', icon: desktop ? IconClick : IconWrench }
     }
   }

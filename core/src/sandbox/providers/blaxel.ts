@@ -169,7 +169,6 @@ export const blaxelProvider: SandboxProvider = {
     defaultTemplate: IMAGE,
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: false },
     sizes: sizeOptions((id) => ({ cpus: memoryMb(id) / 2048, memoryGB: memoryMb(id) / 1024 })),
-    beta: true,
   },
 
   verify: (credentials) =>

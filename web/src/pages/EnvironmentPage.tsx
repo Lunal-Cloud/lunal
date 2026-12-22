@@ -11,6 +11,7 @@ import { EmptyState } from '@/components/ui/Card'
 import { cardClass, rowsClass, SettingRow, SettingsSection } from '@/components/settings/SettingsFrame'
 import Dialog from '@/components/ui/Dialog'
 import Menu, { MenuItem, MenuLabel, MenuSeparator } from '@/components/ui/Menu'
+import SaveBar from '@/components/ui/SaveBar'
 import { Loading } from '@/components/ui/Spinner'
 import { buttonClass, fieldClass } from '@/components/ui/classes'
 import { cx } from '@/components/ui/cx'
@@ -26,6 +27,7 @@ import {
 import api from '@/lib/api'
 import { apiErrorMessage } from '@/lib/apiError'
 import { parseDotenv } from '@/lib/dotenv'
+import { environmentKey, savedVarKey, type SavedVars } from '@/lib/environmentChanges'
 import { toast } from '@/lib/toast'
 
 /** /environments/new, or /environments/:id to edit one. */
@@ -33,6 +35,8 @@ export default function EnvironmentPage() {
   const base = useEnvironmentsBase()
   const { environmentId } = useParams()
   const environment = useEnvironment(environmentId)
+  /** Bumped to drop the form's changes. */
+  const [discards, setDiscards] = useState(0)
 
   if (!environmentId) return <EnvironmentForm />
   if (environment.isLoading) return <Loading className="py-32" />
@@ -45,8 +49,14 @@ export default function EnvironmentPage() {
       </EmptyState>
     )
   }
-  // Keyed: the form starts from what's saved.
-  return <EnvironmentForm key={environment.data.updatedAt} environment={environment.data} />
+  // Keyed: the form starts from what's saved, again after a save or a discard.
+  return (
+    <EnvironmentForm
+      key={`${environment.data.updatedAt}:${discards}`}
+      environment={environment.data}
+      onDiscard={() => setDiscards((count) => count + 1)}
+    />
+  )
 }
 
 /** A variable: shared by every repo (repo ''), or one repo's own ("owner/name"), written to a .env in its folder. */
@@ -60,7 +70,7 @@ const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 /** Repos one environment can hold (the server's limit). */
 const MAX_REPOS = 10
 
-function EnvironmentForm({ environment }: { environment?: Environment }) {
+function EnvironmentForm({ environment, onDiscard }: { environment?: Environment; onDiscard?: () => void }) {
   const base = useEnvironmentsBase()
   const navigate = useNavigate()
   const github = useGithubStatus()
@@ -88,6 +98,8 @@ function EnvironmentForm({ environment }: { environment?: Environment }) {
       keys.map((key) => ({ id: newRowId(), key, value: '', saved: true, repo })),
     ),
   ])
+  /** What the variables are saved as, to tell what changed. */
+  const [savedVars, setSavedVars] = useState<SavedVars>(() => new Map(vars.map((row) => [savedVarKey(row.repo, row.key), undefined])))
   // The saved values, fetched on their own (never cached), filled into rows not touched yet.
   useEffect(() => {
     if (!environment || (!environment.envVarNames.length && !Object.keys(environment.repoEnvVarNames).length)) return
@@ -97,6 +109,13 @@ function EnvironmentForm({ environment }: { environment?: Environment }) {
       .then(({ data }) => {
         if (cancelled) return
         const { shared, repos } = data.data as { shared: Record<string, string>; repos: Record<string, Record<string, string>> }
+        setSavedVars(
+          new Map(
+            [['', shared] as const, ...Object.entries(repos)].flatMap(([repo, values]) =>
+              Object.entries(values).map(([key, value]) => [savedVarKey(repo, key), value] as const),
+            ),
+          ),
+        )
         setVars((rows) =>
           rows.map((row) => {
             const value = row.repo ? repos[row.repo]?.[row.key] : shared[row.key]
@@ -109,6 +128,9 @@ function EnvironmentForm({ environment }: { environment?: Environment }) {
       cancelled = true
     }
   }, [environment?.id, environment?.envVarNames, environment?.repoEnvVarNames])
+  const formKey = environmentKey({ name, repoRows, setupScript, updateScript, startScript, newBranchPerTask, repoScripts, vars }, savedVars)
+  const [startKey] = useState(formKey)
+  const changed = !!environment && formKey !== startKey
   // Values are hidden until you show them, one row at a time.
   const [shown, setShown] = useState<Set<string>>(new Set())
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -290,10 +312,11 @@ function EnvironmentForm({ environment }: { environment?: Environment }) {
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pt-3 pb-8 md:py-8">
+    // As tall as the page at least, so the bar of unsaved changes is at its bottom.
+    <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 pt-3 pb-8 md:py-8">
       <Link
         to={base}
-        className="-ml-2 inline-flex h-7 items-center gap-1 rounded-[6px] px-2 text-[13px] text-fg-muted transition-colors hover:bg-wash hover:text-foreground"
+        className="-ml-2 inline-flex h-7 items-center gap-1 self-start rounded-[6px] px-2 text-[13px] text-fg-muted transition-colors hover:bg-wash hover:text-foreground"
       >
         <IconChevronRight className="size-3.5 rotate-180" /> Environments
       </Link>
@@ -648,10 +671,16 @@ function EnvironmentForm({ environment }: { environment?: Environment }) {
           </Button>
         )}
         <span className="flex-1" />
-        <Button variant="primary" size="sm" loading={saving} onClick={save} disabled={!picked.length}>
-          {environment ? 'Save changes' : 'Create environment'}
-        </Button>
+        {!environment && (
+          <Button variant="primary" size="sm" loading={saving} onClick={save} disabled={!picked.length}>
+            Create environment
+          </Button>
+        )}
       </div>
+
+      {environment && (
+        <SaveBar open={changed} saving={saving} disabled={!picked.length} onSave={save} onDiscard={onDiscard} />
+      )}
 
       <Dialog
         open={confirmDelete}

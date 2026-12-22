@@ -71,7 +71,6 @@ export const unikraftProvider: SandboxProvider = {
     defaultTemplate: IMAGE,
     capabilities: { portsAtCreate: false, pauseWhenIdle: false, snapshots: false },
     sizes: sizeOptions(),
-    beta: true,
   },
 
   // The account's per-instance bounds in its metro (user quotas).

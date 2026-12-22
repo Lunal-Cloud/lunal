@@ -24,6 +24,8 @@ vi.mock('../src/desktop.ts', () => ({
   screenSize: async () => desktop.size,
   screenshot: async () => ({ base64: 'AAAA', screen: desktop.size, shown: { width: 1280, height: 800 } }),
 }))
+const previewLink = vi.hoisted(() => vi.fn(async (port: number) => `https://box-${port}.preview.example.com`))
+vi.mock('../src/preview-links.ts', () => ({ previewLink }))
 vi.mock('../src/terminal.ts', () => ({ listShells: () => terminal.shells, readShell: terminal.readShell, typeInShell: terminal.typeInShell }))
 
 const { describeLunalTool, goesAhead, LOOKING_TOOLS, lunalStep, lunalToolName, lunalTools } = await import('../src/agents/lunal-tools.ts')
@@ -97,8 +99,20 @@ describe('desktop tools', () => {
 
   test('are only on Linux', () => {
     const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
-    expect(lunalTools(() => access).map((tool) => tool.name)).toEqual(['terminal_list', 'terminal_read', 'terminal_type', 'terminal_press_key'])
+    expect(lunalTools(() => access).map((tool) => tool.name)).toEqual(['terminal_list', 'terminal_read', 'terminal_type', 'terminal_press_key', 'preview_link'])
     platform.mockRestore()
+  })
+})
+
+describe('preview_link', () => {
+  test('gives the link and says who can open it, in plan access too', async () => {
+    access = 'plan'
+    const { failed, text } = await call('preview_link', { port: 4000 })
+    expect(failed).toBe(false)
+    expect(text).toMatch(/^https:\/\/box-4000\.preview\.example\.com\n/)
+    expect(text).toContain('Anyone with the link')
+    expect(await call('preview_link', { port: 70000 })).toMatchObject({ failed: true })
+    expect(previewLink).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -157,6 +171,7 @@ test('a tool is known however an agent spells it, and only when its name comes f
     ['lunal: terminal read', 'terminal_read'],
     ['Running: terminal_type', 'terminal_type'],
     ['desktop_type: hello', 'desktop_type'],
+    ['mcp__lunal__preview_link', 'preview_link'],
     ['terminal_typer', null],
     ['terminal_reading the logs', null],
     ['run terminal_read', null],

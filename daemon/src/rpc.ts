@@ -56,6 +56,9 @@ export class Rpc {
   /** Whether core starts the desktop when asked (`desktop.start`): from its welcome. */
   desktopStart = false
 
+  /** Whether core gives out links to this sandbox's ports (`preview.link`): from its welcome. */
+  previewLinks = false
+
   /** Sends an event to core. False when there's no link to send it on. */
   emit<E extends DaemonEvent>(event: E, data: DaemonEvents[E]) {
     return this.sender?.(event, data) ?? false

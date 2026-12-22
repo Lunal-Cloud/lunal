@@ -25,7 +25,18 @@ type ViewerMessage = { action?: string; value?: unknown }
  * sandbox's preview origin, so the desktop's code never runs on ours. Stays mounted while hidden, so switching
  * views keeps the connection.
  */
-export default function DesktopView({ task, visible }: { task: Task; visible: boolean }) {
+export default function DesktopView({
+  task,
+  visible,
+  wasOn,
+  onPower,
+}: {
+  task: Task
+  visible: boolean
+  /** It was on when the page was left: connects again, if the sandbox is still running. */
+  wasOn: boolean
+  onPower: (on: boolean) => void
+}) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [status, setStatus] = useState<Status>({ state: 'idle' })
   const [pasting, setPasting] = useState(false)
@@ -42,10 +53,19 @@ export default function DesktopView({ task, visible }: { task: Task; visible: bo
         url: string
       }
       setStatus({ state: 'connecting', url: session.url })
+      onPower(true)
     } catch (error) {
       setStatus({ state: 'closed', message: apiErrorMessage(error, "Couldn't start the desktop.") })
     }
   }
+
+  const reconnected = useRef(false)
+  useEffect(() => {
+    if (reconnected.current || !wasOn || task.sandbox?.status !== 'RUNNING') return
+    reconnected.current = true
+    void start()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it opens
+  }, [])
 
   const [stopping, setStopping] = useState(false)
   /** Shuts the desktop down, with everything open on it. */
@@ -55,6 +75,7 @@ export default function DesktopView({ task, visible }: { task: Task; visible: bo
     try {
       await api.delete(`/tasks/${task.id}/desktop`, { timeout: 60_000 })
       setStatus({ state: 'idle' })
+      onPower(false)
       setPasting(false)
     } catch (error) {
       window.alert(apiErrorMessage(error, "Couldn't stop the desktop."))

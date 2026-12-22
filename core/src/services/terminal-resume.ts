@@ -7,6 +7,7 @@ import { callDaemon, daemonStatus } from './daemon-gateway.js'
 import { callSandbox } from './daemon-service.js'
 import { environmentRepoScripts, environmentVars, splitRepoFolderKey } from './environment-service.js'
 import { sandboxRepos } from './repo-service.js'
+import { liveSharedVars } from './sandbox-vars.js'
 import { INSTALL_MARKER } from './snapshot-service.js'
 
 /*
@@ -59,6 +60,7 @@ export const reopenTerminals = async (userId: string, taskId: string, sandbox: S
   const saved = savedList(task?.savedTerminals ?? null)
   if (!saved.length) return
   await prisma.task.update({ where: { id: taskId }, data: { savedTerminals: Prisma.DbNull } })
+  const env = await liveSharedVars(sandbox.id).catch(() => ({}))
   for (const terminal of saved) {
     const command = terminal.command?.trim() || undefined
     const history = Buffer.concat([Buffer.from(terminal.history ?? '', 'base64'), Buffer.from(NOTE)]).toString('base64')
@@ -67,6 +69,7 @@ export const reopenTerminals = async (userId: string, taskId: string, sandbox: S
       cols: 120,
       rows: 30,
       cwd: terminal.cwd ?? sandbox.repoPath ?? undefined,
+      env,
       history,
       run: command,
       enter: !!command && SERVER.test(command) && !RISKY.test(command),
@@ -106,7 +109,7 @@ export const runStartScripts = async (userId: string, taskId: string, sandbox: S
   if (!environment) return
   const steps = startSteps(sandbox, environment)
   if (!steps.length) return
-  const env = environmentVars(environment)
+  const env = { ...(await liveSharedVars(sandbox.id).catch(() => ({}))), ...environmentVars(environment) }
   for (const [i, step] of steps.entries()) {
     const single = !step.script.trim().includes('\n')
     let run = step.script.trim()

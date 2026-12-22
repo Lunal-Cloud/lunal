@@ -11,7 +11,7 @@ import { useShortcutHint } from '@/lib/shortcuts/store'
 /** The settings pages, in groups, with words a search finds each by. */
 export const SETTINGS_PAGES = [
   { group: null, to: '/settings', label: 'General', icon: IconSettings, keywords: 'defaults new task harness model effort' },
-  { group: null, to: '/settings/appearance', label: 'Appearance', icon: IconSun, keywords: 'theme dark light background dots color' },
+  { group: null, to: '/settings/appearance', label: 'Appearance', icon: IconSun, keywords: 'theme dark light background dots color sidebar threads list group' },
   { group: null, to: '/settings/keyboard', label: 'Keyboard shortcuts', icon: IconKeyboard, keywords: 'keys hotkeys keybindings shortcuts command palette' },
   { group: null, to: '/settings/plan', label: 'Plan', icon: IconKey, keywords: 'billing payment license self-host price receipt invoice polar' },
   { group: null, to: '/settings/environments', label: 'Environments', icon: IconLayers, keywords: 'repos setup script env vars machine snapshot' },

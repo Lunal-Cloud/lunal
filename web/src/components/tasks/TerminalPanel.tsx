@@ -4,18 +4,21 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useTheme } from 'next-themes'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { FLOW_ACK_BYTES } from '@lunal/shared'
 import { IconAdd, IconClose } from '@/icons'
 import { useOpenInBrowser } from '@/components/tasks/openInBrowser'
+import Button from '@/components/ui/Button'
 import Spinner from '@/components/ui/Spinner'
 import api from '@/lib/api'
 import { getAuthToken } from '@/lib/authToken'
 import { isLocalUrl } from '@/lib/localAddress'
 import { LocalEcho } from '@/lib/localEcho'
+import { cleanLayout, type SavedTerminals } from '@/lib/taskLayout'
 import { shortcutFor } from '@/lib/terminalKeys'
 
-type Status = { state: 'connecting' } | { state: 'ready' }
+/** `elsewhere`: another window took the shell; one shows it at a time. */
+type Status = { state: 'connecting' } | { state: 'ready' } | { state: 'elsewhere' }
 
 /** Most tabs in one task. (The server allows ten running terminals per user, across tasks.) */
 const MAX_TABS = 5
@@ -86,25 +89,23 @@ const THEMES: Record<'light' | 'dark', ITheme> = {
   },
 }
 
-const storageKey = (taskId: string) => `terminal-tabs:${taskId}`
+/** Where a task's tabs were kept before they were saved with the task. */
+const oldStorageKey = (taskId: string) => `terminal-tabs:${taskId}`
+const readOldTabs = (taskId: string): SavedTerminals | null => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(oldStorageKey(taskId)) ?? 'null') as unknown
+    return cleanLayout({ terminals: saved })?.terminals ?? null
+  } catch {
+    return null
+  }
+}
 
 /** The tabs this task had last time (their shells may still be running), or a fresh one. */
-const loadTabs = (taskId: string): { tabs: Tab[]; activeId: number } => {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey(taskId)) ?? 'null') as {
-      tabs?: { id?: unknown; number?: unknown; sid?: unknown }[]
-      activeId?: unknown
-    } | null
-    const tabs = (saved?.tabs ?? []).flatMap((tab): Tab[] =>
-      Number.isInteger(tab.id) && Number.isInteger(tab.number) && typeof tab.sid === 'string' && /^[0-9a-f-]{36}$/i.test(tab.sid)
-        ? [{ id: tab.id as number, number: tab.number as number, sid: tab.sid, attempt: 0, status: { state: 'connecting' } }]
-        : [],
-    )
-    if (tabs.length && tabs.length <= MAX_TABS) {
-      return { tabs, activeId: tabs.some((tab) => tab.id === saved?.activeId) ? (saved!.activeId as number) : tabs[0]!.id }
-    }
-  } catch {
-    // Unreadable or blocked: start fresh.
+const loadTabs = (taskId: string, saved: SavedTerminals | null): { tabs: Tab[]; activeId: number } => {
+  const last = saved ?? readOldTabs(taskId)
+  if (last) {
+    const tabs = last.tabs.slice(0, MAX_TABS).map((tab): Tab => ({ ...tab, attempt: 0, status: { state: 'connecting' } }))
+    return { tabs, activeId: tabs.some((tab) => tab.id === last.activeId) ? last.activeId : tabs[0]!.id }
   }
   return { tabs: [{ id: 1, sid: crypto.randomUUID(), number: 1, attempt: 0, status: { state: 'connecting' } }], activeId: 1 }
 }
@@ -125,11 +126,20 @@ const terminalUrl = (taskId: string) => {
 export default function TerminalPanel({
   taskId,
   visible,
+  saved,
+  onTabsChange,
+  quiet,
   onHide,
   onKill,
 }: {
   taskId: string
   visible: boolean
+  /** The tabs as last left. Read once, when the panel opens. */
+  saved: SavedTerminals | null
+  /** The tabs changed: to be remembered, so coming back to the task reattaches to their shells. */
+  onTabsChange: (tabs: SavedTerminals) => void
+  /** Opened with the page, not by a click: leaves the keyboard where it is. */
+  quiet: boolean
   /** Shows a hide button when given. */
   onHide?: () => void
   /** Every tab was closed: drop the panel. */
@@ -137,23 +147,28 @@ export default function TerminalPanel({
 }) {
   const { resolvedTheme } = useTheme()
   const theme = resolvedTheme === 'light' ? 'light' : 'dark'
-  const [initial] = useState(() => loadTabs(taskId))
+  const [initial] = useState(() => loadTabs(taskId, saved))
   const nextId = useRef(Math.max(...initial.tabs.map((tab) => tab.id)) + 1)
   const [tabs, setTabs] = useState<Tab[]>(initial.tabs)
   const [activeId, setActiveId] = useState(initial.activeId)
   const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0]!
 
-  // Remember the tabs, so coming back to the task reattaches to their shells.
+  const onTabsChangeRef = useRef(onTabsChange)
+  onTabsChangeRef.current = onTabsChange
   useEffect(() => {
+    onTabsChangeRef.current({ tabs: tabs.map(({ id, number, sid }) => ({ id, number, sid })), activeId })
     try {
-      localStorage.setItem(
-        storageKey(taskId),
-        JSON.stringify({ tabs: tabs.map(({ id, number, sid }) => ({ id, number, sid })), activeId }),
-      )
+      localStorage.removeItem(oldStorageKey(taskId))
     } catch {
-      // Storage blocked: the shells just aren't found again.
+      // Nothing to clear.
     }
   }, [taskId, tabs, activeId])
+
+  /** Until someone clicks in the panel or opens it again, terminals that came with the page don't take the keyboard. */
+  const quietRef = useRef(quiet)
+  useEffect(() => {
+    if (!visible) quietRef.current = false
+  }, [visible])
 
   // Shells the sandbox has that these tabs don't (a start script's, ones opened on another device): a tab each.
   useEffect(() => {
@@ -204,14 +219,7 @@ export default function TerminalPanel({
     const rest = tabs.filter((tab) => tab.id !== id)
     // Its session sees this when it unmounts, and kills the shell rather than leaving it running.
     killed.add(tabs[index]!.sid)
-    if (!rest.length) {
-      try {
-        localStorage.removeItem(storageKey(taskId))
-      } catch {
-        // Nothing to clear.
-      }
-      return onKill()
-    }
+    if (!rest.length) return onKill()
     setTabs(rest)
     // Closing the tab you're on moves to its neighbour, like a browser.
     if (id === activeId) setActiveId(rest[Math.min(index, rest.length - 1)]!.id)
@@ -221,7 +229,7 @@ export default function TerminalPanel({
   const restart = (tab: Tab) => update(tab.id, { attempt: tab.attempt + 1, status: { state: 'connecting' } })
 
   return (
-    <div className="flex h-full flex-col" style={{ background: THEMES[theme].background }}>
+    <div className="flex h-full flex-col" style={{ background: THEMES[theme].background }} onPointerDownCapture={() => (quietRef.current = false)}>
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border bg-background pr-2 pl-2">
         <div role="tablist" aria-label="Terminals" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
           {tabs.map((tab) => {
@@ -291,6 +299,7 @@ export default function TerminalPanel({
             attempt={tab.attempt}
             active={visible && tab.id === active.id}
             status={tab.status}
+            quietRef={quietRef}
             onStatus={(status) => update(tab.id, { status })}
             onTitle={(title) => update(tab.id, { title })}
             onRestart={() => restart(tab)}
@@ -308,6 +317,7 @@ function TerminalSession({
   attempt,
   active,
   status,
+  quietRef,
   onStatus,
   onTitle,
   onRestart,
@@ -320,6 +330,8 @@ function TerminalSession({
   /** On screen: fit and take focus. */
   active: boolean
   status: Status
+  /** True while it mustn't take the keyboard. */
+  quietRef: RefObject<boolean>
   onStatus: (status: Status) => void
   /** The shell set its title (OSC 0/2). */
   onTitle: (title: string) => void
@@ -406,6 +418,8 @@ function TerminalSession({
     const socket = new WebSocket(terminalUrl(taskId))
     socket.binaryType = 'arraybuffer'
     let closedByUs = false
+    /** Another window opened this shell: dialing back in would take it from there, and back, forever. */
+    let taken = false
     let retryTimer: ReturnType<typeof setTimeout> | undefined
     /** This session's waiting retry, as registered for "someone's back". */
     let retryNow: (() => void) | null = null
@@ -547,7 +561,7 @@ function TerminalSession({
         return
       }
       try {
-        const message = JSON.parse(event.data as string) as { type: string; message?: string; code?: number | null; url?: string; ticket?: string }
+        const message = JSON.parse(event.data as string) as { type: string; message?: string; code?: number | string | null; url?: string; ticket?: string }
         if (message.type === 'reset') {
           // The sandbox's link dropped and came back, or a flood skipped ahead: what follows is the shell's
           // whole recent output.
@@ -568,7 +582,7 @@ function TerminalSession({
           echo.enabled = true
           onStatusRef.current({ state: 'ready' })
           // A tab opened in the background mustn't take the keyboard.
-          if (activeRef.current) term.focus()
+          if (activeRef.current && !quietRef.current) term.focus()
         } else if (message.type === 'exit') {
           // The shell ended (exit typed): a new one, straight away.
           echo.enabled = false
@@ -577,7 +591,8 @@ function TerminalSession({
         } else if (message.type === 'error') {
           // Tried again when the socket closes, which follows.
           echo.enabled = false
-          onStatusRef.current({ state: 'connecting' })
+          taken = message.code === 'taken'
+          onStatusRef.current({ state: taken ? 'elsewhere' : 'connecting' })
         }
       } catch {
         // Ignore anything we don't understand.
@@ -590,7 +605,7 @@ function TerminalSession({
       mode = 'core'
       echo.enabled = false
       echo.reset()
-      if (closedByUs) return
+      if (closedByUs || taken) return
       // The shell outlives the connection: dial back in quietly, sooner when the tab is on screen.
       onStatusRef.current({ state: 'connecting' })
       const wait = retries.current === 0 ? 0 : Math.min(500 * 2 ** retries.current, MAX_RETRY_WAIT_MS)
@@ -670,15 +685,23 @@ function TerminalSession({
     }
     const frame = requestAnimationFrame(() => {
       fitRef.current?.fit()
-      termRef.current?.focus()
+      if (!quietRef.current) termRef.current?.focus()
     })
     return () => cancelAnimationFrame(frame)
-  }, [active])
+  }, [active, quietRef])
 
   return (
     <>
       <div ref={containerRef} className="absolute inset-0 py-2 pl-3" />
-      {status.state !== 'ready' && (
+      {status.state === 'elsewhere' && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-background/80 px-6 text-center" role="status">
+          <p className="text-[13px] text-fg-muted">This terminal is open in another window</p>
+          <Button size="sm" onClick={onRestart}>
+            Use it here
+          </Button>
+        </div>
+      )}
+      {status.state === 'connecting' && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center" role="status" aria-label="Connecting to the sandbox">
           <Spinner className="text-fg-subtle" />
         </div>

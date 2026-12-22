@@ -79,7 +79,6 @@ export const langsmithProvider: SandboxProvider = {
     defaultTemplate: '',
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: true },
     sizes: sizeOptions(),
-    beta: true,
   },
 
   // The workspace's sandbox quota: CPU and memory across all its sandboxes, so no one sandbox can be bigger.

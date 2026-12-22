@@ -57,7 +57,6 @@ export const superserveProvider: SandboxProvider = {
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: true },
     // Sized by the template.
     sizes: [],
-    beta: true,
   },
 
   verify: (credentials) =>
@@ -81,7 +80,9 @@ export const superserveProvider: SandboxProvider = {
   getState: (credentials, externalId) =>
     call(async () => {
       try {
-        return toState((await Sandbox.connect(externalId, options(credentials))).status)
+        // From the list: connecting would wake a paused one, just to ask.
+        const found = (await Sandbox.list(options(credentials))).find((sandbox) => sandbox.id === externalId)
+        return found ? toState(found.status) : 'TERMINATED'
       } catch (error) {
         if (isGone(error)) return 'TERMINATED'
         throw error

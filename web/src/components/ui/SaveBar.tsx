@@ -1,0 +1,58 @@
+import { AnimatePresence, motion } from 'framer-motion'
+import { useEffect } from 'react'
+import Button from '@/components/ui/Button'
+
+/**
+ * "Unsaved changes", Discard and Save, floating over the page's bottom edge
+ * while there's something to save. Goes last in a page that's a flex column at
+ * least as tall as the screen. Its room is always kept, so at the end of the
+ * page it covers nothing.
+ */
+export default function SaveBar({
+  open,
+  saving,
+  disabled,
+  onSave,
+  onDiscard,
+}: {
+  open: boolean
+  saving: boolean
+  /** Changed, but can't be saved as it is. */
+  disabled?: boolean
+  onSave: () => void
+  onDiscard?: () => void
+}) {
+  // Browsers ask before closing the tab with unsaved changes.
+  useEffect(() => {
+    if (!open) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [open])
+
+  return (
+    <div className="pointer-events-none sticky bottom-4 z-30 mt-auto flex h-18 shrink-0 items-end justify-center">
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="region"
+            aria-label="Unsaved changes"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12, transition: { duration: 0.12 } }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-auto flex w-full max-w-md items-center gap-2 rounded-[14px] bg-surface py-2 pr-2 pl-4 shadow-popover"
+          >
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium">Unsaved changes</span>
+            <Button variant="ghost" size="sm" onClick={onDiscard} disabled={saving}>
+              Discard
+            </Button>
+            <Button variant="primary" size="sm" loading={saving} onClick={onSave} disabled={disabled}>
+              Save changes
+            </Button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}

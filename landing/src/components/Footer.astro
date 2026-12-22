@@ -1,7 +1,7 @@
 ---
 import Icon from './Icon.astro'
 import JiggIcon from './JiggIcon.astro'
-import { changelog, discord, github, home, instagram, linkedin, pricing, privacy, refund, tagline, terms, tryUrl, x } from '../data/site'
+import { changelog, discord, facebook, github, home, instagram, linkedin, pricing, privacy, refund, tagline, terms, tryUrl, x } from '../data/site'
 import type { JiggName } from '../lib/jigg'
 
 const columns = [
@@ -21,6 +21,7 @@ const columns = [
       { label: 'Discord', href: discord },
       { label: 'X', href: x },
       { label: 'Instagram', href: instagram },
+      { label: 'Facebook', href: facebook },
       { label: 'LinkedIn', href: linkedin },
       { label: 'Try on Web', href: tryUrl, sameTab: true },
     ],
@@ -57,6 +58,7 @@ const external = (href: string) => /^https?:/.test(href)
           <a class="social" href={discord} target="_blank" rel="noopener" aria-label="Discord"><Icon name="discord" class="size-4" /></a>
           <a class="social" href={x} target="_blank" rel="noopener" aria-label="X"><Icon name="x" class="size-4" /></a>
           <a class="social" href={instagram} target="_blank" rel="noopener" aria-label="Instagram"><Icon name="instagram" class="size-4" /></a>
+          <a class="social" href={facebook} target="_blank" rel="noopener" aria-label="Facebook"><Icon name="facebook" class="size-4" /></a>
           <a class="social" href={linkedin} target="_blank" rel="noopener" aria-label="LinkedIn"><Icon name="linkedin" class="size-4" /></a>
         </div>
       </div>

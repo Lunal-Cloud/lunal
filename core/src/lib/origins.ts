@@ -25,3 +25,16 @@ export const isAllowedOrigin = (origin: string | undefined | null): boolean =>
  */
 export const authorizedPartiesFor = (origin: string | undefined | null): string[] =>
   origin && isAllowedOrigin(origin) ? [origin] : exact
+
+/**
+ * The parties to hand Clerk for a request. The mobile app is native: it sends no
+ * Origin, and Clerk mints its tokens without `azp`, which Clerk's own check
+ * refuses. So with no Origin Clerk checks nothing (`[]`) and `requireAuth`
+ * checks the claim with `isAzpAllowedWithoutOrigin` instead.
+ */
+export const clerkPartiesFor = (origin: string | undefined | null): string[] =>
+  origin ? authorizedPartiesFor(origin) : []
+
+/** No Origin: a native app's token (no `azp`), or one minted for an exact origin, as before. */
+export const isAzpAllowedWithoutOrigin = (azp: unknown): boolean =>
+  azp === undefined || azp === null || (typeof azp === 'string' && exact.includes(azp))

@@ -8,7 +8,7 @@ import { prisma } from '../lib/prisma.js'
 import { taskSandbox } from './task-service.js'
 import { DESKTOP_PORT, DESKTOP_USER, desktopLinkPrefix } from './desktop-access.js'
 import { DESKTOP_DIR as DIR, installCommand } from './desktop-install.js'
-import { previewOrigin } from './preview-gateway.js'
+import { previewOrigin } from '../lib/preview-url.js'
 import { notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
 import { callSandbox } from './daemon-service.js'
 

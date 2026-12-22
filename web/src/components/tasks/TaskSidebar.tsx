@@ -8,6 +8,7 @@ import { IconButton } from '@/components/ui/Button'
 import Segmented from '@/components/ui/Segmented'
 import { Loading } from '@/components/ui/Spinner'
 import type { OpenOptions } from '@/hooks/useEditorTabs'
+import type { SavedTerminals, SidebarTab } from '@/lib/taskLayout'
 import { taskFilesKey, taskGitKey, type Task } from '@/hooks/useTasks'
 
 const REFRESH_LABEL: Record<SidebarTab, string> = {
@@ -20,7 +21,6 @@ const REFRESH_LABEL: Record<SidebarTab, string> = {
 // xterm.js only loads once someone opens a terminal.
 const TerminalPanel = lazy(() => import('@/components/tasks/TerminalPanel'))
 
-export type SidebarTab = 'files' | 'search' | 'changes' | 'terminal'
 
 /**
  * The task's right sidebar: the file tree, the changed files, and terminals.
@@ -37,6 +37,9 @@ export default function TaskSidebar({
   onFilesRemoved,
   searchNonce,
   terminalStarted,
+  terminals,
+  onTerminalsChange,
+  terminalQuiet,
   onTerminalKill,
   onClose,
 }: {
@@ -52,6 +55,11 @@ export default function TaskSidebar({
   /** Changes when ⌘⇧F asks for the search box. */
   searchNonce: number
   terminalStarted: boolean
+  /** The task's terminal tabs, as last left. */
+  terminals: SavedTerminals | null
+  onTerminalsChange: (terminals: SavedTerminals) => void
+  /** The terminals opened with the page, not by a click: they don't take the keyboard. */
+  terminalQuiet: boolean
   /** Every terminal was closed. */
   onTerminalKill: () => void
   onClose: () => void
@@ -126,7 +134,15 @@ export default function TaskSidebar({
       {terminalStarted && !!task.sandbox && (
         <div className={`min-h-0 flex-1 ${tab === 'terminal' ? '' : 'hidden'}`}>
           <Suspense fallback={<Loading className="h-full" />}>
-            <TerminalPanel key={terminalKey} taskId={task.id} visible={visible && tab === 'terminal'} onKill={onTerminalKill} />
+            <TerminalPanel
+              key={terminalKey}
+              taskId={task.id}
+              visible={visible && tab === 'terminal'}
+              saved={terminals}
+              onTabsChange={onTerminalsChange}
+              quiet={terminalQuiet && terminalKey === 0}
+              onKill={onTerminalKill}
+            />
           </Suspense>
         </div>
       )}

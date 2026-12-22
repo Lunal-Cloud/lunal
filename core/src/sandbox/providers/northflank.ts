@@ -78,7 +78,6 @@ export const northflankProvider: SandboxProvider = {
     defaultTemplate: IMAGE,
     capabilities: { portsAtCreate: false, pauseWhenIdle: false, snapshots: false },
     sizes: sizeOptions(),
-    beta: true,
   },
 
   verify: (credentials) =>

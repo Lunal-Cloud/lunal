@@ -61,7 +61,6 @@ export const upstashProvider: SandboxProvider = {
       ...MACHINE_SPECS[id],
       ...(SIZE[id]!.startsWith('Not') && { unavailable: SIZE[id] }),
     })),
-    beta: true,
   },
 
   verify: (credentials) =>

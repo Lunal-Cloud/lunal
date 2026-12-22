@@ -53,6 +53,12 @@ export const toSandboxDto = (sandbox: Sandbox) => ({
   terminatedAt: sandbox.terminatedAt,
 })
 
+/** One in a list, with the task it works for. */
+export const toListedSandboxDto = ({ tasks, ...sandbox }: Sandbox & { tasks: { id: string; title: string }[] }) => ({
+  ...toSandboxDto(sandbox),
+  task: tasks[0] ?? null,
+})
+
 const setStatus = (id: string, status: SandboxState, lastError?: string) =>
   prisma.sandbox.update({
     where: { id },
@@ -100,6 +106,7 @@ const providerCall = async <T>(context: CallContext, fn: () => Promise<T>): Prom
 export const listSandboxes = (userId: string, options: { activeOnly: boolean }) =>
   prisma.sandbox.findMany({
     where: { userId, ...(options.activeOnly && { status: { in: [...ACTIVE_STATUSES] } }) },
+    include: { tasks: { select: { id: true, title: true }, take: 1 } },
     orderBy: { createdAt: 'desc' },
     take: 100,
   })
@@ -414,6 +421,59 @@ export const refreshSandbox = async (userId: string, id: string) => {
   const { provider, credentials, externalId, context } = await resolveLive(userId, id)
   const state = await providerCall(context, () => provider.getState(credentials, externalId))
   return state === sandbox.status ? sandbox : setStatus(id, state)
+}
+
+/** How long a provider may take to say one sandbox's state, before the list goes on without it. */
+const SYNC_TIMEOUT_MS = 15_000
+/** Asked again sooner than this (a second tab), the last answer stands. */
+const SYNC_EVERY_MS = 10_000
+/** The last check of each user's sandboxes, or the one still running. */
+const syncs = new Map<string, { at: number; done: Promise<void> }>()
+
+const syncOne = async (sandbox: Sandbox) => {
+  if (!sandbox.externalId || isSandboxBusy(sandbox.id)) return
+  const { provider, credentials, externalId, context } = await resolveLive(sandbox.userId, sandbox.id)
+  let timer: NodeJS.Timeout | undefined
+  const state = await Promise.race([
+    providerCall(context, () => provider.getState(credentials, externalId)),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('no answer in time')), SYNC_TIMEOUT_MS)
+    }),
+  ]).finally(() => clearTimeout(timer))
+  // Used while we asked: what it said may be from before.
+  if (state === sandbox.status || isSandboxBusy(sandbox.id)) return
+  const { count } = await prisma.sandbox.updateMany({
+    where: { id: sandbox.id, status: sandbox.status },
+    data: { status: state, ...(isTerminal(state) && { terminatedAt: new Date() }) },
+  })
+  if (count && isTerminal(state)) {
+    awake.delete(sandbox.id)
+    touched.delete(sandbox.id)
+    disconnectDaemon(sandbox.id)
+  }
+}
+
+/**
+ * Brings the user's sandboxes in step with their providers: one deleted or
+ * paused in the provider's own dashboard is here too. One whose provider
+ * can't be asked right now stays as it is.
+ */
+export const syncSandboxes = (userId: string) => {
+  const now = Date.now()
+  for (const [id, { at }] of syncs) if (now - at > 60_000) syncs.delete(id)
+  const last = syncs.get(userId)
+  if (last && now - last.at < SYNC_EVERY_MS) return last.done
+  const done = (async () => {
+    const sandboxes = await prisma.sandbox.findMany({ where: { userId, status: { in: [...ACTIVE_STATUSES] } }, take: 100 })
+    const results = await Promise.allSettled(sandboxes.map(syncOne))
+    results.forEach((result, i) => {
+      if (result.status === 'rejected') {
+        console.warn('[sandbox] state check failed for', sandboxes[i]!.id, result.reason instanceof Error ? result.reason.message : result.reason)
+      }
+    })
+  })()
+  syncs.set(userId, { at: now, done })
+  return done
 }
 
 export const getSandboxPreviewUrl = async (userId: string, id: string, port: number) => {

@@ -274,8 +274,19 @@ model Task {
 
   chats    TaskChat[]
   messages TaskMessage[]
+  layout   TaskLayout?
 
   @@index([userId, archivedAt, updatedAt])
+}
+
+/// What a task's page has open (files, browser pages, terminals, sidebar), so it opens
+/// the same way anywhere. Apart from Task: saving it mustn't move the task's updatedAt.
+model TaskLayout {
+  taskId  String   @id
+  task    Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  /// See layoutState in services/task-layout.ts.
+  state   Json
+  savedAt DateTime
 }
 
 enum MessageRole {

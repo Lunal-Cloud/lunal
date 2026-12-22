@@ -2,12 +2,13 @@ import { createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
 import type { AccessMode, StepBody } from '@lunal/shared'
 import { z } from 'zod'
 import { act, openPage, screenshot, screenSize, startDesktop, type Size } from '../desktop.ts'
+import { previewLink } from '../preview-links.ts'
 import { listShells, readShell, typeInShell } from '../terminal.ts'
 
 /*
  * Lunal's own tools for every agent, on top of its shell: the terminals the
  * user has open in this task (read them, type in them), and the desktop the
- * user watches in the Desktop view. They run here, in the daemon. Agents get
+ * user watches in the Desktop view, and links to its servers. They run here, in the daemon. Agents get
  * them as one MCP server named "lunal": Claude Code in process, the others
  * through a small bridge they start (tool-bridge.ts). Pi and Cursor's SDK take
  * them as plain functions.
@@ -238,6 +239,18 @@ const desktopTools = () => {
   ]
 }
 
+// ---- Links ----
+
+const linkTools = () => [
+  tool(
+    'preview_link',
+    'Gives the public https link to a server running in this sandbox, by its port. It opens on any device, such as the user’s phone, with no tunnel. It stays the same for as long as this sandbox exists. WebSockets work too.',
+    { port: z.number().int().min(1).max(65535).describe('The port the server listens on, on localhost.') },
+    async ({ port }) => text(`${await previewLink(port)}\n\nOpens http://localhost:${port} in this sandbox. Anyone with the link can open it, without signing in.`),
+    LOOKS,
+  ),
+]
+
 // ---- For the agents ----
 
 const TERMINAL_INSTRUCTIONS = [
@@ -249,7 +262,13 @@ const DESKTOP_INSTRUCTIONS = [
   'You share its one mouse and keyboard with the user, so look again if something isn’t where you left it.',
 ].join(' ')
 
-const PLAN_REFUSAL = 'Plan mode: you can look (terminal_list, terminal_read, desktop_screenshot), but not type, click or start anything. Describe it instead.'
+const LINK_INSTRUCTIONS = [
+  'preview_link: the public link to a port in this sandbox. The user’s own devices can’t reach this sandbox’s localhost or its IP address, so use it instead of a tunnel (ngrok, expo --tunnel) when something outside needs to: the user’s phone, a webhook, or a mobile app’s API address.',
+  'Expo on its usual port, 8081, already has it: the QR code it prints works on the user’s phone. On another port, start it with EXPO_PACKAGER_PROXY_URL set to that port’s link. An app on the phone also needs the link, not localhost, for any API it calls in this sandbox.',
+  'Don’t put a link in committed files: it is for this sandbox only, and whoever has it can open the server.',
+].join(' ')
+
+const PLAN_REFUSAL = 'Plan mode: you can look (terminal_list, terminal_read, desktop_screenshot, preview_link), but not type, click or start anything. Describe it instead.'
 
 /** The desktop is Linux only. */
 const hasDesktop = () => process.platform === 'linux'
@@ -267,7 +286,7 @@ export interface LunalTool {
 
 /** The tools for one conversation (they remember its last screenshot). In plan access, only those that look work. */
 export const lunalTools = (access: () => AccessMode): LunalTool[] =>
-  [...terminalTools(), ...(hasDesktop() ? desktopTools() : [])].map(({ name, description, shape, looks = false, run }) => {
+  [...terminalTools(), ...linkTools(), ...(hasDesktop() ? desktopTools() : [])].map(({ name, description, shape, looks = false, run }) => {
     const input = z.object(shape)
     const { $schema: _, ...schema } = z.toJSONSchema(input, { io: 'input' }) as Json
     return {
@@ -293,7 +312,7 @@ export const lunalTools = (access: () => AccessMode): LunalTool[] =>
 export const lunalServer = (access: () => AccessMode) =>
   createSdkMcpServer({
     name: SERVER,
-    instructions: [TERMINAL_INSTRUCTIONS, ...(hasDesktop() ? [DESKTOP_INSTRUCTIONS] : [])].join('\n\n'),
+    instructions: [TERMINAL_INSTRUCTIONS, LINK_INSTRUCTIONS, ...(hasDesktop() ? [DESKTOP_INSTRUCTIONS] : [])].join('\n\n'),
     tools: lunalTools(access).map(({ name, description, shape, looks, run }) => ({
       name,
       description,
@@ -305,11 +324,11 @@ export const lunalServer = (access: () => AccessMode) =>
     alwaysLoad: true,
   })
 
-const NAMES = ['terminal_list', 'terminal_read', 'terminal_type', 'terminal_press_key', 'desktop_start', 'desktop_screenshot', 'desktop_open_url', 'desktop_click', 'desktop_drag', 'desktop_scroll', 'desktop_type', 'desktop_press_key'] as const
+const NAMES = ['terminal_list', 'terminal_read', 'terminal_type', 'terminal_press_key', 'preview_link', 'desktop_start', 'desktop_screenshot', 'desktop_open_url', 'desktop_click', 'desktop_drag', 'desktop_scroll', 'desktop_type', 'desktop_press_key'] as const
 export type LunalToolName = (typeof NAMES)[number]
 
 /** The ones that only look: they never ask. */
-export const LOOKING_TOOLS: LunalToolName[] = ['terminal_list', 'terminal_read', 'desktop_screenshot']
+export const LOOKING_TOOLS: LunalToolName[] = ['terminal_list', 'terminal_read', 'preview_link', 'desktop_screenshot']
 
 /**
  * Which of these an agent means, however it spells it: `mcp__lunal__terminal_read`,
@@ -318,7 +337,7 @@ export const LOOKING_TOOLS: LunalToolName[] = ['terminal_list', 'terminal_read',
  * what follows can be the agent's own words.
  */
 export const lunalToolName = (spelled: string): LunalToolName | null => {
-  const match = /^(?:Running: )?@?(?:mcp_{1,2})?(?:lunal(?:__|[-_/.:]) ?)?((?:terminal|desktop)[ _][a-z_ ]+?)(?=$|\s*[(:{]|\s\W)/i.exec(spelled.trim())
+  const match = /^(?:Running: )?@?(?:mcp_{1,2})?(?:lunal(?:__|[-_/.:]) ?)?((?:terminal|desktop|preview)[ _][a-z_ ]+?)(?=$|\s*[(:{]|\s\W)/i.exec(spelled.trim())
   const name = match?.[1]!.trim().toLowerCase().replace(/ /g, '_')
   return NAMES.find((known) => known === name) ?? null
 }
@@ -359,6 +378,8 @@ export const describeLunalTool = (spelled: string, raw: unknown): string | null 
       return `Type in ${inTerminal}${input.enter === false ? ' (without Enter)' : ''}:\n${said('text')}`
     case 'terminal_press_key':
       return `Press ${said('key')} in ${inTerminal}`
+    case 'preview_link':
+      return `Get the public link to port ${said('port')}`
     case 'desktop_start':
       return 'Start the desktop'
     case 'desktop_screenshot':

@@ -10,9 +10,9 @@ import { markSetup, setupOf } from './sandbox-setup.js'
 /*
  * An environment's setup and update scripts, run in a task's sandbox once its
  * repos (and their .env files) are there: setup, then update. A marker in the
- * sandbox, named for what they ran with (both scripts and the variables), says
- * they succeeded: a sandbox used again skips them, a changed script runs them
- * again, and a failed run tries again with the next message.
+ * sandbox, named for the scripts, says they succeeded: a sandbox used again
+ * skips them, a changed script runs them again (a changed variable doesn't: a
+ * small edit shouldn't cost a full install), and a failed run tries again with the next message.
  *
  * As others do it: non-interactive (CI=1, no stdin), with the environment's
  * variables, in the repo (or the folder holding several); a failure stops the
@@ -24,16 +24,15 @@ const SETUP_TIMEOUT_MS = 20 * 60_000
 const UPDATE_TIMEOUT_MS = 5 * 60_000
 const MARKERS = '$HOME/.lunal/setup'
 
-/** What the scripts ran with: a change runs them again in a sandbox that already ran them. */
-const scriptsHash = (environment: Environment) =>
+/** The scripts as they are: a change runs them again in a sandbox that already ran them. */
+const scriptsHash = (environment: Environment, withVars = false) =>
   createHash('sha256')
     .update(
       JSON.stringify({
         setup: environment.setupScript,
         update: environment.updateScript,
         repoScripts: repoSetupScripts(environment),
-        vars: environmentVars(environment),
-        repoVars: repoEnvironmentVars(environment),
+        ...(withVars && { vars: environmentVars(environment), repoVars: repoEnvironmentVars(environment) }),
       }),
     )
     .digest('hex')
@@ -134,14 +133,25 @@ const stepsFor = (sandbox: Sandbox, environment: Environment): Step[] => {
 /** Sandboxes whose scripts ran as they are now (sandboxId → hash): checked once, not on every message. */
 const doneIn = new Map<string, string>()
 
-/** Runs the environment's scripts in the sandbox, unless they've already run there with what they have now. */
+/** Whether they're noted as run. Sandboxes from before variables were left out have them in their hash. */
+const scriptsRan = (sandbox: Sandbox, environment: Environment) => {
+  const hash = scriptsHash(environment)
+  const noted = setupOf(sandbox).scripts
+  if (doneIn.get(sandbox.id) === hash || noted === hash) return true
+  if (!noted || noted !== scriptsHash(environment, true)) return false
+  // Noted the new way, so the next variable change doesn't run them.
+  doneIn.set(sandbox.id, hash)
+  void markSetup(sandbox.id, { scripts: hash })
+  return true
+}
+
 /** Whether the environment's setup scripts are known to have run in the sandbox as they are now (or it has none). */
 export const environmentScriptsDone = (sandbox: Sandbox, environment: Environment | null) => {
   if (!environment || !stepsFor(sandbox, environment).length) return true
-  const hash = scriptsHash(environment)
-  return doneIn.get(sandbox.id) === hash || setupOf(sandbox).scripts === hash
+  return scriptsRan(sandbox, environment)
 }
 
+/** Runs the environment's scripts in the sandbox, unless they've already run there as they are now. */
 export const runEnvironmentScripts = async (
   userId: string,
   sandbox: Sandbox,
@@ -152,8 +162,8 @@ export const runEnvironmentScripts = async (
   const steps = stepsFor(sandbox, environment)
   if (!steps.length) return
 
+  if (scriptsRan(sandbox, environment)) return
   const hash = scriptsHash(environment)
-  if (doneIn.get(sandbox.id) === hash || setupOf(sandbox).scripts === hash) return
   const marker = `${MARKERS}/done-${hash}`
   const check = await callSandbox(userId, sandbox.id, 'exec', { command: `test -f "${marker}"`, timeoutMs: 15_000 })
   if (check.exitCode === 0) {

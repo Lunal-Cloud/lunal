@@ -82,7 +82,6 @@ export const agent37Provider: SandboxProvider = {
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: false },
     // Agent37's default shape (2 vCPU, 4 GB).
     sizes: [],
-    beta: true,
   },
 
   verify: (credentials) =>

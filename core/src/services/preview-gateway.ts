@@ -4,8 +4,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { HeaderList, HttpResponseHead } from '@lunal/shared'
 import { WebSocketServer, type RawData, type WebSocket } from 'ws'
-import { env } from '../config/env.js'
 import { devtoolsToken, previewSignature } from '../lib/crypto.js'
+import { previewBase as base } from '../lib/preview-url.js'
 import { prisma } from '../lib/prisma.js'
 import { callDaemon, daemonStatus, followDaemon, notifyDaemon } from './daemon-gateway.js'
 import { ensureDaemon } from './daemon-service.js'
@@ -31,7 +31,6 @@ import { sandboxToucher, withSandboxAwake } from './sandbox-service.js'
  * password added here, and its pages are passed on untouched.
  */
 
-const base = new URL(env.PREVIEW_BASE_URL)
 const SUFFIX = `.${base.hostname}`
 const LABEL = /^([a-z0-9]{8,40})-(\d{1,5})-([0-9a-f]{24})$/
 const HOP_BY_HOP = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'host']
@@ -41,10 +40,6 @@ const MAX_INJECT_BYTES = 5 * 1024 * 1024
 const RESPONSE_HEAD_TIMEOUT_MS = 120_000
 /** Sandbox owner and keep-awake, looked up once a minute per sandbox. */
 const CACHE_MS = 60_000
-
-/** The preview origin for a sandbox's port. */
-export const previewOrigin = (sandboxId: string, port: number) =>
-  `${base.protocol}//${sandboxId}-${port}-${previewSignature(sandboxId, port)}${SUFFIX}${base.port ? `:${base.port}` : ''}`
 
 type Preview = { label: string; sandboxId: string; port: number }
 

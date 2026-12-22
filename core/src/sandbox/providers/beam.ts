@@ -79,7 +79,6 @@ export const beamProvider: SandboxProvider = {
     defaultTemplate: env.SANDBOX_IMAGE,
     capabilities: { portsAtCreate: false, pauseWhenIdle: false, snapshots: true },
     sizes: sizeOptions(),
-    beta: true,
   },
 
   verify: (credentials) =>

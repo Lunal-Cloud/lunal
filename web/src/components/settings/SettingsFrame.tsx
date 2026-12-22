@@ -3,12 +3,26 @@ import { PageHeader } from '@/components/ui/Card'
 import { cx } from '@/components/ui/cx'
 
 /** A settings page: its title and line, then its sections. */
-export function SettingsFrame({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
+export function SettingsFrame({
+  title,
+  description,
+  bar,
+  children,
+}: {
+  title: string
+  description?: ReactNode
+  /** Its SaveBar, on a page whose changes are saved together. */
+  bar?: ReactNode
+  children: ReactNode
+}) {
   return (
     // Phones: the shell's menu bar is right above, so less room on top.
-    <div className="mx-auto w-full max-w-3xl px-4 pt-4 pb-10 md:py-14">
-      <PageHeader title={title} description={description} />
-      {children}
+    <div className={cx('mx-auto w-full max-w-3xl px-4 pt-4 md:pt-14', bar ? 'flex min-h-full flex-col pb-8' : 'pb-10 md:pb-14')}>
+      <div>
+        <PageHeader title={title} description={description} />
+        {children}
+      </div>
+      {bar}
     </div>
   )
 }
@@ -54,11 +68,11 @@ export const rowClass = 'flex flex-wrap items-center gap-x-4 gap-y-3 py-4'
 /** The row's name and line, beside the control (see rowClass). */
 export const rowTextClass = 'min-w-48 flex-1'
 
-/** One setting: its name and what it does on the left, the control on the right. */
-export function SettingRow({ title, description, children }: { title: ReactNode; description?: ReactNode; children?: ReactNode }) {
+/** One setting: its name and what it does on the left, the control on the right. `top` keeps the text at the top beside a tall control. */
+export function SettingRow({ title, description, top = false, children }: { title: ReactNode; description?: ReactNode; top?: boolean; children?: ReactNode }) {
   return (
     <div className={rowClass}>
-      <div className={rowTextClass}>
+      <div className={cx(rowTextClass, top && 'self-start')}>
         <h3 className="text-sm font-medium tracking-[-0.01em]">{title}</h3>
         {description && <p className="mt-0.5 text-[13px] leading-5 text-fg-muted">{description}</p>}
       </div>

@@ -28,8 +28,6 @@ export interface ConnectorInfo {
   primaryField: string
   /** Agents only: sign in with an existing subscription instead of an API key. */
   subscription?: SubscriptionLogin
-  /** Not yet run against a real account. */
-  beta?: boolean
 }
 
 export interface SubscriptionLogin {
@@ -145,13 +143,21 @@ export interface Sandbox {
   /** Where the agent works: the repo, or the folder holding several. Null until cloned. */
   workPath: string | null
   createdAt: string
+  /** Last used through Lunal, to about a minute. */
+  lastActiveAt: string
   terminatedAt: string | null
+}
+
+/** One in the list of sandboxes, with the task it works for. */
+export interface ListedSandbox extends Sandbox {
+  task: { id: string; title: string } | null
 }
 
 const PROVIDERS_KEY = ['providers'] as const
 const AGENTS_KEY = ['agents'] as const
 const CREDENTIALS_KEY = ['provider-credentials'] as const
 const SANDBOXES_KEY = ['sandboxes', 'active'] as const
+const SANDBOXES_SYNC_KEY = ['sandboxes', 'sync'] as const
 
 // Provider calls (verify, create) can take well over the default 12s.
 const SLOW = { timeout: 120_000 }
@@ -236,10 +242,32 @@ export const useCredentialSizes = (credentialId: string) =>
 export const useActiveSandboxes = () =>
   useQuery({
     queryKey: SANDBOXES_KEY,
-    queryFn: async () => (await api.get('/sandboxes', { params: { active: 'true' } })).data.data as Sandbox[],
+    queryFn: async () => (await api.get('/sandboxes', { params: { active: 'true' } })).data.data as ListedSandbox[],
     // Keep "starting" rows moving without hammering the API otherwise.
     refetchInterval: (query) => (query.state.data?.some((s) => s.status === 'STARTING') ? 3000 : false),
   })
+
+/**
+ * Keeps the list in step with the providers while it's open, and on coming
+ * back to the page: one deleted in the provider's dashboard leaves it too.
+ */
+export const useSandboxSync = () => {
+  const queryClient = useQueryClient()
+  return useQuery({
+    queryKey: SANDBOXES_SYNC_KEY,
+    queryFn: async ({ signal }) => {
+      const list = (await api.post('/sandboxes/sync', undefined, { ...SLOW, signal })).data.data as ListedSandbox[]
+      // Cancelled by a terminate: this answer still has that sandbox.
+      if (!signal.aborted) queryClient.setQueryData(SANDBOXES_KEY, list)
+      return Date.now()
+    },
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    staleTime: 10_000,
+    retry: false,
+  })
+}
 
 const useInvalidate = () => {
   const queryClient = useQueryClient()
@@ -316,9 +344,9 @@ export const useDestroySandbox = () => {
     mutationFn: async (id: string) => (await api.delete(`/sandboxes/${id}`, SLOW)).data.data as Sandbox,
     // Leaves the active list at once; back if the server refuses.
     onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: SANDBOXES_KEY })
-      const previous = queryClient.getQueryData<Sandbox[]>(SANDBOXES_KEY)
-      queryClient.setQueryData<Sandbox[]>(SANDBOXES_KEY, (list) => list?.filter((s) => s.id !== id))
+      await Promise.all([SANDBOXES_KEY, SANDBOXES_SYNC_KEY].map((queryKey) => queryClient.cancelQueries({ queryKey })))
+      const previous = queryClient.getQueryData<ListedSandbox[]>(SANDBOXES_KEY)
+      queryClient.setQueryData<ListedSandbox[]>(SANDBOXES_KEY, (list) => list?.filter((s) => s.id !== id))
       return previous
     },
     onError: (_error, _id, previous) => queryClient.setQueryData(SANDBOXES_KEY, previous),

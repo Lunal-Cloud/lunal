@@ -7,7 +7,7 @@ import Footer from '../components/Footer.astro'
 import Community from '../components/sections/Community.astro'
 import Nav from '../components/Nav.astro'
 import Reveal from '../components/Reveal.astro'
-import { description as siteDescription, discord, faq, github, instagram, linkedin, ogAlt, selfHostPrice, tagline, themeColor, title as siteTitle, x, xHandle } from '../data/site'
+import { description as siteDescription, discord, facebook, faq, github, instagram, linkedin, ogAlt, selfHostPrice, tagline, themeColor, title as siteTitle, x, xHandle } from '../data/site'
 
 interface Props {
   title?: string
@@ -36,7 +36,7 @@ const structuredData = {
       name: 'Lunal',
       url: home,
       logo: absolute('/logo.png'),
-      sameAs: [github, x, instagram, linkedin, discord],
+      sameAs: [github, x, instagram, facebook, linkedin, discord],
     },
     { '@type': 'WebSite', '@id': `${home}#website`, name: 'Lunal', url: home, publisher: { '@id': `${home}#organization` } },
     {

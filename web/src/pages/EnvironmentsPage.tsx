@@ -1,9 +1,11 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { FaGithub } from 'react-icons/fa'
 import { IconAdd, IconBranch, IconChevronRight, IconLayers } from '@/icons'
 import { EmptyState, PageHeader } from '@/components/ui/Card'
 import { cardClass } from '@/components/settings/SettingsFrame'
 import { buttonClass } from '@/components/ui/classes'
+import SearchField, { NoMatches } from '@/components/ui/SearchField'
 import { cx } from '@/components/ui/cx'
 import { useEnvironments, type Environment } from '@/hooks/useEnvironments'
 import { useEnvironmentsBase } from '@/hooks/useEnvironmentsBase'
@@ -23,6 +25,11 @@ const extras = (environment: Environment) => {
 export default function EnvironmentsPage() {
   const environments = useEnvironments()
   const base = useEnvironmentsBase()
+  const [query, setQuery] = useState('')
+  const q = query.trim().toLowerCase()
+  const matches = (environments.data ?? []).filter((environment) =>
+    [environment.name, ...environment.repos.flatMap((repo) => [repo.fullName, repo.baseBranch ?? ''])].some((text) => text.toLowerCase().includes(q)),
+  )
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pt-4 pb-10 md:py-14">
@@ -64,38 +71,45 @@ export default function EnvironmentsPage() {
             </EmptyState>
           </div>
         ) : (
-          <div className={cx(cardClass, 'divide-y divide-border')}>
-            {environments.data.map((environment) => {
-              const more = extras(environment)
-              return (
-                <Link
-                  key={environment.id}
-                  to={`${base}/${environment.id}`}
-                  className="group flex items-center gap-3 px-4 py-3 transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-wash"
-                >
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-wash text-fg-muted [&>svg]:size-4">
-                    <IconLayers />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{environment.name}</p>
-                    <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12.5px] text-fg-muted [&>svg]:size-3 [&>svg]:shrink-0">
-                      <FaGithub />
-                      <span className="truncate">{environment.repos.map((repo) => repo.fullName).join(', ')}</span>
-                      {/* The branch shows for a single repo; with several, they're on the environment's page. */}
-                      {environment.repos.length === 1 && environment.repos[0]!.baseBranch && (
-                        <>
-                          <IconBranch />
-                          <span className="truncate font-mono text-[12px]">{environment.repos[0]!.baseBranch}</span>
-                        </>
-                      )}
-                    </p>
-                  </div>
-                  {more && <span className="shrink-0 text-[12.5px] text-fg-subtle">{more}</span>}
-                  <IconChevronRight className="size-4 shrink-0 text-fg-faint transition-transform group-hover:translate-x-0.5" />
-                </Link>
-              )
-            })}
-          </div>
+          <>
+            <SearchField value={query} onChange={setQuery} label="Search environments" count={matches.length} />
+            {matches.length === 0 ? (
+              <NoMatches>No environments match.</NoMatches>
+            ) : (
+              <div className={cx(cardClass, 'divide-y divide-border')}>
+                {matches.map((environment) => {
+                  const more = extras(environment)
+                  return (
+                    <Link
+                      key={environment.id}
+                      to={`${base}/${environment.id}`}
+                      className="group flex items-center gap-3 px-4 py-3 transition-colors first:rounded-t-[inherit] last:rounded-b-[inherit] hover:bg-wash"
+                    >
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-wash text-fg-muted [&>svg]:size-4">
+                        <IconLayers />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium">{environment.name}</p>
+                        <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12.5px] text-fg-muted [&>svg]:size-3 [&>svg]:shrink-0">
+                          <FaGithub />
+                          <span className="truncate">{environment.repos.map((repo) => repo.fullName).join(', ')}</span>
+                          {/* The branch shows for a single repo; with several, they're on the environment's page. */}
+                          {environment.repos.length === 1 && environment.repos[0]!.baseBranch && (
+                            <>
+                              <IconBranch />
+                              <span className="truncate font-mono text-[12px]">{environment.repos[0]!.baseBranch}</span>
+                            </>
+                          )}
+                        </p>
+                      </div>
+                      {more && <span className="shrink-0 text-[12.5px] text-fg-subtle">{more}</span>}
+                      <IconChevronRight className="size-4 shrink-0 text-fg-faint transition-transform group-hover:translate-x-0.5" />
+                    </Link>
+                  )
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

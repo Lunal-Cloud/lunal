@@ -49,7 +49,6 @@ export const spritesProvider: SandboxProvider = {
     defaultTemplate: '',
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: false },
     sizes: sizeOptions(),
-    beta: true,
   },
 
   verify: (credentials) =>

@@ -5,16 +5,20 @@ import { ConnectorSection, SandboxList, type DialogState } from '@/components/pr
 import { rowsClass, SettingsFrame, SettingsSection } from '@/components/settings/SettingsFrame'
 import { DurationSetting } from '@/components/settings/settingsParts'
 import { EmptyState } from '@/components/ui/Card'
+import SaveBar from '@/components/ui/SaveBar'
 import Segmented from '@/components/ui/Segmented'
 import { Loading } from '@/components/ui/Spinner'
-import { useActiveSandboxes, useCredentials, useProviderCatalog, type ProviderInfo } from '@/hooks/useProviders'
+import { useActiveSandboxes, useCredentials, useProviderCatalog, useSandboxSync, type ProviderInfo } from '@/hooks/useProviders'
 import { useSettings } from '@/hooks/useSettings'
+import { useSettingsDraft } from '@/hooks/useSettingsDraft'
 
 export default function SandboxesSettings() {
   const providers = useProviderCatalog()
   const credentials = useCredentials()
   const sandboxes = useActiveSandboxes()
+  const sync = useSandboxSync()
   const settings = useSettings()
+  const draft = useSettingsDraft(settings.data)
   const [dialog, setDialog] = useState<DialogState>(null)
   const keys = (credentials.data ?? []).filter((c) => c.kind === 'SANDBOX')
   const providersById = new Map<string, ProviderInfo>((providers.data ?? []).map((p) => [p.id, p]))
@@ -24,7 +28,11 @@ export default function SandboxesSettings() {
   const tab = params.get('tab') === 'settings' ? 'settings' : 'providers'
 
   return (
-    <SettingsFrame title="Sandboxes" description="Where agents run. Sandboxes bill to your own provider account.">
+    <SettingsFrame
+      title="Sandboxes"
+      description="Where agents run. Sandboxes bill to your own provider account."
+      bar={<SaveBar {...draft.bar} />}
+    >
       <Segmented
         label="Sandboxes"
         role="tablist"
@@ -56,19 +64,26 @@ export default function SandboxesSettings() {
         ))}
 
       {tab === 'settings' && (
-        <SandboxList sandboxes={sandboxes.data ?? []} credentials={keys} providersById={providersById} className="mt-6" />
+        <SandboxList
+          sandboxes={sandboxes.data ?? []}
+          credentials={keys}
+          providersById={providersById}
+          checking={sync.isFetching}
+          onCheck={() => void sync.refetch()}
+          className="mt-6!"
+        />
       )}
-      {tab === 'settings' && data && (
+      {tab === 'settings' && data && draft.settings && (
         <SettingsSection
           title="When idle"
           description="Paused sandboxes stop billing for compute."
           className={sandboxes.data?.length ? 'mt-10' : 'mt-6!'}
         >
           <div className={rowsClass}>
-            {/* Keyed so the custom field resets to the saved value. */}
             <DurationSetting
-              key={`idle-${data.sandboxIdleMinutes}`}
-              settings={data}
+              settings={draft.settings}
+              saved={data}
+              onChange={draft.change}
               setting="sandboxIdleMinutes"
               unit="min"
               presets={[5, 10, 15, 30, 60]}
@@ -78,11 +93,11 @@ export default function SandboxesSettings() {
                   ? "A task's sandbox pauses after this long with no agent, terminal or file activity. It resumes on its own when you send a message or open the terminal, files or git, with your files where you left them. On providers that can't pause, your work is saved and the sandbox shut down instead, and the same things bring it back."
                   : "A task's sandbox pauses after this long with no agent, terminal or file activity. It resumes on its own when you send the agent a message or open the terminal, with your files where you left them."
               }
-              saved={(value) => `Sandboxes now pause after ${value} min idle`}
             />
             <DurationSetting
-              key={`delete-${data.sandboxDeleteDays}`}
-              settings={data}
+              settings={draft.settings}
+              saved={data}
+              onChange={draft.change}
               setting="sandboxDeleteDays"
               unit="days"
               presets={[1, 3, 7, 14, 30]}
@@ -92,7 +107,6 @@ export default function SandboxesSettings() {
                   ? "A paused sandbox is deleted after this many days without use. Your files, changes, terminals and the agent's conversation are saved first, and using the task again brings them back in a fresh sandbox. Dependencies are installed again."
                   : "A paused sandbox is deleted after this many days without use. The task stays: your next message starts a fresh sandbox and clones the repo again. Changes the agent made that weren't pushed are lost."
               }
-              saved={(value) => `Unused sandboxes now delete after ${value} days`}
             />
           </div>
         </SettingsSection>

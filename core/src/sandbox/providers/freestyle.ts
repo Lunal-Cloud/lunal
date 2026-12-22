@@ -50,7 +50,6 @@ export const freestyleProvider: SandboxProvider = {
     capabilities: { portsAtCreate: false, pauseWhenIdle: true, snapshots: true },
     // Freestyle picks the VM's size.
     sizes: [],
-    beta: true,
   },
 
   verify: (credentials) =>

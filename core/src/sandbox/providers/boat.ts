@@ -58,7 +58,6 @@ export const boatProvider: SandboxProvider = {
     defaultTemplate: '',
     capabilities: { portsAtCreate: false, pauseWhenIdle: false, snapshots: false },
     sizes: sizeOptions((id) => (TYPES[id] ? MACHINE_SPECS[id] : 'Not on Boat')),
-    beta: true,
   },
 
   verify: (credentials) =>

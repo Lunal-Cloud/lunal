@@ -27,6 +27,7 @@ import {
   toTaskSummary,
   updateTask,
 } from '../services/task-service.js'
+import { layoutState, saveTaskLayout } from '../services/task-layout.js'
 
 export const tasksRouter = Router()
 tasksRouter.use(requireAuth)
@@ -227,6 +228,12 @@ tasksRouter.patch('/:id', async (req, res) => {
     })
     .parse(req.body)
   res.json({ data: toTaskDto(await updateTask(req.user!.id, id, body)) })
+})
+
+/** What the task's page has open, for the next visit anywhere. */
+tasksRouter.put('/:id/layout', async (req, res) => {
+  const { id } = idParam.parse(req.params)
+  res.json({ data: await saveTaskLayout(req.user!.id, id, layoutState.parse(req.body)) })
 })
 
 const filePath = z.string().max(4096)
