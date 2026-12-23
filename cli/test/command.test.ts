@@ -79,6 +79,7 @@ beforeEach(async () => {
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   box = {
     home,
+    user: 'me',
     env: { PATH: '/usr/bin:/opt/100% mine' },
     platform: 'linux',
     arch: 'x64',
@@ -250,7 +251,7 @@ test('--service installs this version, and a unit that starts it and gives up on
   expect(unit).toContain('Environment="PATH=/usr/bin:/opt/100%% mine"\n')
   expect(unit).not.toContain('m1.new')
   expect(commands.find((command) => command.startsWith('npm install'))).toMatch(/ lunal-cli@\d+\.\d+\.\d+/)
-  expect(commands).toEqual(expect.arrayContaining(['systemctl --user restart lunal-worker.service', 'loginctl enable-linger']))
+  expect(commands).toEqual(expect.arrayContaining(['systemctl --user restart lunal-worker.service', 'loginctl enable-linger me']))
 })
 
 test('--service without systemd says so before the code is spent', async () => {
@@ -264,7 +265,7 @@ test('--service says what to run when lingering is refused', async () => {
   const run = box.run
   box.run = async (command, args) => (command === 'loginctl' ? { code: 1, stdout: '', stderr: 'denied' } : run(command, args))
   expect(await worker('connect', '7KQ4M-X9TRD', '--url', url, '--service')).toBe(0)
-  expect(output()).toMatch(/sudo loginctl enable-linger/)
+  expect(output()).toMatch(/sudo loginctl enable-linger me/)
 })
 
 test.each([[[]], [['nope']], [['connect']], [['connect', 'X', '--url', 'ftp://x']], [['start', '--what']]])(

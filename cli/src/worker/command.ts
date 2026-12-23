@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { readdir, rm } from 'node:fs/promises'
-import { availableParallelism, homedir, hostname, totalmem } from 'node:os'
+import { availableParallelism, homedir, hostname, totalmem, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
@@ -22,6 +22,7 @@ import { prepareService, removeService, startService, TURNED_AWAY } from './serv
 /** The machine this runs on, as far as the worker needs it. */
 export interface Box {
   home: string
+  user: string
   env: Record<string, string | undefined>
   platform: string
   arch: string
@@ -54,6 +55,7 @@ const REQUEST_TIMEOUT_MS = 20_000
 
 const thisBox = (): Box => ({
   home: homedir(),
+  user: userInfo().username,
   env: process.env,
   platform: process.platform,
   arch: process.arch,

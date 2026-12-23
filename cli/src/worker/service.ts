@@ -61,8 +61,9 @@ export const startService = async (box: Box, dir: string) => {
   await must(box, 'systemctl', ['--user', 'enable', NAME])
   await must(box, 'systemctl', ['--user', 'restart', NAME])
   box.say(`The worker is running in the background. See what it’s doing with \`journalctl --user -u ${NAME} -f\`.`)
-  if ((await box.run('loginctl', ['enable-linger'])).code !== 0) {
-    box.say('It stops when you sign out. To keep it running, run `sudo loginctl enable-linger $USER`.')
+  // By name: without one it only works from a login session, not after `su` or `sudo`.
+  if ((await box.run('loginctl', ['enable-linger', box.user])).code !== 0) {
+    box.say(`It stops when you sign out. To keep it running, run \`sudo loginctl enable-linger ${box.user}\`.`)
   }
 }
 
