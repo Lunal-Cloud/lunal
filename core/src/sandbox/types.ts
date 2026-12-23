@@ -34,6 +34,8 @@ export interface ConnectorInfo {
   fields: CredentialField[]
   /** The secret field whose last 4 chars are shown as the credential hint. */
   primaryField: string
+  /** Connects by pairing a machine (machine-service.ts), not with a key: its credential has no fields to fill in, show or replace. */
+  connect?: 'pairing'
 }
 
 export interface Connector {
