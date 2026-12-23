@@ -254,6 +254,24 @@ test('--service installs this version, and a unit that starts it and gives up on
   expect(commands).toEqual(expect.arrayContaining(['systemctl --user restart lunal-worker.service', 'loginctl enable-linger me']))
 })
 
+test('remove takes the service away, and systemd’s record of it having failed', async () => {
+  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url, '--service')).toBe(0)
+  commands = []
+  const run = box.run
+  // systemd's answer when the service hadn't failed.
+  box.run = async (command, args) => {
+    const result = await run(command, args)
+    return args.includes('reset-failed') ? { code: 1, stdout: '', stderr: 'Unit lunal-worker.service not loaded.' } : result
+  }
+  expect(await worker('remove', '--yes')).toBe(0)
+  expect(existsSync(join(home, '.config/systemd/user/lunal-worker.service'))).toBe(false)
+  expect(commands).toEqual([
+    'systemctl --user disable --now lunal-worker.service',
+    'systemctl --user daemon-reload',
+    'systemctl --user reset-failed lunal-worker.service',
+  ])
+})
+
 test('--service without systemd says so before the code is spent', async () => {
   box.run = async () => ({ code: 1, stdout: '', stderr: 'Failed to connect to bus' })
   expect(await worker('connect', '7KQ4M-X9TRD', '--url', url, '--service')).toBe(1)

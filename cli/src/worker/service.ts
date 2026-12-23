@@ -74,4 +74,6 @@ export const removeService = async (box: Box) => {
   await must(box, 'systemctl', ['--user', 'disable', '--now', NAME])
   await rm(file)
   await box.run('systemctl', ['--user', 'daemon-reload'])
+  // One that Lunal turned away stays listed as failed otherwise. Refused when it hadn't failed, which is fine.
+  await box.run('systemctl', ['--user', 'reset-failed', NAME])
 }
