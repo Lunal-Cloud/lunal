@@ -1,7 +1,8 @@
 import type { Sandbox, Task } from '../generated/prisma/client.js'
 import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
-import { requireProvider } from './credential-service.js'
+import { getProvider } from '../sandbox/registry.js'
+import { getCredential, requireProvider, revealCredentials } from './credential-service.js'
 import { ACTIVE_STATUSES, destroyOnProvider, isSandboxBusy, pauseOnProvider, refreshSandbox, SETTING_LIMITS } from './sandbox-service.js'
 import { pruneSnapshots, snapshotSandbox, snapshotsEnabled } from './snapshot-service.js'
 import { captureTerminals } from './terminal-resume.js'
@@ -40,6 +41,12 @@ export const markPausedSandboxes = async () => {
       console.warn('[sandbox] state check failed for', sandbox.id, reason(error)),
     )
   }
+}
+
+/** On the user's own machine, and it's off: its work can't be saved, and deleting it would lose it once it's back. */
+const outOfReach = async (sandbox: Sandbox) => {
+  const online = getProvider(sandbox.provider)?.online
+  return !!online && !online(revealCredentials(await getCredential(sandbox.userId, sandbox.credentialId)))
 }
 
 const reason = (error: unknown) => (error instanceof HttpError ? error.message : error)
@@ -189,6 +196,7 @@ export const deleteStaleSandboxes = async () => {
     if (isSandboxBusy(sandbox.id)) continue
     const task = await prisma.task.findFirst({ where: { sandboxId: sandbox.id } })
     try {
+      if (await outOfReach(sandbox)) continue
       if ((await saveAndDelete(sandbox, task)).deleted) deleted++
     } catch (error) {
       console.warn('[sandbox] save failed, keeping', sandbox.id, reason(error))

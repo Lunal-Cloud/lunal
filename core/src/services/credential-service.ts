@@ -537,7 +537,7 @@ const LIMIT_WORDS = /(limit|quota|exceed|maximum|\bmax\b|too (large|big|many)|no
  * The smallest size is never locked this way: failing that is something else.
  */
 export const noteSizeRejected = async (credentialId: string, size: SizeOption, error: unknown) => {
-  if (!(error instanceof ProviderError) || ['auth', 'not_found', 'rate_limited', 'timeout', 'dns'].includes(error.kind)) return
+  if (!(error instanceof ProviderError) || ['auth', 'not_found', 'rate_limited', 'timeout', 'dns', 'offline'].includes(error.kind)) return
   const reason = errorReason(error.cause ?? error)
   if (!RESOURCE_WORDS.test(reason) || !LIMIT_WORDS.test(reason)) return
   const credential = await prisma.providerCredential.findUnique({ where: { id: credentialId } })
