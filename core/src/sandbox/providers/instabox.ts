@@ -8,7 +8,7 @@ import {
   type SandboxState,
 } from '../types.js'
 import { classifyHttp, ProviderHttpError, restClient } from '../rest.js'
-import { truncateOutput, withProviderErrors } from '../util.js'
+import { MAX_OUTPUT_BYTES, truncateOutput, withProviderErrors } from '../util.js'
 
 /*
  * Instabox: Firecracker microVMs (Debian, Docker inside) with a persistent
@@ -27,6 +27,8 @@ const API = 'https://api.instabox.sh/v1'
 const TEMPLATE = 'agent-browser'
 /** Instabox's idle pause when a create names none, which the free plan can't change. */
 const IDLE_PAUSE_S = 30 * 60
+/** The shortest idle pause a paid plan can have; the longest is IDLE_PAUSE_S. */
+const MIN_IDLE_PAUSE_S = 5 * 60
 /** Lunal's one lease per sandbox, renewed by each keepAwake. */
 const LEASE = 'lunal'
 const READY_TIMEOUT_MS = 5 * 60_000
@@ -72,6 +74,8 @@ interface Machine {
   storage?: { synced?: boolean }
   /** False for a Mac, which is never paused: no lease to keep it up. */
   suspendable?: boolean
+  /** Its idle pause; 0 when it has none. */
+  autoSuspendAfterSeconds?: number
 }
 
 interface Operation {
@@ -124,6 +128,12 @@ const isGone = (error: unknown) =>
 
 const isBusy = (error: unknown) => error instanceof ProviderHttpError && error.code === 'operation_conflict'
 
+const isNotRunning = (error: unknown) => error instanceof ProviderHttpError && error.code === 'machine_not_running'
+
+/** A call that may work if made again: no answer, or one from a server in trouble. */
+const isPassing = (error: unknown) =>
+  !(error instanceof ProviderHttpError) || error.status === 408 || error.status === 429 || error.status >= 500
+
 const toState = (status: MachineStatus): SandboxState => {
   switch (status) {
     case 'running':
@@ -143,16 +153,27 @@ const toState = (status: MachineStatus): SandboxState => {
   }
 }
 
+/** How many times in a row asking how an operation goes may fail before it's given up on. */
+const MAX_POLL_FAILURES = 5
+
 /** Waits for an operation to end (long polls), and throws its error if it failed. */
 const settle = async (credentials: Credentials, operation: Operation, timeoutMs = READY_TIMEOUT_MS) => {
   const deadline = Date.now() + timeoutMs
   let current = operation
+  let failures = 0
   while (current.state !== 'succeeded' && current.state !== 'failed') {
     if (Date.now() > deadline) throw Object.assign(new Error(`Instabox's ${current.type} took too long.`), { name: 'TimeoutError' })
-    current = await api(credentials)<Operation>('GET', `/operations/${encodeURIComponent(current.id)}`, {
-      query: { wait: '25s' },
-      timeoutMs: 40_000,
-    })
+    try {
+      current = await api(credentials)<Operation>('GET', `/operations/${encodeURIComponent(current.id)}`, {
+        query: { wait: '25s' },
+        timeoutMs: 40_000,
+      })
+      failures = 0
+    } catch (error) {
+      // The operation goes on without us: one bad answer doesn't end the wait.
+      if (!isPassing(error) || ++failures >= MAX_POLL_FAILURES) throw error
+      await new Promise((resolve) => setTimeout(resolve, 1_000 * failures))
+    }
   }
   if (current.state === 'failed') {
     const code = current.error?.code
@@ -199,19 +220,101 @@ const ensureRunning = async (credentials: Credentials, id: string) => {
 /** A single-quoted shell word. */
 const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 
-/**
- * Windows takes no variables at create: they go in the profile Git Bash's
- * login shells read, which exec's are, so the daemon and agents get them.
- */
-const writeWindowsEnv = async (credentials: Credentials, id: string, env: Record<string, string>) => {
-  const lines = Object.entries(env).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`)
-  if (!lines.length) return
-  const result = await api(credentials)<{ exitCode: number; stderr?: string }>('POST', `${machinePath(id)}/exec`, {
-    body: { cmd: 'cat >> "$HOME/.bash_profile"', stdin: lines.join(''), timeoutSeconds: 60 },
-    timeoutMs: 90_000,
-  })
-  if (result.exitCode !== 0) throw new Error(`Couldn't set the sandbox's variables: ${(result.stderr ?? '').trim().slice(-300)}`)
+/** Variables Instabox refuses at create, besides INSTABOX_* and SSH_*. The last line is refused on Macs only. */
+const RESERVED_VARS = new Set(
+  `PATH ENV BASH_ENV HOSTNAME USER LOGNAME SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE CURL_CA_BUNDLE NODE_EXTRA_CA_CERTS
+  status path options HISTSIZE USERNAME ZDOTDIR`.split(/\s+/),
+)
+/** Refused too, and the shell's or the session's own: set to something else, they'd break it. */
+const SHELL_VARS = new Set(
+  `HOME IFS OLDPWD PWD SHELL SHLVL BASHOPTS BASH_VERSINFO EUID PPID SHELLOPTS UID TERM XDG_RUNTIME_DIR
+  DBUS_SESSION_BUS_ADDRESS`.split(/\s+/),
+)
+/** What a create takes: this much, names and values together, in this many variables. */
+const MAX_CREATE_VARS_BYTES = 32 * 1024
+const MAX_CREATE_VARS = 128
+
+/** Splits variables into those a create takes and those only the sandbox's profile can set. */
+const splitVars = (env: Record<string, string>, os: 'macos' | 'windows' | undefined) => {
+  const atCreate: Record<string, string> = {}
+  const inProfile: Record<string, string> = {}
+  let bytes = 0
+  let count = 0
+  for (const [name, value] of Object.entries(env)) {
+    if (SHELL_VARS.has(name)) {
+      console.warn(`[sandbox:${ID}] ${name} is the shell's own variable: not set`)
+      continue
+    }
+    const size = Buffer.byteLength(name) + Buffer.byteLength(value)
+    const refused =
+      os === 'windows' ||
+      RESERVED_VARS.has(name) ||
+      /^(INSTABOX|SSH)_/.test(name) ||
+      count >= MAX_CREATE_VARS ||
+      bytes + size > MAX_CREATE_VARS_BYTES
+    if (refused) {
+      inProfile[name] = value
+      continue
+    }
+    atCreate[name] = value
+    bytes += size
+    count++
+  }
+  return { atCreate, inProfile }
 }
+
+/** An exec's stdin holds 1 MiB. */
+const MAX_STDIN_BYTES = 1024 * 1024
+
+/**
+ * Sets variables a create doesn't take (any, on Windows) in a file the login
+ * profile reads. Exec's shells are login ones, so the daemon and agents get
+ * them. Bash reads only the first of its profiles there is.
+ */
+const writeProfileVars = async (credentials: Credentials, id: string, env: Record<string, string>) => {
+  const parts: string[] = []
+  for (const [name, value] of Object.entries(env)) {
+    // Before the system's folders, not instead: without those nothing would run.
+    const line = `export ${name}=${shellQuote(value)}${name === 'PATH' ? ':"$PATH"' : ''}\n`
+    const last = parts.at(-1)
+    if (last !== undefined && Buffer.byteLength(last) + Buffer.byteLength(line) <= MAX_STDIN_BYTES) parts[parts.length - 1] = last + line
+    else parts.push(line)
+  }
+  for (const [i, stdin] of parts.entries()) {
+    const cmd = [
+      'set -e',
+      'umask 077',
+      'mkdir -p "$HOME/.lunal"',
+      `cat ${i === 0 ? '>' : '>>'} "$HOME/.lunal/env"`,
+      'PROFILE="$HOME/.bash_profile"',
+      'for FILE in .bash_profile .bash_login .profile; do if [ -f "$HOME/$FILE" ]; then PROFILE="$HOME/$FILE"; break; fi; done',
+      `grep -qsF .lunal/env "$PROFILE" || printf '\\n%s\\n' 'if [ -f "$HOME/.lunal/env" ]; then . "$HOME/.lunal/env"; fi' >> "$PROFILE"`,
+    ].join('\n')
+    const result = await api(credentials)<{ exitCode: number; stderr?: string }>('POST', `${machinePath(id)}/exec`, {
+      body: { cmd, stdin, timeoutSeconds: 60 },
+      timeoutMs: 90_000,
+    })
+    if (result.exitCode !== 0) throw new Error(`Couldn't set the sandbox's variables: ${(result.stderr ?? '').trim().slice(-300)}`)
+  }
+}
+
+const removeMachine = async (credentials: Credentials, id: string) => {
+  try {
+    await whenFree(() => lifecycle(credentials, { 'X-Confirm-Delete': id })('DELETE', machinePath(id)))
+  } catch (error) {
+    if (!isGone(error)) throw error
+  }
+}
+
+/** The idle pause to ask for: whole minutes, within what Instabox takes. Leases hold off a longer one. */
+const idlePauseS = (timeoutMs: number) => Math.min(IDLE_PAUSE_S, Math.max(MIN_IDLE_PAUSE_S, Math.ceil(timeoutMs / 60_000) * 60))
+
+/** Output with a note where it was cut: Instabox keeps the first 1 MiB, and only says so in `truncated`. */
+const outputOf = (text = '', truncated = false) =>
+  // A character cut in half at the end may leave it a few bytes short.
+  truncated && Buffer.byteLength(text) > MAX_OUTPUT_BYTES - 4 && Buffer.byteLength(text) <= MAX_OUTPUT_BYTES
+    ? `${text}\n[output truncated at ${MAX_OUTPUT_BYTES} bytes]`
+    : truncateOutput(text)
 
 export const instaboxProvider: SandboxProvider = {
   info: {
@@ -264,30 +367,50 @@ export const instaboxProvider: SandboxProvider = {
       // A Mac has one size; Windows only some, each the same machine as Linux's.
       const spec = os === 'macos' ? SIZES.small : SIZES[input.size ?? 'small']
       const lifetimeS = Math.ceil(input.timeoutMs / 1000)
-      const operation = await lifecycle(credentials)<Operation>('POST', '/machines', {
-        body: {
-          name: `lunal-${input.sandboxId.toLowerCase()}`,
-          // A snapshot keeps the size it was saved at.
-          ...(input.snapshot
-            ? { snapshotId: input.snapshot }
-            : {
-                templateId: os ? OS_TEMPLATES[os] : input.template || TEMPLATE,
-                // The default size goes unnamed: the free plan refuses any size named, even this one.
-                ...(spec !== SIZES.small && { vcpus: spec.cpus, memMiB: spec.memoryGB * 1024 }),
-              }),
-          // A Mac is leased whole for at least a day: Instabox asks to agree to that.
-          ...(os === 'macos' && { acceptMinimumLease: true }),
-          ...(os !== 'windows' && { env: input.env }),
-          metadata: input.labels,
-          // One with a fixed lifetime is deleted at its end; one that pauses, or a Mac, lives until Lunal deletes it.
-          ...(!input.pauseWhenIdle && !os && lifetimeS <= 86_400 && { deleteAfterSeconds: Math.max(60, lifetimeS) }),
-        },
-        timeoutMs: 60_000,
+      const { atCreate, inProfile } = splitVars(input.env ?? {}, os)
+      const idleS = input.pauseWhenIdle && os !== 'macos' ? idlePauseS(input.timeoutMs) : IDLE_PAUSE_S
+      const start = (pause: { autoSuspendAfterSeconds?: number }) =>
+        lifecycle(credentials)<Operation>('POST', '/machines', {
+          body: {
+            name: `lunal-${input.sandboxId.toLowerCase()}`,
+            // A snapshot keeps the size it was saved at.
+            ...(input.snapshot
+              ? { snapshotId: input.snapshot }
+              : {
+                  templateId: os ? OS_TEMPLATES[os] : input.template || TEMPLATE,
+                  // The default size goes unnamed: the free plan refuses any size named, even this one.
+                  ...(spec !== SIZES.small && { vcpus: spec.cpus, memMiB: spec.memoryGB * 1024 }),
+                }),
+            // A Mac is leased whole for at least a day: Instabox asks to agree to that.
+            ...(os === 'macos' && { acceptMinimumLease: true }),
+            ...(Object.keys(atCreate).length > 0 && { env: atCreate }),
+            ...pause,
+            metadata: input.labels,
+            // One with a fixed lifetime is deleted at its end; one that pauses, or a Mac, lives until Lunal deletes it.
+            ...(!input.pauseWhenIdle && !os && lifetimeS <= 86_400 && { deleteAfterSeconds: Math.max(60, lifetimeS) }),
+          },
+          timeoutMs: 60_000,
+        })
+      const operation = await start(idleS === IDLE_PAUSE_S ? {} : { autoSuspendAfterSeconds: idleS }).catch((error: unknown) => {
+        // The free plan's idle pause is fixed. (A size over the plan has the same code: asked again, it's refused again.)
+        if (idleS === IDLE_PAUSE_S || !(error instanceof ProviderHttpError) || error.code !== 'spec_not_allowed') throw error
+        return start({})
       })
-      const done = await settle(credentials, operation, os === 'macos' ? MAC_READY_TIMEOUT_MS : READY_TIMEOUT_MS)
-      const externalId = done.machineId ?? operation.machineId
-      if (!externalId) throw new Error('Instabox made no sandbox.')
-      if (os === 'windows' && input.env) await writeWindowsEnv(credentials, externalId, input.env)
+      let externalId = operation.machineId
+      try {
+        const done = await settle(credentials, operation, os === 'macos' ? MAC_READY_TIMEOUT_MS : READY_TIMEOUT_MS)
+        externalId = done.machineId ?? externalId
+        if (!externalId) throw new Error('Instabox made no sandbox.')
+        if (Object.keys(inProfile).length) await writeProfileVars(credentials, externalId, inProfile)
+      } catch (error) {
+        // The caller never learns its id, so it would be left behind, running.
+        if (externalId) {
+          await removeMachine(credentials, externalId).catch((failure: unknown) =>
+            console.warn(`[sandbox:${ID}] left behind`, externalId, failure instanceof Error ? failure.message : failure),
+          )
+        }
+        throw error
+      }
       return { externalId, state: 'RUNNING' as const }
     }),
 
@@ -304,7 +427,7 @@ export const instaboxProvider: SandboxProvider = {
   // One paused for idleness wakes on it.
   exec: (credentials, externalId, input) =>
     call(async () => {
-      const result = await api(credentials)<{ exitCode: number; stdout?: string; stderr?: string }>(
+      const result = await api(credentials)<{ exitCode: number; stdout?: string; stderr?: string; truncated?: boolean }>(
         'POST',
         `${machinePath(externalId)}/exec`,
         {
@@ -317,17 +440,32 @@ export const instaboxProvider: SandboxProvider = {
           timeoutMs: input.timeoutMs + 30_000,
         },
       )
-      return { exitCode: result.exitCode, stdout: truncateOutput(result.stdout ?? ''), stderr: truncateOutput(result.stderr ?? '') }
+      return {
+        exitCode: result.exitCode,
+        stdout: outputOf(result.stdout, result.truncated),
+        stderr: outputOf(result.stderr, result.truncated),
+      }
     }),
 
   // Instabox pauses a full idle period after the lease ends, so the lease is that much shorter than the time asked for.
+  // One being paused or stopped still says it's running for a moment, and refuses the lease: then it's looked at again.
   keepAwake: (credentials, externalId, timeoutMs) =>
     call(async () => {
-      const machine = await ensureRunning(credentials, externalId)
-      // A Mac is never paused, so there's nothing to hold off.
-      if (machine.suspendable === false) return
-      const ttlSeconds = Math.min(3600, Math.max(30, Math.ceil(timeoutMs / 1000) - IDLE_PAUSE_S))
-      await api(credentials)('PUT', `${machinePath(externalId)}/activity-leases/${LEASE}`, { body: { ttlSeconds } })
+      const hold = async () => {
+        const machine = await ensureRunning(credentials, externalId)
+        // A Mac is never paused, so there's nothing to hold off.
+        if (machine.suspendable === false) return
+        const idleS = machine.autoSuspendAfterSeconds ?? IDLE_PAUSE_S
+        const ttlSeconds = Math.min(3600, Math.max(30, Math.ceil(timeoutMs / 1000) - idleS))
+        await api(credentials)('PUT', `${machinePath(externalId)}/activity-leases/${LEASE}`, { body: { ttlSeconds } })
+      }
+      await whenFree(() =>
+        hold().catch((error: unknown) => {
+          // Paused or stopped since it was looked at.
+          if (isNotRunning(error)) return hold()
+          throw error
+        }),
+      )
     }),
 
   // Saved stopped: quick, and doesn't depend on live snapshots. Memory isn't saved either way.
@@ -366,12 +504,5 @@ export const instaboxProvider: SandboxProvider = {
       }
     }),
 
-  destroy: (credentials, externalId) =>
-    call(async () => {
-      try {
-        await whenFree(() => lifecycle(credentials, { 'X-Confirm-Delete': externalId })('DELETE', machinePath(externalId)))
-      } catch (error) {
-        if (!isGone(error)) throw error
-      }
-    }),
+  destroy: (credentials, externalId) => call(() => removeMachine(credentials, externalId)),
 }
