@@ -181,7 +181,11 @@ export class Docker {
 
   /** Removes it with its disk. Fine if it's already gone. */
   async remove(name: string) {
-    if (!(await this.inspect(name))) return
+    if (await this.inspect(name)) await this.removeAny(name)
+  }
+
+  /** Removes a container whatever machine it was made for. Only for names from `list`. */
+  async removeAny(name: string) {
     const { code, stderr } = await this.run(['rm', '-f', '-v', name])
     if (code !== 0 && !/no such container/i.test(stderr)) throw new JobError('unavailable', `Docker: ${stderr.trim().slice(-500)}`)
   }

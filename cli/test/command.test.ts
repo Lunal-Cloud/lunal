@@ -1,0 +1,273 @@
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { WebSocketServer } from 'ws'
+import { workerCommand, type Box } from '../src/worker/command.js'
+import { askWorker } from '../src/worker/lock.js'
+import { FakeDocker } from './fake-docker.js'
+
+let home: string
+let dir: string
+let fake: FakeDocker
+let said: string[]
+let server: Server
+let sockets: WebSocketServer
+let url: string
+let pairs: unknown[]
+let tokens: Set<string>
+let commands: string[]
+let box: Box
+let running: Promise<number>[]
+
+const config = () => readFile(join(dir, 'config.json'), 'utf8').then(JSON.parse)
+const saveConfig = async (token: string) => {
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ url, machineId: 'm1', token }), { mode: 0o600 })
+}
+const worker = (...argv: string[]) => workerCommand(argv, box)
+/** Starts one that keeps running, and waits until it's connected. Gives its end, wrapped so awaiting this doesn't wait for it. */
+const start = async (...argv: string[]) => {
+  const ended = worker(...argv)
+  running.push(ended)
+  await vi.waitFor(async () => expect(await askWorker(dir, 'status')).toBe('connected'), 3000)
+  return { ended }
+}
+const output = () => said.join('\n')
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), 'lw-'))
+  dir = join(home, '.lunal', 'worker')
+  fake = new FakeDocker()
+  said = []
+  pairs = []
+  commands = []
+  running = []
+  tokens = new Set(['m1.new'])
+  server = createServer((req, res) => {
+    if (req.url === '/worker/check') {
+      return void res.writeHead(tokens.has(req.headers.authorization?.slice(7) ?? '') ? 204 : 401).end()
+    }
+    let body = ''
+    req.on('data', (chunk) => (body += chunk))
+    req.on('end', () => {
+      pairs.push(JSON.parse(body))
+      const ok = JSON.parse(body).code === '7KQ4M-X9TRD'
+      res.writeHead(ok ? 200 : 400, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify(
+          ok
+            ? { data: { machineId: 'm1', token: 'm1.new', name: 'box' } }
+            : { error: { code: 'pairing_invalid', message: 'That code isn’t valid.' } },
+        ),
+      )
+    })
+  })
+  sockets = new WebSocketServer({ server, path: '/api/worker' })
+  sockets.on('connection', (socket) =>
+    socket.on('message', (data) => {
+      const message = JSON.parse(String(data))
+      if (message.type !== 'hello') return
+      if (!tokens.has(message.token)) return socket.close(4001, 'unknown machine')
+      socket.send(JSON.stringify({ type: 'welcome', machineId: 'm1', image: 'img:latest', heartbeatMs: 15_000, remove: [], deadlines: {} }))
+    }),
+  )
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  box = {
+    home,
+    env: { PATH: '/usr/bin:/opt/100% mine' },
+    platform: 'linux',
+    arch: 'x64',
+    hostname: 'box',
+    cpus: 8,
+    memoryBytes: 31.2 * 1024 ** 3,
+    docker: async (args, options) => (args[0] === 'version' ? { code: 0, stdout: 'linux\n', stderr: '' } : fake.run(args, options)),
+    run: async (command, args) => {
+      commands.push([command, ...args].join(' '))
+      return { code: 0, stdout: '', stderr: '' }
+    },
+    ask: null,
+    say: (text) => said.push(text),
+  }
+})
+afterEach(async () => {
+  await askWorker(dir, 'stop')
+  await Promise.all(running)
+  for (const socket of sockets.clients) socket.terminate()
+  sockets.close()
+  server.close()
+  await rm(home, { recursive: true, force: true })
+})
+
+test('connect pairs, saves the login for this user only, and stays connected until stopped', async () => {
+  const { ended } = await start('connect', '7KQ4M-X9TRD', '--url', url)
+  expect(pairs).toEqual([
+    { code: '7KQ4M-X9TRD', machine: { hostname: 'box', cpus: 8, memoryGB: 32 }, version: expect.stringMatching(/^\d+\./) },
+  ])
+  expect(await config()).toEqual({ url, machineId: 'm1', token: 'm1.new' })
+  expect((await stat(join(dir, 'config.json'))).mode & 0o777).toBe(0o600)
+  expect((await stat(dir)).mode & 0o777).toBe(0o700)
+  expect(output()).not.toContain('m1.new')
+  await askWorker(dir, 'stop')
+  expect(await ended).toBe(0)
+})
+
+test('connect on a paired machine spends no code', async () => {
+  tokens.add('m1.old')
+  await saveConfig('m1.old')
+  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url)).toBe(1)
+  expect(pairs).toHaveLength(0)
+  expect(output()).toMatch(/already paired[\s\S]*worker start[\s\S]*worker remove/)
+})
+
+test('connect pairs again when Lunal no longer takes the saved login', async () => {
+  await saveConfig('m1.old')
+  await start('connect', '7KQ4M-X9TRD', '--url', url)
+  expect((await config()).token).toBe('m1.new')
+})
+
+test('connect keeps the saved login when it can’t tell whether it works', async () => {
+  await saveConfig('m1.old')
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ url: 'http://127.0.0.1:1', machineId: 'm1', token: 'm1.old' }))
+  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url)).toBe(1)
+  expect(pairs).toHaveLength(0)
+  expect((await config()).token).toBe('m1.old')
+})
+
+test.each<[string, () => void, RegExp]>([
+  ['macOS', () => (box.platform = 'darwin'), /Linux/],
+  ['ARM', () => (box.arch = 'arm64'), /x64/],
+  ['too little memory', () => (box.memoryBytes = 2 * 1024 ** 3), /4 GB/],
+  [
+    'no Docker',
+    () => (box.docker = async () => Promise.reject(Object.assign(new Error('spawn docker ENOENT'), { code: 'unavailable' }))),
+    /Install Docker/,
+  ],
+  [
+    'no access to Docker',
+    () =>
+      (box.docker = async () => ({ code: 1, stdout: '', stderr: 'permission denied while trying to connect to the Docker daemon socket' })),
+    /usermod -aG docker/,
+  ],
+  [
+    'Docker stopped',
+    () => (box.docker = async () => ({ code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' })),
+    /start docker/,
+  ],
+])('connect says how to fix %s, and spends no code', async (_name, breakIt, message) => {
+  breakIt()
+  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url)).toBe(1)
+  expect(output()).toMatch(message)
+  expect(pairs).toHaveLength(0)
+  expect(existsSync(join(dir, 'config.json'))).toBe(false)
+})
+
+test('a refused code shows core’s reason and saves nothing', async () => {
+  expect(await worker('connect', 'WRONG-CODES', '--url', url)).toBe(1)
+  expect(output()).toContain('That code isn’t valid.')
+  expect(existsSync(join(dir, 'config.json'))).toBe(false)
+})
+
+test('a machine Lunal turned away exits with 3, so the service stays stopped', async () => {
+  await saveConfig('m1.old')
+  expect(await worker('start')).toBe(3)
+  expect(output()).toMatch(/pair it again/i)
+})
+
+test('only one worker runs on a machine', async () => {
+  await saveConfig('m1.new')
+  await start('start')
+  expect(await worker('start')).toBe(1)
+  expect(output()).toMatch(/already running/)
+})
+
+test('a worker that was killed doesn’t block the next one', async () => {
+  await saveConfig('m1.new')
+  await writeFile(join(dir, 'worker.sock'), '')
+  await start('start')
+})
+
+test('status shows the pairing and the containers', async () => {
+  expect(await worker('status')).toBe(1)
+  expect(output()).toMatch(/isn’t paired/)
+  await saveConfig('m1.new')
+  fake.add('a')
+  fake.add('b', 'exited')
+  expect(await worker('status')).toBe(0)
+  expect(output()).toContain(url)
+  expect(output()).toMatch(/not running/)
+  expect(output()).toMatch(/lunal-a\s+running[\s\S]*lunal-b\s+stopped/)
+  expect(output()).not.toContain('m1.new')
+})
+
+test('remove deletes nothing without an answer', async () => {
+  await saveConfig('m1.new')
+  fake.add('a')
+  expect(await worker('remove')).toBe(1)
+  expect(output()).toMatch(/lunal-a[\s\S]*--yes/)
+  box.ask = async () => 'n'
+  expect(await worker('remove')).toBe(1)
+  expect(fake.containers.size).toBe(1)
+  expect(existsSync(join(dir, 'config.json'))).toBe(true)
+  expect(commands).toEqual([])
+})
+
+test('remove stops the worker and deletes every Lunal container, an earlier pairing’s too, and the login', async () => {
+  await saveConfig('m1.new')
+  fake.add('a')
+  fake.add('old', 'exited', { 'lunal.machine': 'm0' })
+  const { ended } = await start('start')
+  expect(await worker('remove', '--yes')).toBe(0)
+  expect(await ended).toBe(0)
+  expect(fake.containers.size).toBe(0)
+  expect(existsSync(dir)).toBe(false)
+})
+
+test('remove works on a machine that lost its login', async () => {
+  fake.add('a')
+  expect(await worker('remove', '--yes')).toBe(0)
+  expect(fake.containers.size).toBe(0)
+})
+
+test('--service installs this version, and a unit that starts it and gives up once turned away', async () => {
+  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url, '--service')).toBe(0)
+  const unit = await readFile(join(home, '.config/systemd/user/lunal-worker.service'), 'utf8')
+  expect(unit).toContain(`ExecStart="${process.execPath}" "${dir}/cli/node_modules/lunal-cli/dist/main.js" worker start\n`)
+  expect(unit).toContain('RestartPreventExitStatus=3\n')
+  expect(unit).toContain('Environment="PATH=/usr/bin:/opt/100%% mine"\n')
+  expect(unit).not.toContain('m1.new')
+  expect(commands.find((command) => command.startsWith('npm install'))).toMatch(/ lunal-cli@\d+\.\d+\.\d+/)
+  expect(commands).toEqual(expect.arrayContaining(['systemctl --user restart lunal-worker.service', 'loginctl enable-linger']))
+})
+
+test('--service without systemd says so before the code is spent', async () => {
+  box.run = async () => ({ code: 1, stdout: '', stderr: 'Failed to connect to bus' })
+  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url, '--service')).toBe(1)
+  expect(output()).toMatch(/systemd[\s\S]*without --service/)
+  expect(pairs).toHaveLength(0)
+})
+
+test('--service says what to run when lingering is refused', async () => {
+  const run = box.run
+  box.run = async (command, args) => (command === 'loginctl' ? { code: 1, stdout: '', stderr: 'denied' } : run(command, args))
+  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url, '--service')).toBe(0)
+  expect(output()).toMatch(/sudo loginctl enable-linger/)
+})
+
+test.each([[[]], [['nope']], [['connect']], [['connect', 'X', '--url', 'ftp://x']], [['start', '--what']]])(
+  '%j is a usage error',
+  async (argv) => {
+    expect(await worker(...argv)).toBe(1)
+    expect(pairs).toHaveLength(0)
+    expect(output().length).toBeGreaterThan(0)
+  },
+)
+
+test('--help shows the commands', async () => {
+  expect(await worker('--help')).toBe(0)
+  expect(output()).toMatch(/^Usage: lunal-cli worker/)
+})

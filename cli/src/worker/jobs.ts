@@ -31,13 +31,15 @@ const optional =
     value === undefined || check(value)
 
 const externalId = text(/^lunal-[A-Za-z0-9_-]{1,64}$/)
+/** Can't start with a dash, which Docker would read as an option. */
+export const isImage = text(/^[A-Za-z0-9][\w./:@-]{0,255}$/)
 const env: Check = (value) =>
   isObject(value) && Object.entries(value).every(([name, item]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && typeof item === 'string')
 
 const JOBS: { [J in keyof WorkerJobs]: Record<keyof WorkerJobs[J]['params'], Check> } = {
   create: {
     sandboxId: text(/^[A-Za-z0-9_-]{1,64}$/),
-    image: text(/^[A-Za-z0-9][\w./:@-]{0,255}$/),
+    image: isImage,
     cpus: positive,
     memoryGB: positive,
     env,
