@@ -1,0 +1,65 @@
+frontend:
+  - changed-files:
+      - any-glob-to-any-file:
+          - web/**
+
+backend:
+  - changed-files:
+      - any-glob-to-any-file:
+          - core/**
+
+daemon:
+  - changed-files:
+      - any-glob-to-any-file:
+          - daemon/**
+
+cli:
+  - changed-files:
+      - any-glob-to-any-file:
+          - cli/**
+
+landing:
+  - changed-files:
+      - any-glob-to-any-file:
+          - landing/**
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/**
+
+infra:
+  - changed-files:
+      - any-glob-to-any-file:
+          - core/sandbox-image/**
+          - core/src/services/sandbox*
+          - core/src/services/snapshot*
+          - .github/workflows/sandbox-image.yml
+
+integrations:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/*slack*'
+          - core/**/*github*
+          - shared/**/*github*
+          - web/**/*github*
+
+tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/test/**'
+          - '**/*.test.*'
+          - vitest.config.*
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/*.md'
+
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file:
+          - package.json
+          - pnpm-lock.yaml
+          - pnpm-workspace.yaml
+          - '**/package.json'
