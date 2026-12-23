@@ -66,10 +66,17 @@ export const dockerCommand =
     })
 
 /**
- * Variables the docker command reads itself, or that change how it runs. They
- * can't be handed over in its environment, as the rest are.
+ * Variables the docker command reads itself, or that change how it runs (it
+ * may be a wrapper script). They can't be handed over in its environment, as
+ * the rest are.
  */
-const STEERS_DOCKER = /^(PATH|HOME|TMPDIR|DOCKER_.*|BUILDKIT_.*|LD_.*|GO[A-Z0-9_]*|SSL_CERT_.*|XDG_.*|(HTTPS?|ALL|NO|FTP)_PROXY)$/i
+const STEERS_DOCKER = new RegExp(
+  `^(${[
+    ...['PATH', 'HOME', 'TMPDIR', 'DOCKER_.*', 'BUILDKIT_.*', 'CONTAINERS?_.*', 'LD_.*', 'GO[A-Z0-9_]*', 'SSL_CERT_.*', 'XDG_.*'],
+    ...['(HTTPS?|ALL|NO|FTP)_PROXY', 'BASH.*', 'ENV', 'SHELLOPTS', 'PS4', 'IFS', 'NODE_.*', 'PYTHON.*', 'PERL.*', 'RUBY.*'],
+  ].join('|')})$`,
+  'i',
+)
 
 interface Inspected {
   status: string
@@ -82,7 +89,30 @@ export class Docker {
     /** A folder only this user can read, for variables Docker takes from a file. */
     private readonly dir: string,
     private readonly machineId: string,
+    /** The Docker this machine was paired with (`engineId`). Empty: not checked. */
+    private readonly engine = '',
   ) {}
+
+  /** Tells one Docker's data from another's, or '' if it doesn't say. */
+  async engineId() {
+    const { code, stdout } = await this.run(['info', '--format', '{{.ID}}'])
+    return code === 0 ? stdout.trim() : ''
+  }
+
+  /**
+   * Another Docker (a different DOCKER_HOST, a data disk that isn't mounted)
+   * doesn't have our containers, which isn't the same as them being gone:
+   * core would delete their work once they're back.
+   */
+  private async checkEngine() {
+    if (!this.engine) return
+    const id = (await this.must(['info', '--format', '{{.ID}}'])).trim()
+    if (id === this.engine) return
+    throw new JobError(
+      'unavailable',
+      'This isn’t the Docker this machine was paired with, so its containers may be elsewhere. Start the worker with the same Docker (DOCKER_HOST or context). If you reinstalled Docker, run `lunal-cli worker remove`, then use Pair again in Lunal.',
+    )
+  }
 
   /** Runs a command that should work, and gives what it printed. */
   private async must(args: string[], options?: Parameters<RunDocker>[1]) {
@@ -123,7 +153,10 @@ export class Docker {
     const format = '{{.State.Status}}\t{{index .Config.Labels "lunal.machine"}}\t{{index .Config.Labels "lunal.on-idle"}}'
     const { code, stdout, stderr } = await this.run(['container', 'inspect', '--format', format, name])
     if (code !== 0) {
-      if (/no such container/i.test(stderr)) return null
+      if (/no such container/i.test(stderr)) {
+        await this.checkEngine()
+        return null
+      }
       throw new JobError('unavailable', `Docker: ${stderr.trim().slice(-500)}`)
     }
     const [status = '', machineId, onIdle] = stdout.trim().split('\t')
@@ -212,6 +245,7 @@ export class Docker {
 
   /** Lunal's containers on this computer: this machine's, or with `everyMachine` any an earlier pairing left too. */
   async list({ everyMachine = false } = {}) {
+    await this.checkEngine()
     const filters = ['--filter', 'label=lunal.worker=1', ...(everyMachine ? [] : ['--filter', `label=lunal.machine=${this.machineId}`])]
     const out = await this.must(['ps', '-a', ...filters, '--format', '{{.Label "lunal.sandbox"}}\t{{.Names}}\t{{.State}}'])
     return out

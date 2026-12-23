@@ -21,6 +21,8 @@ export class Runner {
   /** The last thing under way for each container. */
   private readonly queues = new Map<string, Promise<unknown>>()
   private readonly pulls = new Map<string, Promise<void>>()
+  /** How many times the connection was lost. */
+  private drops = 0
 
   constructor(
     private readonly docker: Docker,
@@ -48,11 +50,23 @@ export class Runner {
       case 'create': {
         const { timeoutMs, ...spec } = job.params
         const externalId = `lunal-${spec.sandboxId}`
+        const { drops } = this
+        // Core gave up on it then, and can't know of a container made later.
+        const stillWanted = () => {
+          if (drops !== this.drops) throw new JobError('unavailable', 'The connection dropped while the container was starting.')
+        }
         return this.inTurn(externalId, async () => {
           if (await this.docker.inspect(externalId)) await this.docker.start(externalId)
           else {
             await this.ensureImage(spec.image)
+            stillWanted()
             await this.docker.create(spec)
+            try {
+              stillWanted()
+            } catch (error) {
+              await this.docker.remove(externalId)
+              throw error
+            }
           }
           this.deadlines.set(externalId, this.now() + timeoutMs)
           return { externalId }
@@ -102,6 +116,7 @@ export class Runner {
   }
 
   disconnected() {
+    this.drops++
     this.connectedAt = null
   }
 

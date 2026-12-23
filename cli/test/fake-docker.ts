@@ -16,6 +16,8 @@ export class FakeDocker {
   pullFails = false
   down = false
   pulls = 0
+  /** Which Docker this is: another one after a reinstall, or with another DOCKER_HOST. */
+  engine = 'engine-1'
   before: (args: string[]) => Promise<void> = async () => {}
   exec: (args: string[]) => { code: number; stdout: string; stderr: string } = () => ({ code: 0, stdout: 'ok\n', stderr: '' })
 
@@ -40,6 +42,8 @@ export class FakeDocker {
     const container = this.containers.get(last)
     const missing = () => fail(`Error response from daemon: No such container: ${last}`)
     switch (args[0]) {
+      case 'info':
+        return ok(`${this.engine}\n`)
       case 'container': // inspect
         if (!container) return missing()
         return ok(`${container.status}\t${container.labels['lunal.machine']}\t${container.labels['lunal.on-idle']}\n`)

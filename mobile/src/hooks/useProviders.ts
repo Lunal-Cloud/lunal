@@ -26,6 +26,8 @@ export interface ConnectorInfo {
   keysUrl: string
   fields: CredentialField[]
   primaryField: string
+  /** How it's connected when not with a key: `pairing` is a command run on the user's own machine. */
+  connect?: 'pairing'
   /** Agents only: sign in with an existing subscription instead of an API key. */
   subscription?: SubscriptionLogin
 }

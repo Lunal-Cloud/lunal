@@ -18,7 +18,7 @@ export const HELLO_TIMEOUT_MS = 10_000
 export const FINAL_CLOSES: Record<number, string> = {
   4001:
     'Lunal no longer knows this machine: it was removed, or paired again. To use it, pair it again from Settings → Sandboxes.\n' +
-    'Its containers are still here. `npx lunal-cli@latest worker remove` deletes them.',
+    'If it still has containers, `npx lunal-cli@latest worker remove` deletes them.',
   4002: 'This version of lunal-cli is too old for Lunal. Run `npx lunal-cli@latest worker start` instead (with --service if it runs in the background).',
   4003: 'Another worker connected as this machine, so this one stopped.',
 }

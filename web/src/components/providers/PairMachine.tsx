@@ -11,6 +11,9 @@ import { apiErrorMessage } from '@/lib/apiError'
 import { timeLeft } from '@/lib/machines'
 import { toast } from '@/lib/toast'
 
+/** How long a paired machine gets to connect, asked once a second. */
+const CONNECT_TRIES = 15
+
 /**
  * Connects a machine the user owns: a command to run on it, and a wait until
  * it has. With a credential, pairs that machine again (a lost login, a
@@ -29,16 +32,21 @@ export default function PairMachine({ credential, onDone }: { credential?: Crede
     if (!pairedId) return
     // Its sizes too: it may be another computer now.
     void queryClient.invalidateQueries({ queryKey: credentialsQuery.queryKey })
-    void queryClient.fetchQuery({ ...credentialsQuery, staleTime: 0 }).then(
-      (credentials) => {
-        const paired = credentials.find(({ id }) => id === pairedId)
-        if (!paired) return
-        toast.success(`${paired.label} is connected`)
-        done.current?.(paired)
-      },
-      // It's paired all the same: the list catches up by itself.
-      () => {},
-    )
+    // Paired comes first, then it connects: a moment later, or a few seconds as a service.
+    let gone = false
+    void (async () => {
+      let paired: Credential | undefined
+      for (let tries = 0; tries < CONNECT_TRIES && !gone && !paired?.machine?.online; tries++) {
+        if (tries) await new Promise((resolve) => setTimeout(resolve, 1000))
+        const credentials = await queryClient.fetchQuery({ ...credentialsQuery, staleTime: 0 }).catch(() => null)
+        paired = credentials?.find(({ id }) => id === pairedId) ?? paired
+      }
+      if (gone || !paired) return
+      if (paired.machine?.online) toast.success(`${paired.label} is connected`)
+      else toast.info(`${paired.label} is paired, but not connected yet`, { description: 'See what the command says on the machine.' })
+      done.current?.(paired)
+    })()
+    return () => void (gone = true)
   }, [pairedId, queryClient])
 
   const now = useNow(!!pairing.data && !pairedId)
@@ -107,7 +115,7 @@ export default function PairMachine({ credential, onDone }: { credential?: Crede
       ) : (
         <div className="flex h-8 items-center gap-2 text-[13px] text-fg-muted" role="status">
           <Spinner className="size-3.5" />
-          <span className="flex-1">{pairedId ? 'Connected' : 'Waiting for the machine…'}</span>
+          <span className="flex-1">{pairedId ? 'Paired. Connecting…' : 'Waiting for the machine…'}</span>
           {pairing.data && !pairedId && (
             <span className="text-[12.5px] text-fg-subtle tabular-nums" aria-hidden>
               Expires in {timeLeft(pairing.data.expiresAt, now)}

@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   offered: true,
   online: undefined as undefined | (() => boolean),
   destroy: vi.fn(),
+  now: undefined as undefined | object,
   claim: vi.fn(async () => ({ count: 1 })),
 }))
 const old = {
@@ -40,9 +41,10 @@ const { deleteStaleSandboxes } = await import('../src/services/sandbox-cleanup.j
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.now = undefined
   mocks.destroy.mockResolvedValue(undefined)
   Object.assign(db, {
-    sandbox: { findMany: async () => [old], updateMany: mocks.claim },
+    sandbox: { findMany: async () => [old], findUnique: async () => ({ ...old, ...mocks.now }), updateMany: mocks.claim },
     task: { findFirst: async () => ({ id: 't1' }) },
     $transaction: (fn: (tx: unknown) => unknown) => fn(db),
   })
@@ -61,6 +63,16 @@ test('one on a machine that’s on, or on any other provider, is deleted', async
   mocks.online = undefined
   await deleteStaleSandboxes()
   expect(mocks.destroy).toHaveBeenCalledTimes(2)
+})
+
+test('one whose machine came back during the sweep is kept: its unused time started again', async () => {
+  mocks.online = () => {
+    mocks.now = { lastActiveAt: new Date() }
+    return true
+  }
+  await deleteStaleSandboxes()
+  expect(mocks.claim).not.toHaveBeenCalled()
+  expect(mocks.destroy).not.toHaveBeenCalled()
 })
 
 test('one on a provider Lunal no longer offers is still deleted', async () => {

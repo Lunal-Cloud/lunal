@@ -176,3 +176,25 @@ test('refuses anything that isn’t a job', async () => {
   await expect(runner.run('shell', { command: 'id' })).rejects.toMatchObject({ code: 'invalid_request' })
   expect(fake.calls).toEqual([])
 })
+
+test('a container asked for before the connection dropped isn’t left behind: core has given up on it', async () => {
+  let download = () => {}
+  fake.before = (args) => (args[0] === 'pull' ? new Promise((resolve) => (download = resolve)) : Promise.resolve())
+  await runner.connected('img:latest', [], {})
+  const made = runner.run('create', create())
+  runner.disconnected()
+  await runner.connected('img:latest', [], {})
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  download()
+  await expect(made).rejects.toMatchObject({ code: 'unavailable' })
+  expect(fake.containers.size).toBe(0)
+})
+
+test('nor one that was starting when it dropped', async () => {
+  fake.images.set('img:latest', 'sha256:0')
+  fake.before = async (args) => {
+    if (args[0] === 'run') runner.disconnected()
+  }
+  await expect(runner.run('create', create())).rejects.toMatchObject({ code: 'unavailable' })
+  expect(fake.containers.size).toBe(0)
+})

@@ -68,6 +68,7 @@ export const machineProvider: SandboxProvider = {
   },
 
   online,
+  clampsSize: true,
   verify: requireOnline,
   preflight: requireOnline,
 

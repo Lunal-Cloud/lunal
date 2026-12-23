@@ -11,6 +11,8 @@ export interface WorkerConfig {
   url: string
   machineId: string
   token: string
+  /** The Docker it runs containers in (Docker.engineId). */
+  dockerId: string
 }
 
 export const workerDir = (home: string) => join(home, '.lunal', 'worker')
@@ -30,8 +32,8 @@ export const readConfig = async (dir: string): Promise<WorkerConfig | null> => {
   })
   if (text === null) return null
   try {
-    const { url, machineId, token } = JSON.parse(text) as Partial<WorkerConfig>
-    if (typeof url === 'string' && typeof machineId === 'string' && typeof token === 'string') return { url, machineId, token }
+    const { url, machineId, token, dockerId = '' } = JSON.parse(text) as Partial<WorkerConfig>
+    if (typeof url === 'string' && typeof machineId === 'string' && typeof token === 'string') return { url, machineId, token, dockerId }
   } catch {
     // Damaged: as good as none.
   }

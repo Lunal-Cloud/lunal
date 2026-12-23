@@ -154,7 +154,7 @@ const isPaired = async ({ url, token }: WorkerConfig) => {
   throw new Error(`Lunal at ${new URL(url).origin} didn’t say whether this machine is still paired (HTTP ${status}). Try again.`)
 }
 
-const pair = async (box: Box, url: string, code: string): Promise<{ config: WorkerConfig; name: string }> => {
+const pair = async (box: Box, url: string, code: string) => {
   const response = await request(`${url}/worker/pair`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -168,7 +168,7 @@ const pair = async (box: Box, url: string, code: string): Promise<{ config: Work
   if (!response.ok || typeof machineId !== 'string' || typeof token !== 'string') {
     throw new Error(body?.error?.message ?? `Lunal didn’t pair this machine (HTTP ${response.status}).`)
   }
-  return { config: { url, machineId, token }, name: String(name) }
+  return { machineId, token, name: String(name) }
 }
 
 /** Runs `use` as this machine's only worker. `stop` in it is what ends it from outside. */
@@ -207,7 +207,9 @@ const connect = async (box: Box, code: string, url: string, service: boolean) =>
       return 1
     }
     if (service) await prepareService(box, dir)
-    const { config, name } = await pair(box, url, code)
+    const dockerId = await new Docker(box.docker, dir, '').engineId()
+    const { name, ...login } = await pair(box, url, code)
+    const config = { url, ...login, dockerId }
     await writeConfig(dir, config)
     box.say(`Paired as “${name}”.`)
     return service ? 0 : work(box, dir, config, worker)
@@ -238,7 +240,7 @@ const work = async (box: Box, dir: string, config: WorkerConfig, worker: { statu
   // Variables of a container that was starting when the last worker was killed.
   for (const name of await readdir(dir)) if (name.startsWith('env-')) await rm(join(dir, name), { force: true })
 
-  const docker = new Docker(box.docker, dir, config.machineId)
+  const docker = new Docker(box.docker, dir, config.machineId, config.dockerId)
   const runner = new Runner(docker, new Deadlines(join(dir, 'deadlines.json')), Date.now, box.say)
   const connection = new Connection({
     url: config.url,
@@ -280,7 +282,7 @@ const status = async (box: Box) => {
   const state = await askWorker(dir, 'status')
   box.say(`Paired with ${config.url}`)
   box.say(`Worker: ${state === null ? 'not running (start it with `lunal-cli worker start`)' : state}`)
-  const containers = await new Docker(box.docker, dir, config.machineId).list()
+  const containers = await new Docker(box.docker, dir, config.machineId, config.dockerId).list()
   box.say(containers.length ? 'Containers:' : 'No containers.')
   showContainers(box, containers)
   return 0

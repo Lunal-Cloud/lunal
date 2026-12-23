@@ -197,6 +197,9 @@ export const deleteStaleSandboxes = async () => {
     const task = await prisma.task.findFirst({ where: { sandboxId: sandbox.id } })
     try {
       if (await outOfReach(sandbox)) continue
+      // Used since, or its machine just came back, which starts its unused time again (machine-gateway.ts).
+      const now = await prisma.sandbox.findUnique({ where: { id: sandbox.id }, select: { lastActiveAt: true } })
+      if (now?.lastActiveAt.getTime() !== sandbox.lastActiveAt.getTime()) continue
       if ((await saveAndDelete(sandbox, task)).deleted) deleted++
     } catch (error) {
       console.warn('[sandbox] save failed, keeping', sandbox.id, reason(error))

@@ -64,6 +64,33 @@ test('only containers of this machine are touched', async () => {
   expect(fake.of('exec')).toEqual([])
 })
 
+test('another Docker than the one it was paired with is never “gone”: its containers are elsewhere', async () => {
+  docker = new Docker(fake.run, dir, 'm1', 'engine-1')
+  expect(await docker.state('lunal-a')).toBe('TERMINATED')
+  fake.engine = 'engine-2'
+  await expect(docker.state('lunal-a')).rejects.toMatchObject({ code: 'unavailable', message: expect.stringMatching(/DOCKER_HOST/) })
+  await expect(docker.list()).rejects.toMatchObject({ code: 'unavailable' })
+  await expect(docker.remove('lunal-a')).rejects.toMatchObject({ code: 'unavailable' })
+})
+
+test.each([
+  'BASH_ENV',
+  'BASH_FUNC_docker',
+  'ENV',
+  'SHELLOPTS',
+  'PS4',
+  'CONTAINER_HOST',
+  'NODE_OPTIONS',
+  'PYTHONSTARTUP',
+  'PERL5OPT',
+  'IFS',
+])('%s never reaches the docker command, which may be a script', async (name) => {
+  await docker.create({ ...spec, env: { [name]: '$(touch /tmp/x)' } })
+  const [run] = fake.of('run')
+  expect(run!.env).toEqual({})
+  expect(run!.args).toContain('--env-file')
+})
+
 test('Docker being down is never “gone”', async () => {
   const name = fake.add('a')
   fake.down = true

@@ -257,6 +257,8 @@ export interface SandboxProvider extends Connector {
   info: ProviderInfo
   /** For the user's own machine, which can be off: whether it can be reached now. Absent: always. */
   online?(credentials: Credentials): boolean
+  /** Starts a size past the limits as the biggest it can, instead of failing: a paired machine can be replaced by a smaller one. */
+  clampsSize?: true
   create(credentials: Credentials, input: CreateSandboxInput): Promise<CreatedSandbox>
   getState(credentials: Credentials, externalId: string): Promise<SandboxState>
   /** Runs one command and waits for it. Only for starting the daemon: everything else goes through it. */

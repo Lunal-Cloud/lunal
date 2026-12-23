@@ -26,7 +26,7 @@ let running: Promise<number>[]
 const config = () => readFile(join(dir, 'config.json'), 'utf8').then(JSON.parse)
 const saveConfig = async (token: string) => {
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  await writeFile(join(dir, 'config.json'), JSON.stringify({ url, machineId: 'm1', token }), { mode: 0o600 })
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ url, machineId: 'm1', token, dockerId: 'engine-1' }), { mode: 0o600 })
 }
 const worker = (...argv: string[]) => workerCommand(argv, box)
 /** Starts one that keeps running, and waits until it's connected. Gives its end, wrapped so awaiting this doesn't wait for it. */
@@ -108,7 +108,7 @@ test('connect pairs, saves the login for this user only, and stays connected unt
   expect(pairs).toEqual([
     { code: '7KQ4M-X9TRD', machine: { hostname: 'box', cpus: 8, memoryGB: 32 }, version: expect.stringMatching(/^\d+\./) },
   ])
-  expect(await config()).toEqual({ url, machineId: 'm1', token: 'm1.new' })
+  expect(await config()).toEqual({ url, machineId: 'm1', token: 'm1.new', dockerId: 'engine-1' })
   expect((await stat(join(dir, 'config.json'))).mode & 0o777).toBe(0o600)
   expect((await stat(dir)).mode & 0o777).toBe(0o700)
   expect(output()).not.toContain('m1.new')
@@ -170,6 +170,15 @@ test('a refused code shows core’s reason and saves nothing', async () => {
   expect(await worker('connect', 'WRONG-CODES', '--url', url)).toBe(1)
   expect(output()).toContain('That code isn’t valid.')
   expect(existsSync(join(dir, 'config.json'))).toBe(false)
+})
+
+test('with another Docker than it was paired with, it never connects: core would take every container for gone', async () => {
+  await saveConfig('m1.new')
+  fake.engine = 'engine-2'
+  running.push(worker('start'))
+  await vi.waitFor(() => expect(output()).toMatch(/DOCKER_HOST/), 3000)
+  expect(await askWorker(dir, 'status')).toBe('connecting')
+  expect(sockets.clients.size).toBe(0)
 })
 
 test('a machine Lunal turned away exits with 3, so the service stays stopped', async () => {
