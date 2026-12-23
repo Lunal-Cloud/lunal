@@ -64,6 +64,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## web 0.1.0-beta.29 - 2026-12-23
 
+- Run tasks on your own Linux machine. Choose Add machine in Sandboxes and run the command it shows: each task gets its own Docker container there, and no ports need opening. Idle ones stop and keep their files.
 - New Claude Code models show in the picker right away. Before, an account that had used an older Claude Code kept seeing its old list. Open chats move to the new version with your next message.
 - Codex, OpenCode, Pi and Qwen, and Gemini and Kimi with an API key, are checked for new models once a day.
 - Agents in a sandbox no longer stay on the version they were installed with: one that's over a week old is updated before your message runs. If that fails, the old one goes on working.
