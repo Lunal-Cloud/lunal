@@ -69,7 +69,9 @@ function Desktop({ task }: { task: Task }) {
     plain()
     try {
       // The first time it may have to be installed: up to a few minutes. After that, seconds.
-      const session = await api.post<{ url: string }>(`/tasks/${task.id}/desktop`, undefined, { timeout: 330_000 })
+      const session = await api.post<{ url: string; hosted?: boolean }>(`/tasks/${task.id}/desktop`, undefined, { timeout: 330_000 })
+      // A Windows or Mac sandbox's screen comes in its provider's viewer, which this page can't drive.
+      if (session.hosted) return setStatus({ state: 'closed', message: 'Open this desktop in Lunal on the web' })
       const link = new URL(session.url)
       // Shrunk to the phone, rather than the desktop taking the phone's size: the agent and web keep theirs.
       link.searchParams.set('resize', 'scale')

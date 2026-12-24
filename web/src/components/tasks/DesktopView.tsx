@@ -12,8 +12,7 @@ import { confirm } from '@/components/ui/ConfirmDialog'
 type Status =
   | { state: 'idle' }
   | { state: 'starting' }
-  | { state: 'connecting'; url: string }
-  | { state: 'connected'; url: string }
+  | { state: 'connecting' | 'connected'; url: string; hosted: boolean }
   | { state: 'closed'; message: string }
 
 /** What KasmVNC's viewer tells the page that frames it. */
@@ -24,6 +23,10 @@ type ViewerMessage = { action?: string; value?: unknown }
  * KasmVNC through the sandbox's daemon. Its own viewer runs framed, on the
  * sandbox's preview origin, so the desktop's code never runs on ours. Stays mounted while hidden, so switching
  * views keeps the connection.
+ *
+ * A Windows or macOS sandbox shows the machine's own screen instead, in its
+ * provider's viewer ("hosted"): it's always on, so there's nothing to stop,
+ * and the viewer has its own tools and says nothing to this page.
  */
 export default function DesktopView({
   task,
@@ -42,7 +45,11 @@ export default function DesktopView({
   const [pasting, setPasting] = useState(false)
   const [pasteText, setPasteText] = useState('')
 
-  const url = status.state === 'connecting' || status.state === 'connected' ? status.url : null
+  const shown = status.state === 'connecting' || status.state === 'connected' ? status : null
+  const url = shown?.url ?? null
+  const hosted = shown?.hosted ?? false
+  const os = task.sandbox?.os
+  const ownScreen = os === 'windows' || os === 'macos'
   const origin = url ? new URL(url).origin : null
 
   const start = async () => {
@@ -51,8 +58,9 @@ export default function DesktopView({
       // Starts the desktop the first time (a few seconds); instant after that.
       const session = (await api.post(`/tasks/${task.id}/desktop`, undefined, { timeout: 330_000 })).data.data as {
         url: string
+        hosted?: boolean
       }
-      setStatus({ state: 'connecting', url: session.url })
+      setStatus({ state: 'connecting', url: session.url, hosted: !!session.hosted })
       onPower(true)
     } catch (error) {
       setStatus({ state: 'closed', message: apiErrorMessage(error, "Couldn't start the desktop.") })
@@ -68,9 +76,10 @@ export default function DesktopView({
   }, [])
 
   const [stopping, setStopping] = useState(false)
-  /** Shuts the desktop down, with everything open on it. */
+  /** Shuts the desktop down, with everything open on it. A machine's own screen is only let go of: nothing to confirm. */
   const stop = async () => {
     if (
+      !ownScreen &&
       !(await confirm({
         title: 'Stop the desktop?',
         description: 'Everything open on it closes. The sandbox and your work stay.',
@@ -86,7 +95,7 @@ export default function DesktopView({
       onPower(false)
       setPasting(false)
     } catch (error) {
-      window.alert(apiErrorMessage(error, "Couldn't stop the desktop."))
+      window.alert(apiErrorMessage(error, ownScreen ? "Couldn't disconnect the desktop." : "Couldn't stop the desktop."))
     } finally {
       setStopping(false)
     }
@@ -94,14 +103,14 @@ export default function DesktopView({
 
   // The viewer reports its connection; anything else posting here is ignored.
   useEffect(() => {
-    if (!origin) return
+    if (!origin || hosted) return
     const onMessage = (event: MessageEvent<ViewerMessage>) => {
       if (event.origin !== origin || event.source !== frameRef.current?.contentWindow) return
       const { action, value } = event.data ?? {}
       if (action === 'connection_state') {
-        if (value === 'connected') setStatus((s) => (s.state === 'connecting' ? { state: 'connected', url: s.url } : s))
+        if (value === 'connected') setStatus((s) => (s.state === 'connecting' ? { ...s, state: 'connected' } : s))
         // It retries on its own after a drop; show that it's working on it.
-        if (value === 'connecting') setStatus((s) => (s.state === 'connected' ? { state: 'connecting', url: s.url } : s))
+        if (value === 'connecting') setStatus((s) => (s.state === 'connected' ? { ...s, state: 'connecting' } : s))
       } else if (action === 'disconnectrx') {
         setStatus({ state: 'closed', message: 'Lost the connection to the desktop.' })
       } else if (action === 'fullscreen') {
@@ -110,7 +119,7 @@ export default function DesktopView({
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [origin])
+  }, [origin, hosted])
 
   // Back on screen: give the desktop the keyboard.
   useEffect(() => {
@@ -152,9 +161,11 @@ export default function DesktopView({
         <span className="flex-1" />
         {connected && (
           <>
-            <ToolbarButton label="Paste text into the desktop" pressed={pasting} onClick={() => setPasting((open) => !open)}>
-              <IconPaste />
-            </ToolbarButton>
+            {!hosted && (
+              <ToolbarButton label="Paste text into the desktop" pressed={pasting} onClick={() => setPasting((open) => !open)}>
+                <IconPaste />
+              </ToolbarButton>
+            )}
             <ToolbarButton label="Full screen" onClick={() => void frameRef.current?.requestFullscreen()}>
               <IconFullScreen />
             </ToolbarButton>
@@ -167,7 +178,15 @@ export default function DesktopView({
         )}
         {/* Turns the desktop on and off: red while it's on, as clicking stops it. */}
         <ToolbarButton
-          label={status.state === 'idle' ? (task.sandbox ? 'Start desktop' : 'Send a message first to start the sandbox') : 'Stop desktop'}
+          label={
+            status.state === 'idle'
+              ? task.sandbox
+                ? 'Start desktop'
+                : 'Send a message first to start the sandbox'
+              : ownScreen
+                ? 'Disconnect'
+                : 'Stop desktop'
+          }
           onClick={() => void (status.state === 'idle' ? start() : stop())}
           disabled={!task.sandbox || stopping || status.state === 'starting'}
         >
@@ -227,6 +246,8 @@ export default function DesktopView({
             key={url}
             src={url}
             title="Desktop"
+            // The provider's viewer doesn't report its connection; it shows that itself.
+            onLoad={() => hosted && setStatus((s) => (s.state === 'connecting' ? { ...s, state: 'connected' } : s))}
             // Clipboard: copy and paste sync with the desktop where the browser allows it.
             allow="clipboard-read; clipboard-write; fullscreen; keyboard-map"
             className={`absolute inset-0 size-full border-0 ${connected ? '' : 'invisible'}`}
@@ -248,7 +269,11 @@ export default function DesktopView({
                       {status.state === 'closed' ? 'Desktop disconnected' : 'Desktop is off'}
                     </p>
                     <p className="text-[13px] text-fg-subtle">
-                      {status.state === 'closed' ? status.message : 'A Linux desktop for apps the agent opens'}
+                      {status.state === 'closed'
+                        ? status.message
+                        : ownScreen
+                          ? `Your ${os === 'windows' ? 'Windows' : 'Mac'} sandbox’s screen`
+                          : 'A Linux desktop for apps the agent opens'}
                     </p>
                   </div>
                   <Button

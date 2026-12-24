@@ -131,6 +131,7 @@ export interface Sandbox {
   externalId: string | null
   status: SandboxStatus
   template: string | null
+  os: 'linux' | 'macos' | 'windows'
   lastError: string | null
   /** Each cloned repo, in order. */
   repos: {

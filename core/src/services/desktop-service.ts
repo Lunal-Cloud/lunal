@@ -11,6 +11,7 @@ import { DESKTOP_DIR as DIR, installCommand } from './desktop-install.js'
 import { previewOrigin } from '../lib/preview-url.js'
 import { notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
 import { callSandbox } from './daemon-service.js'
+import { endSandboxScreen, getSandboxScreen } from './sandbox-service.js'
 
 export { DESKTOP_PORT }
 
@@ -32,6 +33,9 @@ export { DESKTOP_PORT }
  *
  * The sandbox image has it installed (off until first opened: a couple of
  * seconds to start); other images install it on first use, about a minute.
+ *
+ * Windows and macOS sandboxes have a screen of their own, always on: there the
+ * provider's viewer is framed instead, and none of the above runs.
  */
 
 /** The starting size; the viewer resizes the screen to fit its panel. */
@@ -197,7 +201,13 @@ const liveSandbox = async (userId: string, taskId: string) => {
 export interface DesktopSession {
   /** KasmVNC's viewer, on the sandbox's own origin, to frame. Works for 12 hours, reconnects included. */
   url: string
+  /** The provider's viewer instead, of the machine's own screen: it doesn't report to the page framing it. */
+  hosted?: true
 }
+
+const SCREEN_LINK_MS = 12 * 60 * 60_000
+/** Windows or macOS: the screen is the machine's own. */
+const ownScreen = (sandbox: { os: string | null }) => !!sandbox.os && sandbox.os !== 'linux'
 
 /** The viewer's settings, as URL parameters. */
 const viewerParams = (prefix: string) =>
@@ -280,6 +290,7 @@ export const serveAgentDesktops = () =>
 /** Starts the task's desktop if needed and returns the link to its viewer. */
 export const startDesktop = async (userId: string, taskId: string): Promise<DesktopSession> => {
   const sandbox = await liveSandbox(userId, taskId)
+  if (ownScreen(sandbox)) return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true }
   await bringUp(userId, sandbox.id)
   const prefix = desktopLinkPrefix(userId, sandbox.id)
   return { url: `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}/vnc.html?${viewerParams(prefix)}` }
@@ -287,10 +298,12 @@ export const startDesktop = async (userId: string, taskId: string): Promise<Desk
 
 /**
  * Shuts the desktop down: the browser, the session and everything open on it,
- * then the screen. The next start begins fresh.
+ * then the screen. The next start begins fresh. A Windows or macOS one stays
+ * on, as it's the machine's: its links end.
  */
 export const stopDesktop = async (userId: string, taskId: string) => {
   const sandbox = await liveSandbox(userId, taskId)
+  if (ownScreen(sandbox)) return endSandboxScreen(userId, sandbox.id)
   const result = await exec(
     userId,
     sandbox.id,
@@ -311,6 +324,10 @@ exit 0`,
 
 // ---- Agent computer use: screenshots and input, through plain commands ----
 
+const linuxOnly = (sandbox: { os: string | null }) => {
+  if (ownScreen(sandbox)) throw new HttpError(400, 'desktop_unsupported', 'This works on Linux sandboxes only.')
+}
+
 const onDisplay = (command: string) => `export DISPLAY=${DISPLAY}; ${command}`
 
 const ensureDesktopRunning = async (userId: string, sandboxId: string) => {
@@ -321,6 +338,7 @@ const ensureDesktopRunning = async (userId: string, sandboxId: string) => {
 /** A JPEG of the whole screen, base64, with the screen's size (the viewer may have resized it). */
 export const desktopScreenshot = async (userId: string, taskId: string) => {
   const sandbox = await liveSandbox(userId, taskId)
+  linuxOnly(sandbox)
   await ensureDesktopRunning(userId, sandbox.id)
   // Written to a file and read back: a screenshot can be bigger than a command's output may be.
   const file = `${DIR}/screenshot-${randomUUID()}.jpg`
@@ -340,6 +358,7 @@ export const desktopScreenshot = async (userId: string, taskId: string) => {
 
 export const desktopAction = async (userId: string, taskId: string, action: DesktopAction) => {
   const sandbox = await liveSandbox(userId, taskId)
+  linuxOnly(sandbox)
   const result = await exec(userId, sandbox.id, onDisplay(`xdotool ${xdotoolArgs(action).map(shellQuote).join(' ')}`), 30_000)
   if (result.exitCode !== 0) {
     const reason = (result.stderr || result.stdout).trim()

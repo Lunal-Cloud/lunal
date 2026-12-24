@@ -494,6 +494,29 @@ export const getSandboxPreviewUrl = async (userId: string, id: string, port: num
   return whileAwake(userId, live, 0, () => providerCall(context, () => getPreviewUrl(credentials, externalId, port)))
 }
 
+/** A link to a Windows or macOS sandbox's own screen, from its provider. Wakes it if it's paused. */
+export const getSandboxScreen = async (userId: string, id: string, ttlMs: number) => {
+  const live = await resolveLive(userId, id)
+  const { sandbox, provider, credentials, externalId, context } = live
+  const { name } = provider.info
+  const screenLink = provider.screenLink
+  if (!screenLink) {
+    throw new HttpError(400, 'desktop_unsupported', `${name} can’t show a ${osName((sandbox.os ?? 'linux') as SandboxOs)} desktop.`)
+  }
+  const url = await whileAwake(userId, live, 0, () => providerCall(context, () => screenLink(credentials, externalId, ttlMs)))
+  if (!url) {
+    throw new HttpError(400, 'desktop_needs_personal_key', `${name} only shows the desktop with a personal API key, not a workspace’s.`)
+  }
+  return url
+}
+
+/** Ends the links to its screen, so none given out works any more. */
+export const endSandboxScreen = async (userId: string, id: string) => {
+  const { provider, credentials, externalId, context } = await resolveLive(userId, id)
+  const endScreenLinks = provider.endScreenLinks
+  if (endScreenLinks) await providerCall(context, () => endScreenLinks(credentials, externalId))
+}
+
 /** Browser URLs for sandbox ports, by sandbox and port: asking the provider takes a while. */
 const browserUrls = new Map<string, { url: string | null; until: number }>()
 /** How long one is reused (a signed one's less, a minute before it stops working). */

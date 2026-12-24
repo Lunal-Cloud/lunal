@@ -51,6 +51,8 @@ esac
 TARGET="$PLATFORM-$ARCH"
 # Instabox's Windows turns off Git Bash's path conversion, which curl.exe (/c/Users/…) and tasklist (//FI) below rely on.
 [ "$PLATFORM" = windows ] && unset MSYS2_ARG_CONV_EXCL MSYS_NO_PATHCONV
+# Its screen turns off after ten idle minutes, and would open black in the Desktop view.
+[ "$PLATFORM" = windows ] && powercfg -x monitor-timeout-ac 0 >/dev/null 2>&1
 case "$TARGET" in
   linux-x64) WANT="$LUNAL_SHA_LINUX_X64"; WANT_MUSL="$LUNAL_SHA_LINUX_X64_MUSL" ;;
   linux-arm64) WANT="$LUNAL_SHA_LINUX_ARM64"; WANT_MUSL="$LUNAL_SHA_LINUX_ARM64_MUSL" ;;

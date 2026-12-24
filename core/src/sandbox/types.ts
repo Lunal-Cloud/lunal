@@ -263,6 +263,15 @@ export interface SandboxProvider extends Connector {
    * private one, or the port wasn't opened when it was made). Optional.
    */
   getBrowserUrl?(credentials: Credentials, externalId: string, port: number): Promise<BrowserUrl | null>
+  /**
+   * A link to the machine's own screen, for a browser to frame and control
+   * with nothing more, working for `ttlMs`: for Windows and macOS sandboxes,
+   * which Lunal's own desktop (Linux) can't run on. Null when this key can't
+   * make one.
+   */
+  screenLink?(credentials: Credentials, externalId: string, ttlMs: number): Promise<string | null>
+  /** Ends every link to the screen, and what's connected through them. */
+  endScreenLinks?(credentials: Credentials, externalId: string): Promise<void>
   /** Permanently destroys the sandbox. Must succeed if it is already gone. */
   destroy(credentials: Credentials, externalId: string): Promise<void>
   /**

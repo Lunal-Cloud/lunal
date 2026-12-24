@@ -330,6 +330,25 @@ export const instaboxProvider: SandboxProvider = {
       await api(credentials)('PUT', `${machinePath(externalId)}/activity-leases/${LEASE}`, { body: { ttlSeconds } })
     }),
 
+  // Only the personal key that made a machine may: a workspace's key gets a 403, which doesn't make it a bad key.
+  screenLink: (credentials, externalId, ttlMs) =>
+    call(async () => {
+      try {
+        const link = await api(credentials)<{ url: string }>('POST', `${machinePath(externalId)}/desktop/stream`, {
+          body: { viewOnly: false, ttlSeconds: Math.min(86_400, Math.max(60, Math.round(ttlMs / 1000))) },
+        })
+        return link.url
+      } catch (error) {
+        if (error instanceof ProviderHttpError && error.code === 'permission_denied') return null
+        throw error
+      }
+    }),
+
+  endScreenLinks: (credentials, externalId) =>
+    call(async () => {
+      await api(credentials)('DELETE', `${machinePath(externalId)}/desktop/stream`)
+    }),
+
   // Saved stopped: quick, and doesn't depend on live snapshots. Memory isn't saved either way.
   snapshot: (credentials, externalId, name) =>
     call(async () => {
