@@ -122,7 +122,12 @@ describe('Slack task dispatch', () => {
       'owner',
       expect.objectContaining({
         prompt: 'Fix it',
-        slackContext: { channelId: input.channelId, threadTs: input.rootTs, messages: [{ ts: input.sourceTs, text: 'Original report' }] },
+        slackContext: {
+          channelId: input.channelId,
+          threadTs: input.rootTs,
+          conversationUrl: `https://slack.com/app_redirect?team=${input.teamId}&channel=${input.channelId}`,
+          messages: [{ ts: input.sourceTs, text: 'Original report' }],
+        },
       }),
       undefined,
       expect.any(Object),

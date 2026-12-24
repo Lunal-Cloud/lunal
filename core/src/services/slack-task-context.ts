@@ -171,3 +171,30 @@ export const collectSlackContext = async (input: SlackTaskInput, authorization: 
   preview.omissions = [...new Set(preview.omissions)]
   return preview
 }
+
+/** Resolve the actual workspace URL from Slack and fall back to the verified conversation. */
+export const slackThreadPermalink = async (input: SlackTaskInput, authorization: SlackTaskAuthorization) => {
+  try {
+    const result = await withSlackTaskToken(authorization, (token) =>
+      slackApiRequest<{ channel: string; permalink: string }>('chat.getPermalink', token, {
+        timeoutMs: 2000,
+        params: { channel: input.channelId, message_ts: input.rootTs },
+      }),
+    )
+    const url = new URL(result.permalink)
+    if (
+      result.channel === input.channelId &&
+      url.protocol === 'https:' &&
+      url.hostname.endsWith('.slack.com') &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      url.pathname === `/archives/${input.channelId}/p${input.rootTs.replace('.', '')}`
+    ) {
+      return { threadUrl: `${url.origin}${url.pathname}` }
+    }
+  } catch {
+    // A permalink can be unavailable even when the conversation is still accessible.
+  }
+  return { conversationUrl: `https://slack.com/app_redirect?team=${input.teamId}&channel=${input.channelId}` }
+}

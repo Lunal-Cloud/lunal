@@ -142,5 +142,7 @@ export interface SlackChannelRuleView {
 export interface SlackMessageContext {
   channelId: string
   threadTs: string
+  threadUrl?: string
+  conversationUrl?: string
   messages: Array<{ ts: string; text: string }>
 }

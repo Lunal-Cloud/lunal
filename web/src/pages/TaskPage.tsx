@@ -1193,14 +1193,16 @@ function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage
             <summary className="cursor-pointer text-fg-muted">
               Slack context{message.slackContext.messages.length > 0 && ` (${message.slackContext.messages.length} messages)`}
             </summary>
-            <a
-              className="my-2 block text-brand hover:underline"
-              href={`https://app.slack.com/archives/${message.slackContext.channelId}/p${message.slackContext.threadTs.replace('.', '')}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open Slack thread
-            </a>
+            {(message.slackContext.threadUrl || message.slackContext.conversationUrl) && (
+              <a
+                className="my-2 block text-brand hover:underline"
+                href={message.slackContext.threadUrl || message.slackContext.conversationUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {message.slackContext.threadUrl ? 'Open Slack thread' : 'Open Slack conversation'}
+              </a>
+            )}
             {message.slackContext.messages.map(({ ts, text }) => (
               <blockquote key={ts} className="mb-2 border-l border-line pl-2">
                 <time className="text-xs text-fg-muted">{sentAt(new Date(Number(ts) * 1000).toString())}</time>

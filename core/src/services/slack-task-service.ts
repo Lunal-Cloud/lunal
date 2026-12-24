@@ -36,7 +36,7 @@ import {
 } from './slack-task-routing.js'
 import { createTask, sendMessage } from './task-service.js'
 
-import { collectSlackContext, type SlackContextPreview } from './slack-task-context.js'
+import { collectSlackContext, slackThreadPermalink, type SlackContextPreview } from './slack-task-context.js'
 import { importSlackFiles } from './slack-task-files.js'
 
 type ReviewAction = 'lunal_retry_files' | 'lunal_continue_with_files'
@@ -299,12 +299,16 @@ const runSlackRequest = async (
 
     if (!(await claim(request))) return
     const taskId = `c${request.id.replaceAll('-', '').slice(0, 24)}`
+    const slackContext =
+      preview.context.messages.length || imported.attachments.length
+        ? { ...preview.context, ...(await slackThreadPermalink(input, authorization)) }
+        : undefined
     await createTask(
       lunalUserId,
       {
         id: taskId,
         prompt: redactSlackPrivateValues(prompt),
-        ...(preview.context.messages.length || imported.attachments.length ? { slackContext: preview.context } : {}),
+        slackContext,
         attachments: imported.attachments,
         environmentId: route.environmentId,
         agentCredentialId: route.agentCredentialId,
@@ -431,16 +435,9 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
       const review = found?.request.fileReview as unknown as FileReview | null
       if (!found || found.request.reviewVersion !== version || !review) return
       const retry = action.action_id === 'lunal_retry_files'
-      if (retry && review.retryAt > Date.now()) return
-      await runSlackRequest(
-        found.input,
-        found.request,
-        review.prompt,
-        review.selection,
-        false,
-        retry ? review.requestedIds : review.availableIds,
-        retry,
-      )
+      const fileIds = retry ? review.requestedIds : review.availableIds
+      if (fileIds.length && review.retryAt > Date.now()) return
+      await runSlackRequest(found.input, found.request, review.prompt, review.selection, false, fileIds, retry)
       return
     }
     await openSlackTaskModal(interaction.trigger_id, scope, async () => {
