@@ -1,4 +1,6 @@
 import { useEffect } from 'react'
+// Not in the Jiggicons this project has.
+import { LuGraduationCap } from 'react-icons/lu'
 import { useLocation, useNavigate } from 'react-router-dom'
 import Button from '@/components/ui/Button'
 import Dialog from '@/components/ui/Dialog'
@@ -32,6 +34,11 @@ export default function StudentDialog() {
       open={open && data !== undefined && !nothingToDo}
       onClose={close}
       width="sm"
+      icon={
+        <span className="flex size-10 items-center justify-center rounded-[10px] bg-brand/10 text-brand">
+          <LuGraduationCap aria-hidden className="size-5" />
+        </span>
+      }
       title="Get Self-host free for a year"
       description="One step left: show us you’re a student, with your school email or a student ID."
       footer={
