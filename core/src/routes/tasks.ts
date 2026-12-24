@@ -166,8 +166,10 @@ const requestReply = z.discriminatedUnion('kind', [
 /** Answers a permission or a question the agent is waiting on. */
 tasksRouter.post('/:id/chats/:chatId/reply', async (req, res) => {
   const { id, chatId } = chatParams.parse(req.params)
-  const body = z.object({ requestId: z.string().min(1).max(500), reply: requestReply }).parse(req.body)
-  await answerAgent(req.user!.id, id, chatId, body.requestId, body.reply)
+  const body = z
+    .object({ requestId: z.string().min(1).max(500), runId: z.string().min(1).max(100).optional(), reply: requestReply })
+    .parse(req.body)
+  await answerAgent(req.user!.id, id, chatId, body.requestId, body.reply, { runId: body.runId })
   res.status(204).end()
 })
 
