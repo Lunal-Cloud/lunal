@@ -12,6 +12,14 @@ describe('prismaPoolConfig', () => {
     })
   })
 
+  it('does not infer prisma dev just from a high local port', () => {
+    const local = 'postgres://dev@localhost:55432/lunal'
+    expect(prismaPoolConfig(local, 'development')).toEqual({ connectionString: local })
+    const dev = 'postgres://postgres:postgres@localhost:40911/template1?sslmode=disable'
+    expect(prismaPoolConfig(dev, 'development')).toEqual({ connectionString: dev.replace('localhost', '127.0.0.1'), max: 1 })
+    expect(prismaPoolConfig(dev, 'test', 3).max).toBe(3)
+  })
+
   it('never forces max=1 for production or standard local Postgres / PgBouncer', () => {
     expect(prismaPoolConfig('postgres://user:pass@localhost:5432/lunal', 'development')).toEqual({
       connectionString: 'postgres://user:pass@localhost:5432/lunal',
