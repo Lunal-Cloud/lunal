@@ -79,7 +79,7 @@ import { effortChoices, resolveModel } from '@/hooks/useProviders'
 import { useAccessMode } from '@/lib/accessMode'
 import { accessPicker, agentPicker } from '@/lib/commandPickers'
 import { apiErrorMessage, apiErrorCode } from '@/lib/apiError'
-import { useLivePart, useLiveRunValue, useOpenLiveRun } from '@/lib/liveRun'
+import { type LiveStream, useLivePart, useOpenLiveRun } from '@/lib/liveRun'
 import { duration } from '@/lib/time'
 import { readSidebarWidth } from '@/lib/sidebarWidth'
 import { matches, PHONE } from '@/lib/media'
@@ -348,11 +348,11 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
    */
   const [steering, setSteering] = useState<Record<string, PendingSteer[]>>({})
   /** The steers each chat's runs show, by step id. */
-  const steersInRuns = (chatId: string, extra?: RunState | null) =>
+  const steersInRuns = (chatId: string) =>
     new Set(
-      [...task.messages.filter((m) => m.chatId === chatId).map((m) => m.run), extra].flatMap((run) =>
-        (run?.steps ?? []).flatMap((step) => (step.kind === 'steer' ? [step.id] : [])),
-      ),
+      task.messages
+        .filter((message) => message.chatId === chatId)
+        .flatMap((message) => (message.run?.steps ?? []).flatMap((step) => (step.kind === 'steer' ? [step.id] : []))),
     )
   /** Each chat keeps its own unsent draft. */
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -398,10 +398,11 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   const lastReply = messages.findLast((m) => m.role === 'AGENT')
   // Live as soon as the server has the reply, while its sandbox and agent are still readied too: the
   // stream waits for the run to start, so a background tab (where polling stops) doesn't miss it.
-  // Opened here without subscribing, so 60fps streaming frames only redraw the active reply below.
-  const liveActive = Boolean(running && lastReply?.status === 'RUNNING' && !lastReply.id.startsWith('pending-'))
-  useOpenLiveRun(task.id, chat?.id, liveActive, refreshTask)
+  const liveMessageId = running && lastReply?.status === 'RUNNING' && !lastReply.id.startsWith('pending-') ? lastReply.id : undefined
+  const stream = useOpenLiveRun(task.id, chat?.id, liveMessageId, refreshTask)
   const chatSteers = chat ? steering[chat.id] : undefined
+  const shownSteers = chat && chatSteers?.length ? steersInRuns(chat.id) : null
+  const pendingSteers = chatSteers?.filter((item) => !shownSteers?.has(`steer-${item.id}`))
   // A chat that stopped with steers its runs never showed (its agent never started, or it was stopped first):
   // they didn't reach the agent, so their text goes back in the box.
   useEffect(() => {
@@ -587,7 +588,9 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
 
   // Pictures the agent made in the sandbox show in its replies; a click opens them in the editor.
   const openRef = useRef(open)
-  openRef.current = open
+  useLayoutEffect(() => {
+    openRef.current = open
+  }, [open])
   const workRoot = task.workPath ?? task.sandbox?.workPath
   const taskFiles = useMemo(() => ({ taskId: task.id, root: workRoot, open: (path: string) => openRef.current(path) }), [task.id, workRoot])
 
@@ -685,14 +688,21 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
                     {messages.map((message) =>
                       message.role === 'USER' ? (
                         <UserMessage key={message.id} taskId={task.id} message={message} />
-                      ) : liveActive && chat && message.id === lastReply?.id ? (
-                        <LiveAgentMessage key={message.id} taskId={task.id} chatId={chat.id} message={message} />
                       ) : (
-                        <AgentMessage key={message.id} taskId={task.id} message={message} live={null} />
+                        <AgentMessage
+                          key={message.id}
+                          taskId={task.id}
+                          message={message}
+                          stream={message.id === liveMessageId ? stream : null}
+                        />
                       ),
                     )}
-                    {chat && chatSteers && chatSteers.length > 0 && (
-                      <LivePendingSteers taskId={task.id} chatId={chat.id} active={liveActive} messages={messages} steers={chatSteers} />
+                    {pendingSteers && pendingSteers.length > 0 && (
+                      <li className="-mt-6 flex animate-fade-up flex-col gap-3 empty:hidden">
+                        {pendingSteers.map((item) => (
+                          <PendingSteerBubble key={item.id} taskId={task.id} item={item} stream={stream} />
+                        ))}
+                      </li>
                     )}
                   </ol>
                 </div>
@@ -729,12 +739,10 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
                           This task's sandbox was cleaned up after going unused. Your work is saved, and your next message restores it.
                         </p>
                       )}
-                      {chat && (liveActive || lastReply?.status === 'RUNNING') && (
+                      {chat && lastReply?.status === 'RUNNING' && (
                         <LiveRequestCard
-                          taskId={task.id}
-                          chatId={chat.id}
-                          active={liveActive}
-                          fallbackRun={lastReply?.status === 'RUNNING' ? lastReply.run : null}
+                          stream={stream}
+                          fallbackRun={lastReply.run}
                           onReply={(requestId, reply) =>
                             replyToAgent.mutateAsync({ chatId: chat.id, requestId, reply }).catch((error: unknown) => {
                               toast.error("Couldn't answer the agent", { description: apiErrorMessage(error) })
@@ -1197,73 +1205,26 @@ const settled = (run: RunState, message: TaskMessage): RunState =>
 
 const EMPTY_WAITING: UserRequest[] = []
 
-/** Only the active running reply subscribes to 60fps streaming frames. */
-const LiveAgentMessage = memo(function LiveAgentMessage({
-  taskId,
-  chatId,
-  message,
-}: {
-  taskId: string
-  chatId: string
-  message: TaskMessage
-}) {
-  const live = useLiveRunValue(taskId, chatId, true)
-  return <AgentMessage taskId={taskId} message={message} live={live?.messageId === message.id ? live.run : null} />
-})
-
-/** Pending steers while the user steered a running chat; disappears as soon as the live run includes them. */
-function LivePendingSteers({
-  taskId,
-  chatId,
-  active,
-  messages,
-  steers,
-}: {
-  taskId: string
-  chatId: string
-  active: boolean
-  messages: TaskMessage[]
-  steers: PendingSteer[]
-}) {
-  const live = useLiveRunValue(taskId, chatId, active)
-  const shown = new Set(
-    [...messages.map((m) => m.run), live?.run].flatMap((run) =>
-      (run?.steps ?? []).flatMap((step) => (step.kind === 'steer' ? [step.id] : [])),
-    ),
-  )
-  const pending = steers.filter((item) => !shown.has(`steer-${item.id}`))
-  if (!pending.length) return null
+/** The saved history is checked once by the page. Only a new acknowledgement changes this bubble. */
+function PendingSteerBubble({ taskId, item, stream }: { taskId: string; item: PendingSteer; stream: LiveStream }) {
+  const shown = useLivePart(stream, (run) => run?.steps.some((step) => step.kind === 'steer' && step.id === `steer-${item.id}`))
+  if (shown) return null
   return (
-    <li className="-mt-6 flex animate-fade-up flex-col gap-3">
-      {pending.map((item) => (
-        <SteerBubble
-          key={item.id}
-          taskId={taskId}
-          text={item.text}
-          files={item.files}
-          note={item.sent ? 'Goes to the agent once it starts' : 'Sending…'}
-        />
-      ))}
-    </li>
+    <SteerBubble taskId={taskId} text={item.text} files={item.files} note={item.sent ? 'Goes to the agent once it starts' : 'Sending…'} />
   )
 }
 
-/** Subscribes only to `run.waiting`, which keeps the same reference across token chunks. */
 function LiveRequestCard({
-  taskId,
-  chatId,
-  active,
+  stream,
   fallbackRun,
   onReply,
 }: {
-  taskId: string
-  chatId: string
-  active: boolean
+  stream: LiveStream
   fallbackRun: RunState | null
   onReply: (requestId: string, reply: RequestReply) => Promise<unknown>
 }) {
-  const waiting = useLivePart(taskId, chatId, active, (live) => {
-    const run = live?.run ?? fallbackRun
+  const waiting = useLivePart(stream, (live) => {
+    const run = live ?? fallbackRun
     return run?.status === 'running' ? run.waiting : EMPTY_WAITING
   })
   const first = waiting[0]
@@ -1271,19 +1232,11 @@ function LiveRequestCard({
   return <RequestCard key={first.id} request={first} more={waiting.length - 1} onReply={(reply) => onReply(first.id, reply)} />
 }
 
-const AgentMessage = memo(function AgentMessage({
-  taskId,
-  message,
-  live,
-}: {
-  taskId: string
-  message: TaskMessage
-  live: RunState | null
-}) {
+const AgentMessage = memo(function AgentMessage({ taskId, message, stream }: { taskId: string; message: TaskMessage; stream: LiveStream }) {
   const [showOutput, setShowOutput] = useState(false)
   const [showSteps, setShowSteps] = useState(false)
 
-  const run = live ?? message.run
+  const run = useLivePart(stream, (live) => live) ?? message.run
   if (run) {
     return (
       <li aria-live={run.status === 'running' ? 'polite' : undefined}>

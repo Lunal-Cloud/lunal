@@ -27,7 +27,7 @@ export default function Conversation({
   taskId,
   chatId,
   messages,
-  active,
+  messageId,
   steers,
   emptyAgent,
 }: {
@@ -35,7 +35,7 @@ export default function Conversation({
   chatId: string
   messages: TaskMessage[]
   /** The chat's reply is running on the server: follow it live. */
-  active: boolean
+  messageId: string | undefined
   steers: PendingSteer[]
   /** The agent whose mark stands in an empty chat. */
   emptyAgent: string | undefined
@@ -43,7 +43,8 @@ export default function Conversation({
   const c = useColors()
   const list = useRef<FlashListRef<Row>>(null)
   const refresh = useRefreshTask(taskId)
-  const live = useLiveRun(taskId, chatId, active, refresh)
+  const active = !!messageId
+  const live = useLiveRun(taskId, chatId, messageId, refresh)
   const [open, setOpen] = useState<ReadonlySet<string>>(NONE)
   const [far, setFar] = useState(false)
 
