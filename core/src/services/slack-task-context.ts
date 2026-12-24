@@ -3,13 +3,14 @@ import { z } from 'zod'
 import { slackApiRequest, SlackError } from '../lib/slack-client.js'
 import {
   extractSlackMessageText,
+  redactSlackPrivateValues,
   slackFileCandidates,
   slackMessage,
   type SlackFileCandidate,
   type SlackTaskInput,
 } from '../lib/slack-task-input.js'
 import { authorizeSlackAction } from './slack-auth-service.js'
-import { authorizeSlackTaskInput, withSlackTaskToken } from './slack-task-routing.js'
+import { authorizeSlackTaskInput, withSlackTaskToken, type SlackTaskSelection } from './slack-task-routing.js'
 
 export type SlackTaskAuthorization = Extract<Awaited<ReturnType<typeof authorizeSlackTaskInput>>, { allowed: true }>
 export type SlackContextPreview = {
@@ -17,13 +18,8 @@ export type SlackContextPreview = {
   files: SlackFileCandidate[]
   omissions: string[]
   retryAt?: number
-  fetched: boolean
+  routeHint?: SlackTaskSelection
 }
-
-export const redactSlackPrivateValues = (text: string) =>
-  text
-    .replace(/\bhttps?:\/\/(?:files\.slack\.com|slack-files\.com)\/[^\s<>"|)]+/gi, '[private Slack file URL]')
-    .replace(/\bxox[a-z0-9]+-[a-zA-Z0-9-]{8,}/g, '[Slack credential]')
 
 export const authorizeSlackImport = (
   input: SlackTaskInput,
@@ -54,7 +50,10 @@ export const slackImportFailure = (error: unknown, subject: string) => {
   if (['thread_not_found', 'message_not_found', 'file_deleted', 'file_not_found'].includes(code)) {
     return { message: `${subject}: it was deleted or is no longer accessible.` }
   }
-  return { message: `${subject}: Slack could not provide it.` }
+  return {
+    message: `${subject}: Slack could not provide it.`,
+    ...((!(error instanceof SlackError) || error.status >= 500) && { retryAt: Date.now() }),
+  }
 }
 
 const threadPage = z.object({
@@ -68,13 +67,13 @@ const THREAD_FETCH_LIMIT = 15
 const MAX_FILE_CHOICES = 50
 
 export const slackContextVisibility = (authorization: SlackTaskAuthorization) => {
-  const channel = authorization.channel
-  return channel?.isPrivate || channel?.isGroup ? true : channel?.isChannel ? false : undefined
+  const visibility = authorization.channel?.historyVisibility
+  return visibility === undefined ? undefined : visibility === 'private'
 }
 
 export const collectSlackContext = async (input: SlackTaskInput, authorization: SlackTaskAuthorization): Promise<SlackContextPreview> => {
   const context: SlackMessageContext = { channelId: input.channelId, threadTs: input.rootTs, messages: [] }
-  const preview: SlackContextPreview = { context, files: [], omissions: [], fetched: false }
+  const preview: SlackContextPreview = { context, files: [], omissions: [] }
   const files = new Map((input.files ?? []).map((file) => [file.id, file]))
   const messages = new Map<string, string>()
   if (input.source === 'shortcut') {
@@ -104,7 +103,6 @@ export const collectSlackContext = async (input: SlackTaskInput, authorization: 
           }),
         )
         const page = threadPage.parse(result)
-        preview.fetched = true
         const withinPage = page.has_more || Boolean(page.response_metadata?.next_cursor)
         const thread = new Map<string, z.infer<typeof slackMessage>>()
         for (const raw of page.messages.slice(0, THREAD_FETCH_LIMIT)) {
@@ -112,7 +110,7 @@ export const collectSlackContext = async (input: SlackTaskInput, authorization: 
           if (!parsed.success) continue
           const item = parsed.data
           if (
-            (item.ts === input.rootTs || item.thread_ts === input.rootTs) &&
+            ((item.ts === input.rootTs && !item.thread_ts) || item.thread_ts === input.rootTs) &&
             (input.source === 'shortcut' || item.ts <= input.sourceTs) &&
             item.subtype !== 'message_deleted' &&
             item.subtype !== 'tombstone'

@@ -1203,7 +1203,7 @@ function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage
             </a>
             {message.slackContext.messages.map(({ ts, text }) => (
               <blockquote key={ts} className="mb-2 border-l border-line pl-2">
-                <time className="text-xs text-fg-muted">{sentAt(new Date(Number(ts) * 1000).toISOString())}</time>
+                <time className="text-xs text-fg-muted">{sentAt(new Date(Number(ts) * 1000).toString())}</time>
                 <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
               </blockquote>
             ))}

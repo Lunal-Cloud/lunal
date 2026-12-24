@@ -13,6 +13,11 @@ export const slackMessage = z.object({
   attachments: z.array(z.unknown()).max(50).optional(),
 })
 
+export const redactSlackPrivateValues = (text: string) =>
+  text
+    .replace(/\bhttps?:\/\/(?:files\.slack\.com|slack-files\.com)\/[^\s<>"|)]+/gi, '[private Slack file URL]')
+    .replace(/\bxox[a-z0-9]+-[a-zA-Z0-9-]{8,}/g, '[Slack credential]')
+
 export const slackFileCandidate = z.object({
   id: z.string().regex(/^F[A-Z0-9]{1,63}$/),
   name: z.string().trim().min(1).max(255),
@@ -22,7 +27,7 @@ export type SlackFileCandidate = z.infer<typeof slackFileCandidate>
 export const slackFileCandidates = (files: unknown[] = []) =>
   files.flatMap((value) => {
     const parsed = slackFileCandidate.safeParse(value)
-    return parsed.success ? [parsed.data] : []
+    return parsed.success ? [{ ...parsed.data, name: redactSlackPrivateValues(parsed.data.name) }] : []
   })
 
 export const slackTaskInput = z.object({
@@ -217,10 +222,19 @@ export const normalizeSlackTaskEvent = (payload: unknown): SlackTaskInput | null
     sourceTs: event.ts,
     rootTs: event.thread_ts ?? event.ts,
     source: isDm ? 'dm' : 'mention',
-    text: event.text,
+    text: redactSlackPrivateValues(event.text),
     isDm,
     ...(hasAttachments && { hasAttachments: true, files: slackFileCandidates(event.files) }),
   }
+}
+
+const requestId = z.string().uuid()
+const reviewReference = z.string().regex(/^[0-9a-f-]{36}:\d{1,9}$/i)
+
+export const slackReviewReference = (id: string, version: number) => `${id}:${version}`
+export const parseSlackReviewReference = (value: string) => {
+  const [id = '', version = '0'] = value.split(':')
+  return { id, version: Number(version) }
 }
 
 const interaction = z.discriminatedUnion('type', [
@@ -240,7 +254,16 @@ const interaction = z.discriminatedUnion('type', [
     api_app_id: id.optional(),
     user: z.object({ id, team_id: id.optional() }),
     trigger_id: z.string().min(1).max(256),
-    actions: z.tuple([z.object({ action_id: z.literal('lunal_choose_route'), value: z.string().uuid() })]),
+    view: z.object({ id, hash: z.string().optional() }).optional(),
+    actions: z.tuple([
+      z.union([
+        z.object({ action_id: z.literal('lunal_choose_route'), value: requestId }),
+        z.object({
+          action_id: z.enum(['lunal_retry_context', 'lunal_retry_files', 'lunal_continue_with_files']),
+          value: reviewReference,
+        }),
+      ]),
+    ]),
   }),
   z.object({
     type: z.literal('view_submission'),
@@ -249,7 +272,7 @@ const interaction = z.discriminatedUnion('type', [
     user: z.object({ id, team_id: id.optional() }),
     view: z.object({
       callback_id: z.literal('lunal_start_task'),
-      private_metadata: z.string().uuid(),
+      private_metadata: z.union([requestId, reviewReference]),
       state: z.object({
         values: z.record(
           z.string(),
@@ -258,6 +281,10 @@ const interaction = z.discriminatedUnion('type', [
             z.object({
               value: z.string().nullish(),
               selected_option: z.object({ value: z.string() }).nullish(),
+              selected_options: z
+                .array(z.object({ value: z.string() }))
+                .max(10)
+                .optional(),
             }),
           ),
         ),
@@ -285,7 +312,7 @@ export const normalizeSlackShortcut = (
     channelId: input.channel.id,
     sourceTs: input.message.ts,
     rootTs: input.message.thread_ts ?? input.message.ts,
-    text: extracted.text,
+    text: redactSlackPrivateValues(extracted.text),
     ...(extracted.unreadableContent && { unreadableContent: true }),
     isDm: input.channel.id.startsWith('D'),
     source: 'shortcut',

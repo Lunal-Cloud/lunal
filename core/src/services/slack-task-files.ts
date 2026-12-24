@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import { slackApiRequest, SlackError } from '../lib/slack-client.js'
-import type { SlackFileCandidate, SlackTaskInput } from '../lib/slack-task-input.js'
+import { redactSlackPrivateValues, type SlackFileCandidate, type SlackTaskInput } from '../lib/slack-task-input.js'
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_BYTES, taskAttachments } from '../lib/task-attachments.js'
-import { authorizeSlackImport, redactSlackPrivateValues, slackImportFailure, type SlackTaskAuthorization } from './slack-task-context.js'
+import { authorizeSlackImport, slackImportFailure, type SlackTaskAuthorization } from './slack-task-context.js'
 import { withSlackTaskToken } from './slack-task-routing.js'
 
 const fileResponse = z.object({
