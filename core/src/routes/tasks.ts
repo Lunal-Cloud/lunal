@@ -11,6 +11,7 @@ import { openPreview } from '../services/preview-service.js'
 import { listTaskTerminals } from '../services/terminal-service.js'
 import { BRANCH_PATTERN, REPO_PATTERN } from '../services/github-service.js'
 import { MACHINE_SIZES, SANDBOX_OSES } from '../sandbox/types.js'
+import { contentTypeFor, isMediaType, MEDIA_TYPE_MAX } from '../lib/media-type.js'
 import { watchChat } from '../services/agent-run-service.js'
 import {
   getAttachment,
@@ -46,7 +47,12 @@ const attachments = z
   .array(
     z.object({
       name: z.string().trim().min(1).max(255),
-      mime: z.string().trim().max(100),
+      // Empty means unknown (stored as application/octet-stream).
+      mime: z
+        .string()
+        .trim()
+        .max(MEDIA_TYPE_MAX)
+        .refine((mime) => mime === '' || isMediaType(mime), 'Invalid file type.'),
       base64: z.string().max(Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4, 'Each file can be up to 5 MB.'),
     }),
   )
@@ -114,7 +120,7 @@ tasksRouter.get('/:id/terminals', async (req, res) => {
 tasksRouter.get('/:id/attachments/:attachmentId', async (req, res) => {
   const { id, attachmentId } = z.object({ id: z.string().min(1).max(64), attachmentId: z.string().min(1).max(64) }).parse(req.params)
   const file = await getAttachment(req.user!.id, id, attachmentId)
-  res.setHeader('Content-Type', file.mime)
+  res.setHeader('Content-Type', contentTypeFor(file.mime))
   res.setHeader('Cache-Control', 'private, max-age=31536000, immutable')
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox")
