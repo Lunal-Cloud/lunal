@@ -5,7 +5,7 @@ import type { Duplex } from 'node:stream'
 import { previewClose, type HeaderList, type HttpResponseHead } from '@lunal/shared'
 import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { devtoolsToken, previewSignature } from '../lib/crypto.js'
-import { previewBase as base } from '../lib/preview-url.js'
+import { localLocation, previewBase as base } from '../lib/preview-url.js'
 import { prisma } from '../lib/prisma.js'
 import { callDaemon, daemonStatus, followDaemon, notifyDaemon, sendDaemonWsMessage } from './daemon-gateway.js'
 import { ensureDaemon } from './daemon-service.js'
@@ -129,17 +129,6 @@ const localHeaders = (incoming: IncomingMessage['headers'], port: number): Heade
   }
   list.push(['host', `localhost:${port}`])
   return list
-}
-
-/** Redirects to localhost stay on the preview origin. */
-const localLocation = (location: string, port: number) => {
-  try {
-    const target = new URL(location, `http://localhost:${port}`)
-    const local = ['localhost', '127.0.0.1', '[::1]', '0.0.0.0'].includes(target.hostname) && Number(target.port || 80) === port
-    return local ? `${target.pathname}${target.search}${target.hash}` : location
-  } catch {
-    return location
-  }
 }
 
 const readBody = (req: IncomingMessage) =>

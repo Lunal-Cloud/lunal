@@ -10,3 +10,15 @@ export const previewOrigin = (sandboxId: string, port: number) =>
 
 /** Whether previews open anywhere, such as on a phone: not when they're on this computer's own localhost. */
 export const previewsArePublic = !/(^|\.)localhost$|^127\.|^\[/.test(previewBase.hostname)
+
+/** Redirects to localhost stay on the preview origin. */
+export const localLocation = (location: string, port: number) => {
+  try {
+    // A non-local base leaves relative redirects for the browser to resolve against the current page.
+    const target = new URL(location, 'http://preview')
+    const local = ['localhost', '127.0.0.1', '[::1]', '0.0.0.0'].includes(target.hostname) && Number(target.port || 80) === port
+    return local ? `${target.pathname}${target.search}${target.hash}` : location
+  } catch {
+    return location
+  }
+}
