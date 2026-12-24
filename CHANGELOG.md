@@ -8,6 +8,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## web 0.1.0-beta.34 - 2026-12-25
 
+- Thread search is indexed with Postgres `pg_trgm`, self-hosted local Postgres databases no longer hit the `prisma dev` single-connection cap, and R2 snapshot cleanups delete in batches.
 - Windows sandboxes on Instabox work: they start, and Claude Code runs in them.
 - The Desktop view shows a Windows or Mac sandbox's own screen, to watch and use. Windows starts with a plain background and no effects, so it lags less.
 - Lunal is easier to use on a phone: every settings page fits, with shorter text, full-width fields and bigger buttons, and the new task page fills the screen.

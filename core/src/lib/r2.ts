@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { AwsClient } from 'aws4fetch'
 import { env } from '../config/env.js'
 
@@ -72,13 +73,64 @@ export const listKeys = async (prefix: string) => {
   return keys
 }
 
+const escapeXml = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;')
+
 const unescapeXml = (text: string) =>
   text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&apos;', "'").replaceAll('&amp;', '&')
 
-/** Deletes every object under `prefix`. Nothing to do when R2 isn't configured. */
+const DELETE_BATCH_SIZE = 1000
+
+/** Builds an S3/R2 DeleteObjects XML payload and its required Content-MD5 header. */
+export const buildDeleteObjectsPayload = (keys: readonly string[]) => {
+  const body = `<?xml version="1.0" encoding="UTF-8"?><Delete><Quiet>true</Quiet>${keys
+    .map((key) => `<Object><Key>${escapeXml(key)}</Key></Object>`)
+    .join('')}</Delete>`
+  const contentMd5 = createHash('md5').update(body, 'utf8').digest('base64')
+  return { body, contentMd5 }
+}
+
+/** Deletes up to 1,000 objects per HTTP request using S3/R2 batch DeleteObjects. */
+export const deleteObjects = async (keys: readonly string[]) => {
+  if (!client || !keys.length) return
+  const endpoint = `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET}?delete`
+  for (let i = 0; i < keys.length; i += DELETE_BATCH_SIZE) {
+    const batch = keys.slice(i, i + DELETE_BATCH_SIZE)
+    const { body, contentMd5 } = buildDeleteObjectsPayload(batch)
+    const response = await client.fetch(endpoint, {
+      method: 'POST',
+      body,
+      headers: {
+        'Content-Type': 'application/xml',
+        'Content-MD5': contentMd5,
+      },
+    })
+    if (!response.ok) throw new Error(`R2 batch delete failed (${response.status})`)
+    const xml = await response.text()
+    if (/<Error>/.test(xml)) {
+      const code = /<Code>([^<]*)<\/Code>/.exec(xml)?.[1] ?? 'unknown'
+      throw new Error(`R2 batch delete error (${code})`)
+    }
+  }
+}
+
+/** Deletes every object under `prefix` in batches of up to 1,000. Nothing to do when R2 isn't configured. */
 export const deletePrefix = async (prefix: string) => {
   if (!client) return
-  for (const key of await listKeys(prefix)) await deleteObject(key)
+  let token: string | undefined
+  do {
+    const list = new URL(`https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET}`)
+    list.searchParams.set('list-type', '2')
+    list.searchParams.set('prefix', prefix)
+    if (token) list.searchParams.set('continuation-token', token)
+    const response = await client.fetch(list.toString())
+    if (!response.ok) throw new Error(`R2 list failed (${response.status})`)
+    const xml = await response.text()
+    const keys: string[] = []
+    for (const match of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) keys.push(unescapeXml(match[1]!))
+    if (keys.length) await deleteObjects(keys)
+    token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? unescapeXml(/<NextContinuationToken>([^<]*)</.exec(xml)?.[1] ?? '') : undefined
+  } while (token)
 }
 
 export const deleteObject = async (key: string) => {
