@@ -37,7 +37,7 @@ const connect = () => {
 test('a lingering stream belongs to one reply and never reuses an earlier approval', async () => {
   const { feeds } = connect()
   const first = streamFor('task', 'chat', 'first')
-  const leave = first.open()
+  const leave = first.open(vi.fn())
   await setImmediate()
   const previous = { messageId: 'first', run: { ...emptyRun('first', 1), waiting: [{ id: 'approval' }] } }
   feeds[0]!.send('run', previous)
@@ -48,7 +48,7 @@ test('a lingering stream belongs to one reply and never reuses an earlier approv
 
   const next = streamFor('task', 'chat', 'second')
   expect(next.get()).toBeNull()
-  const close = next.open()
+  const close = next.open(vi.fn())
   await setImmediate()
   expect(feeds[0]!.signal.aborted).toBe(true)
   feeds[1]!.send('run', previous)
@@ -66,8 +66,7 @@ test('token chunks share a frame and completing a background reply flushes the l
   const { feeds, frames } = connect()
   const stream = streamFor('task', 'another', 'reply')
   const finish = vi.fn()
-  stream.onEnd = finish
-  const leave = stream.open()
+  const leave = stream.open(finish)
   const update = vi.fn()
   const unsubscribe = stream.subscribe(update)
   await setImmediate()
@@ -93,5 +92,25 @@ test('token chunks share a frame and completing a background reply flushes the l
   expect(finish).toHaveBeenCalledOnce()
   expect(finish.mock.calls[0]![0]).toMatchObject({ messageId: 'reply', run: { status: 'done', steps: [{ text: 'first second last' }] } })
   expect(update).toHaveBeenCalledTimes(2)
+  expect(feeds[0]!.signal.aborted).toBe(true)
+})
+
+test('returning to a running reply reuses its connection and updates the completion callback', async () => {
+  const { feeds } = connect()
+  const first = streamFor('task', 'return', 'reply')
+  const old = vi.fn()
+  const leave = first.open(old)
+  await setImmediate()
+  leave()
+  const current = vi.fn()
+  const close = streamFor('task', 'return', 'reply').open(current)
+  await setImmediate()
+  expect(feeds).toHaveLength(1)
+  feeds[0]!.send('run', { messageId: 'reply', run: emptyRun('reply', 1) })
+  feeds[0]!.send('end', {})
+  await setImmediate()
+  expect(old).not.toHaveBeenCalled()
+  expect(current).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ messageId: 'reply' }))
+  close()
   expect(feeds[0]!.signal.aborted).toBe(true)
 })

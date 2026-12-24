@@ -54,7 +54,7 @@ class ChatStream {
   /** Connected or connecting (until close). */
   private openNow = false
   /** Told when the run ends, with how it ended (null if it had already ended before this connected). */
-  onEnd: ((finished: LiveRun | null) => void) | null = null
+  private onEnd: ((finished: LiveRun | null) => void) | null = null
 
   constructor(
     private readonly url: string,
@@ -70,7 +70,12 @@ class ChatStream {
   get = () => this.value
 
   /** Someone wants the stream: opens it if it isn't. */
-  open() {
+  open(onEnd: (finished: LiveRun | null) => void) {
+    this.onEnd = onEnd
+    // The endpoint streams one reply at a time. Only linger while it's still the current reply.
+    for (const other of streams.values()) {
+      if (other !== this && other.url === this.url && !other.users) other.drop()
+    }
     this.users++
     if (this.lingerTimer) clearTimeout(this.lingerTimer)
     this.lingerTimer = null
@@ -254,8 +259,7 @@ export const useLiveRun = (
   const stream = chatId && messageId ? streamFor(taskId, chatId, messageId) : null
   useEffect(() => {
     if (!stream) return
-    stream.onEnd = onEnd
-    return stream.open()
+    return stream.open(onEnd)
   }, [stream, onEnd])
   return useSyncExternalStore(stream?.subscribe ?? NONE, stream?.get ?? NOTHING, NOTHING)
 }

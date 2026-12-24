@@ -56,7 +56,7 @@ class ChatStream {
   /** Connected or connecting (until close). */
   private openNow = false
   /** Told when the run ends, with how it ended (null if it had already ended before this connected). */
-  onEnd: ((finished: LiveRun | null) => void) | null = null
+  private onEnd: ((finished: LiveRun | null) => void) | null = null
 
   private readonly url: string
 
@@ -75,7 +75,8 @@ class ChatStream {
   get = () => this.value?.run ?? null
 
   /** Someone wants the stream: opens it if it isn't. */
-  open() {
+  open(onEnd: (finished: LiveRun | null) => void) {
+    this.onEnd = onEnd
     const previous = streams.get(this.url)
     if (previous && previous !== this && !previous.users) previous.close()
     streams.set(this.url, this)
@@ -244,8 +245,7 @@ export const useOpenLiveRun = (
   const stream = useMemo(() => (chatId && messageId ? streamFor(taskId, chatId, messageId) : null), [taskId, chatId, messageId])
   useEffect(() => {
     if (!stream) return
-    stream.onEnd = onEnd
-    return stream.open()
+    return stream.open(onEnd)
   }, [stream, onEnd])
   return stream
 }

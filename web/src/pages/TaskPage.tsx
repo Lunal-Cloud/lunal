@@ -213,12 +213,15 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   const [desktopOn, setDesktopOn] = useState(saved?.desktop ?? false)
   /** A local link clicked in the chat, for a browser tab to open. */
   const [browserRequest, setBrowserRequest] = useState<{ address: string; nonce: number; tab: string } | null>(null)
-  const showView = (next: View) => {
-    setView(next)
-    if (next === 'editor') setEditorOpened(true)
-    if (next === 'browser' && !browserTabs.length) newBrowserTab()
-    if (next === 'desktop') setDesktopOpened(true)
-  }
+  const showView = useCallback(
+    (next: View) => {
+      setView(next)
+      if (next === 'editor') setEditorOpened(true)
+      if (next === 'browser' && !browserTabs.length) newBrowserTab()
+      if (next === 'desktop') setDesktopOpened(true)
+    },
+    [browserTabs.length, newBrowserTab],
+  )
 
   const openInBrowser = useCallback(
     (address: string) => {
@@ -231,10 +234,14 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   )
 
   const tabs = useEditorTabs(saved ? { tabs: saved.files, active: saved.activeFile } : undefined)
-  const open = (target: string, options?: OpenOptions) => {
-    tabs.open(target, options)
-    showView('editor')
-  }
+  const openTab = tabs.open
+  const open = useCallback(
+    (target: string, options?: OpenOptions) => {
+      openTab(target, options)
+      showView('editor')
+    },
+    [openTab, showView],
+  )
 
   const [sidebar, setSidebarState] = useState(() =>
     saved ? { ...saved.sidebar, open: saved.sidebar.open && matches(WIDE) } : readSidebar(),
@@ -587,12 +594,8 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   }
 
   // Pictures the agent made in the sandbox show in its replies; a click opens them in the editor.
-  const openRef = useRef(open)
-  useLayoutEffect(() => {
-    openRef.current = open
-  }, [open])
   const workRoot = task.workPath ?? task.sandbox?.workPath
-  const taskFiles = useMemo(() => ({ taskId: task.id, root: workRoot, open: (path: string) => openRef.current(path) }), [task.id, workRoot])
+  const taskFiles = useMemo(() => ({ taskId: task.id, root: workRoot, open }), [task.id, workRoot, open])
 
   return (
     <OpenInBrowserContext.Provider value={openInBrowser}>
