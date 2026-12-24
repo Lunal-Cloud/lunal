@@ -3,6 +3,7 @@ import { registerAgents } from './agents/index.ts'
 import { loadConfig, VERSION } from './config.ts'
 import { Connection } from './connection.ts'
 import { serveTerminals } from './direct.ts'
+import { registerDesktopLinks } from './desktop-direct.ts'
 import { registerDesktop } from './desktop.ts'
 import { registerExec } from './exec.ts'
 import { registerFiles } from './files.ts'
@@ -28,6 +29,7 @@ registerFiles(rpc)
 registerTerminal(rpc)
 registerPorts(rpc)
 registerDesktop(rpc)
+registerDesktopLinks(rpc)
 registerPreviewLinks(rpc)
 registerAgents(rpc)
 

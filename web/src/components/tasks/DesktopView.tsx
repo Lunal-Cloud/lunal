@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Dialog from '@/components/ui/Dialog'
 import { fieldClass } from '@/components/ui/classes'
 import { IconDesktop, IconFullScreen, IconPaste, IconPower, IconReload } from '@/icons'
@@ -12,8 +12,11 @@ import { confirm } from '@/components/ui/ConfirmDialog'
 type Status =
   | { state: 'idle' }
   | { state: 'starting' }
-  | { state: 'connecting' | 'connected'; url: string; hosted: boolean }
+  | { state: 'connecting' | 'connected'; url: string; hosted: boolean; fallback?: string }
   | { state: 'closed'; message: string }
+
+/** How long a stream straight from the sandbox gets to connect before going through Lunal instead. */
+const DIRECT_TIMEOUT_MS = 12_000
 
 /** What KasmVNC's viewer tells the page that frames it. */
 type ViewerMessage = { action?: string; value?: unknown }
@@ -21,8 +24,9 @@ type ViewerMessage = { action?: string; value?: unknown }
 /**
  * The task sandbox's desktop (XFCE, a browser, files, a terminal), streamed by
  * KasmVNC through the sandbox's daemon. Its own viewer runs framed, on the
- * sandbox's preview origin, so the desktop's code never runs on ours. Stays mounted while hidden, so switching
- * views keeps the connection.
+ * sandbox's preview origin, so the desktop's code never runs on ours. The
+ * stream comes straight from the sandbox where it can, else through Lunal.
+ * Stays mounted while hidden, so switching views keeps the connection.
  *
  * A Windows or macOS sandbox shows the machine's own screen instead, in its
  * provider's viewer ("hosted"): it's always on, so there's nothing to stop,
@@ -58,9 +62,16 @@ export default function DesktopView({
       // Starts the desktop the first time (a few seconds); instant after that.
       const session = (await api.post(`/tasks/${task.id}/desktop`, undefined, { timeout: 330_000 })).data.data as {
         url: string
+        directUrl?: string
         hosted?: boolean
       }
-      setStatus({ state: 'connecting', url: session.url, hosted: !!session.hosted })
+      setStatus({
+        state: 'connecting',
+        url: session.directUrl ?? session.url,
+        hosted: !!session.hosted,
+        // Straight from the sandbox: this if that doesn't connect, or drops.
+        fallback: session.directUrl && session.url,
+      })
       onPower(true)
     } catch (error) {
       setStatus({ state: 'closed', message: apiErrorMessage(error, "Couldn't start the desktop.") })
@@ -101,6 +112,20 @@ export default function DesktopView({
     }
   }
 
+  const fallback = shown?.fallback
+  /** Through Lunal instead. False when it already is. */
+  const fallBack = useCallback(() => {
+    if (!fallback) return false
+    setStatus({ state: 'connecting', url: fallback, hosted: false })
+    return true
+  }, [fallback])
+  const connecting = status.state === 'connecting'
+  useEffect(() => {
+    if (!connecting || !fallback) return
+    const timer = setTimeout(fallBack, DIRECT_TIMEOUT_MS)
+    return () => clearTimeout(timer)
+  }, [connecting, fallback, fallBack])
+
   // The viewer reports its connection; anything else posting here is ignored.
   useEffect(() => {
     if (!origin || hosted) return
@@ -110,16 +135,17 @@ export default function DesktopView({
       if (action === 'connection_state') {
         if (value === 'connected') setStatus((s) => (s.state === 'connecting' ? { ...s, state: 'connected' } : s))
         // It retries on its own after a drop; show that it's working on it.
+        if (value === 'reconnecting' && fallBack()) return
         if (value === 'connecting') setStatus((s) => (s.state === 'connected' ? { ...s, state: 'connecting' } : s))
       } else if (action === 'disconnectrx') {
-        setStatus({ state: 'closed', message: 'Lost the connection to the desktop.' })
+        if (!fallBack()) setStatus({ state: 'closed', message: 'Lost the connection to the desktop.' })
       } else if (action === 'fullscreen') {
         void frameRef.current?.requestFullscreen()
       }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [origin, hosted])
+  }, [origin, hosted, fallBack])
 
   // Back on screen: give the desktop the keyboard.
   useEffect(() => {

@@ -153,6 +153,12 @@ export interface DaemonMethods {
   'http.request': { params: HttpRequestParams; result: HttpResponseHead }
   /** A WebSocket to localhost (a dev server's hot reload). Frames come back as `ws.message` events. */
   'ws.open': { params: WsOpenParams; result: { protocol: string } }
+  /**
+   * A way to the desktop's stream straight from the daemon (DAEMON_DESKTOP_PATH):
+   * the path to open on its port, for `ttlMs`. The daemon adds `authorization`
+   * itself. Daemons older than this fail with `unknown_method`.
+   */
+  'desktop.link': { params: { port: number; authorization: string; ttlMs: number }; result: { path: string } }
   /** Starts a run of a coding agent. Its events come as `agent.event`. */
   'agent.start': { params: AgentStartParams; result: { started: true } }
   /** A run's events after `after` (its seq), for catching up after a reconnect. */
@@ -538,3 +544,11 @@ export const decodeDaemonFrame = (frame: Uint8Array): DaemonFrame | null => {
 export const DAEMON_TERMINAL_PORT = 47680
 /** The path the daemon serves terminals at. */
 export const DAEMON_TERMINAL_PATH = '/terminal'
+/**
+ * Where the daemon serves the desktop's stream straight to the browser, on the
+ * same port: `/desktop/<token>`, a WebSocket whose bytes are the desktop
+ * server's own. Core asks for the token (`desktop.link`); the viewer page and
+ * everything else still come through core, as does the stream where the
+ * provider has no URL for the port or the browser can't reach it.
+ */
+export const DAEMON_DESKTOP_PATH = '/desktop'

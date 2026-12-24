@@ -6,12 +6,12 @@ import { desktopPassword } from '../lib/crypto.js'
 import { conflict, HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { taskSandbox } from './task-service.js'
-import { DESKTOP_PORT, DESKTOP_USER, desktopLinkPrefix } from './desktop-access.js'
+import { DESKTOP_PORT, DESKTOP_USER, desktopAuthorization, desktopLinkPrefix, LINK_TTL_MS } from './desktop-access.js'
 import { DESKTOP_DIR as DIR, installCommand } from './desktop-install.js'
 import { previewOrigin } from '../lib/preview-url.js'
-import { notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
+import { callDaemon, daemonStatus, notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
 import { callSandbox } from './daemon-service.js'
-import { endSandboxScreen, getSandboxScreen } from './sandbox-service.js'
+import { endSandboxScreen, getSandboxBrowserUrl, getSandboxScreen } from './sandbox-service.js'
 
 export { DESKTOP_PORT }
 
@@ -27,6 +27,10 @@ export { DESKTOP_PORT }
  *   └─ Chromium
  *        └─ the daemon ─ our preview gateway (checks the ticket, adds the
  *           password) ─ KasmVNC's viewer, framed in the web app
+ *
+ * Where the provider has a public URL for the daemon's port, the picture and
+ * the input skip core: the viewer (still served through the gateway) connects
+ * to the daemon itself, which adds the password (daemon/src/desktop-direct.ts).
  *
  * KasmVNC sends only what changed, in parallel, at a quality that drops while
  * things move and sharpens when they stop, which keeps it smooth on small VMs.
@@ -201,6 +205,8 @@ const liveSandbox = async (userId: string, taskId: string) => {
 export interface DesktopSession {
   /** KasmVNC's viewer, on the sandbox's own origin, to frame. Works for 12 hours, reconnects included. */
   url: string
+  /** The same viewer streaming straight from the sandbox, where that's possible: quicker. `url` is for when it can't connect. */
+  directUrl?: string
   /** The provider's viewer instead, of the machine's own screen: it doesn't report to the page framing it. */
   hosted?: true
 }
@@ -225,6 +231,35 @@ const viewerParams = (prefix: string) =>
     // Minutes without input before it lets go of the stream.
     idle_disconnect: '480',
   })
+
+/** The viewer's settings for streaming straight from the sandbox's daemon, or null when there's no way to it. */
+const directParams = async (userId: string, sandboxId: string) => {
+  const daemon = daemonStatus(sandboxId)
+  if (!daemon.connected || !daemon.terminalPort) return null
+  try {
+    const [base, link] = await Promise.all([
+      getSandboxBrowserUrl(userId, sandboxId, daemon.terminalPort),
+      callDaemon(
+        sandboxId,
+        'desktop.link',
+        { port: DESKTOP_PORT, authorization: desktopAuthorization(sandboxId), ttlMs: LINK_TTL_MS },
+        { timeoutMs: 5000 },
+      ),
+    ])
+    if (!base) return null
+    const url = new URL(base)
+    const secure = url.protocol === 'https:'
+    return {
+      host: url.hostname,
+      port: url.port || (secure ? '443' : '80'),
+      encrypt: secure ? '1' : '0',
+      path: `${url.pathname.replace(/\/+$/, '')}${link.path}${url.search}`.slice(1),
+    }
+  } catch {
+    // An older daemon, or a provider that wouldn't say: through core, as ever.
+    return null
+  }
+}
 
 /** Lunal's wallpaper and logo for the desktop, read once. */
 let brandFiles: Promise<{ name: string; base64: string }[]> | null = null
@@ -293,7 +328,13 @@ export const startDesktop = async (userId: string, taskId: string): Promise<Desk
   if (ownScreen(sandbox)) return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true }
   await bringUp(userId, sandbox.id)
   const prefix = desktopLinkPrefix(userId, sandbox.id)
-  return { url: `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}/vnc.html?${viewerParams(prefix)}` }
+  const viewer = `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}/vnc.html`
+  const params = viewerParams(prefix)
+  const url = `${viewer}?${params}`
+  const direct = await directParams(userId, sandbox.id)
+  if (!direct) return { url }
+  for (const [name, value] of Object.entries(direct)) params.set(name, value)
+  return { url, directUrl: `${viewer}?${params}` }
 }
 
 /**

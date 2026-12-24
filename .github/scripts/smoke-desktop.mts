@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { act, openPage, screenSize, screenshot, shownSize } from '../../daemon/src/desktop.ts'
+import { registerDesktopLinks } from '../../daemon/src/desktop-direct.ts'
+import { serveTerminals } from '../../daemon/src/direct.ts'
+import { Rpc } from '../../daemon/src/rpc.ts'
 
 // The daemon's desktop tools on the image's own screen, browser and input:
 // open a page that is one big button, look at it, click it, type in it.
@@ -66,6 +69,24 @@ try {
   await act({ type: 'type', text: 'hi' })
   await within('the typing', typed.promise)
   console.log('Desktop screenshot, click and typing passed')
+
+  // The stream straight to a browser: the screen's own greeting, past its password, for a link's token only.
+  const rpc = new Rpc()
+  registerDesktopLinks(rpc)
+  const port = serveTerminals('smoke-token')
+  const authorization = `Basic ${Buffer.from('smoke:smoke').toString('base64')}`
+  const link = await rpc.call('desktop.link', { port: 6901, authorization, ttlMs: 60_000 })
+  assert.ok(link.ok)
+  const greeting = (path: string) =>
+    new Promise<string>((resolve) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`, ['binary'])
+      socket.binaryType = 'arraybuffer'
+      socket.onmessage = (event) => (resolve(Buffer.from(event.data as ArrayBuffer).toString()), socket.close())
+      socket.onerror = () => resolve('refused')
+    })
+  assert.match(await within('the stream', greeting((link.result as { path: string }).path)), /^RFB /)
+  assert.equal(await within('the refusal', greeting('/desktop/wrong')), 'refused')
+  console.log('Desktop stream straight from the daemon passed')
 } finally {
   screen.kill('SIGKILL')
   await server.stop(true)
