@@ -1,3 +1,4 @@
+import type { SlackMessageContext } from './slack.js'
 /*
  * The agent stream: one language for every coding agent Lunal runs.
  *
@@ -70,6 +71,7 @@ export interface SteerFile {
 export interface SteerShown {
   text: string
   files?: SteerFile[]
+  slackContext?: SlackMessageContext
 }
 
 // ── What comes out ──

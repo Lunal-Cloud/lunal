@@ -31,6 +31,7 @@ import { Loading } from '@/components/ui/Spinner'
 import AgentSteps from '@/components/tasks/AgentSteps'
 import AccessChip from '@/components/tasks/AccessChip'
 import RequestCard from '@/components/tasks/run/RequestCard'
+import SlackQuotes from '@/components/tasks/SlackQuotes'
 import { preloadFileIcons } from '@/lib/fileIcons'
 import UsageButton from '@/components/agents/UsageButton'
 import Skeleton from '@/components/ui/Skeleton'
@@ -1198,29 +1199,7 @@ function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage
             {open ? 'Show less' : 'Show more'}
           </button>
         )}
-        {message.slackContext && (
-          <details className="max-w-full self-stretch rounded-lg border border-line px-3 py-2 text-sm">
-            <summary className="cursor-pointer text-fg-muted">
-              Slack context{message.slackContext.messages.length > 0 && ` (${message.slackContext.messages.length} messages)`}
-            </summary>
-            {(message.slackContext.threadUrl || message.slackContext.conversationUrl) && (
-              <a
-                className="my-2 block text-brand hover:underline"
-                href={message.slackContext.threadUrl || message.slackContext.conversationUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {message.slackContext.threadUrl ? 'Open Slack thread' : 'Open Slack conversation'}
-              </a>
-            )}
-            {message.slackContext.messages.map(({ ts, text }) => (
-              <blockquote key={ts} className="mb-2 border-l border-line pl-2">
-                <time className="text-xs text-fg-muted">{sentAt(new Date(Number(ts) * 1000).toString())}</time>
-                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
-              </blockquote>
-            ))}
-          </details>
-        )}
+        {message.slackContext && <SlackQuotes context={message.slackContext} />}
         {/* On hover (always, on touch): when it was sent, and copy it. */}
         <div className="flex h-[30px] items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 touch:opacity-100">
           <time

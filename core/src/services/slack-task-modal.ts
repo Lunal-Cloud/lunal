@@ -174,16 +174,20 @@ export const routeMenu = (
   }
 }
 
-const contextView = (base: Modal, preview: SlackContextPreview | null, id: string, version: number): Modal => {
+const contextView = (base: Modal, preview: SlackContextPreview | null, id: string, version: number, feedback?: string): Modal => {
   const reference = slackReviewReference(id, version)
   if (!preview) return { ...base, private_metadata: reference }
   const blocks = [...base.blocks]
+  if (feedback) blocks.unshift({ type: 'section', text: plain(feedback) })
   if (preview.context.messages.length) {
     blocks.push({ type: 'section', text: plain('Slack messages to copy') })
-    for (const { ts, text } of preview.context.messages) {
+    for (const { ts, text, speaker } of preview.context.messages) {
       const date = new Date(Number(ts) * 1000)
       const timestamp = Number.isNaN(date.getTime()) ? ts : date.toISOString()
-      blocks.push({ type: 'section', text: plain(`${timestamp}\n${text.slice(0, 450)}${text.length > 450 ? '…' : ''}`) })
+      blocks.push({
+        type: 'section',
+        text: plain(`${speaker ? `${speaker} · ` : ''}${timestamp}\n${text.slice(0, 450)}${text.length > 450 ? '…' : ''}`),
+      })
     }
   }
   if (preview.files.length) {
@@ -212,7 +216,7 @@ const contextView = (base: Modal, preview: SlackContextPreview | null, id: strin
       type: 'section',
       text: plain(`Some Slack context is unavailable\n${preview.omissions.map((message) => `• ${message}`).join('\n')}`.slice(0, 2900)),
     })
-    if (preview.retryAt) {
+    if (preview.retryAt || preview.retryable) {
       blocks.push({
         type: 'actions',
         elements: [{ type: 'button', action_id: 'lunal_retry_context', value: reference, text: plain('Retry Slack context') }],
@@ -235,13 +239,27 @@ export const retrySlackContext = async (id: string, version: number, scope: Requ
   if (!found || found.request.reviewVersion !== version || !found.request.choices || !found.request.versions || found.request.fileReview)
     return
   const previous = found.request.contextPreview as unknown as SlackContextPreview | null
-  if (!previous?.retryAt || previous.retryAt > Date.now()) return
+  if (!previous || !(previous.retryAt || previous.retryable)) return
+  const base = (found.request.choices as unknown as SavedMenu).view
   const authorized = await authorizeSlackTaskInput(found.input, found.request.versions as unknown as SlackAuthorizationVersions)
   if (!authorized.allowed) return
+  if (previous.retryAt && previous.retryAt > Date.now()) {
+    const seconds = Math.max(1, Math.ceil((previous.retryAt - Date.now()) / 1000))
+    await withSlackTaskToken(authorized, (token) =>
+      slackApiRequest('views.update', token, {
+        body: {
+          view_id: view.id,
+          hash: view.hash,
+          view: contextView(base, previous, id, version, `Slack is still limiting history requests. Try again in ${seconds}s.`),
+        },
+      }),
+    )
+    return
+  }
   const preview = await collectSlackContext(found.input, authorized)
   const current = await authorizeSlackTaskInput(found.input, authorized.versions)
   if (!current.allowed) return
-  const nextView = contextView((found.request.choices as unknown as SavedMenu).view, preview, id, version + 1)
+  const nextView = contextView(base, preview, id, version + 1)
   const saved = await prisma.slackTaskRequest.updateMany({
     where: { id, reviewVersion: version, claimedAt: null, expiresAt: { gt: new Date() } },
     data: { contextPreview: preview as unknown as Prisma.InputJsonValue, reviewVersion: { increment: 1 } },

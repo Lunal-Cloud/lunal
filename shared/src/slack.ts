@@ -144,5 +144,5 @@ export interface SlackMessageContext {
   threadTs: string
   threadUrl?: string
   conversationUrl?: string
-  messages: Array<{ ts: string; text: string }>
+  messages: Array<{ ts: string; text: string; speaker?: string }>
 }

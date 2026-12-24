@@ -1,12 +1,9 @@
 import { z } from 'zod'
+import { isMediaType, MEDIA_TYPE_MAX } from './media-type.js'
 
 export const MAX_ATTACHMENT_COUNT = 10
 export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
 export const MAX_ATTACHMENTS_BYTES = 10 * 1024 * 1024
-
-const mimeType = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i
-export const safeAttachmentMime = (mime: string) =>
-  mime.length <= 100 && mimeType.test(mime) ? mime.toLowerCase() : 'application/octet-stream'
 
 const decodedBytes = (base64: string) => Buffer.byteLength(base64, 'base64')
 
@@ -14,7 +11,11 @@ export const taskAttachments = z
   .array(
     z.object({
       name: z.string().trim().min(1).max(255),
-      mime: z.string().trim().max(100).transform(safeAttachmentMime),
+      mime: z
+        .string()
+        .overwrite((mime) => mime.replace(/^[ \t]+|[ \t]+$/g, ''))
+        .max(MEDIA_TYPE_MAX)
+        .refine((mime) => mime === '' || isMediaType(mime), 'Invalid file type.'),
       base64: z
         .string()
         .max(Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4, 'Each file can be up to 5 MB.')

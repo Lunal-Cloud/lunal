@@ -523,9 +523,9 @@ try {
     threadTs: importRoot,
     threadUrl: `https://fixture.slack.com/archives/${channelId}/p${importRoot.replace('.', '')}`,
     messages: [
-      { ts: importRoot, text: 'Root context [Slack credential] [private Slack file URL]' },
-      { ts: importSelected, text: 'Selected message' },
-      { ts: importRecent, text: 'Later reply' },
+      { ts: importRoot, text: 'Root context [Slack credential] [private Slack file URL]', speaker: 'Slack author' },
+      { ts: importSelected, text: 'Selected message', speaker: 'Slack author' },
+      { ts: importRecent, text: 'Later reply', speaker: 'Slack author' },
     ],
   })
   const [file] = await prisma.taskAttachment.findMany({ where: { messageId: message.id } })

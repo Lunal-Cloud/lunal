@@ -35,7 +35,7 @@ import {
 } from './slack-task-routing.js'
 import { createTask, sendMessage } from './task-service.js'
 
-import { collectSlackContext, slackThreadPermalink, type SlackContextPreview } from './slack-task-context.js'
+import { collectSlackContext, selectedSlackContext, slackThreadPermalink, type SlackContextPreview } from './slack-task-context.js'
 import { importSlackFiles } from './slack-task-files.js'
 import { syncSlackThreadCard } from './slack-thread-card.js'
 import { applySlackThreadControl, slackThreadControlTarget } from './slack-thread-controls.js'
@@ -94,9 +94,6 @@ const claim = async (request: Request) =>
       data: { claimedAt: new Date(), input: {}, choices: Prisma.DbNull, contextPreview: Prisma.DbNull, fileReview: Prisma.DbNull },
     })
   ).count === 1
-
-const taskPrompt = (input: SlackTaskInput, prompt: string) =>
-  input.source === 'shortcut' && input.text ? `${prompt}\n\nSelected Slack message (quoted context):\n${input.text}` : prompt
 
 const runSlackRequest = async (
   input: SlackTaskInput,
@@ -177,9 +174,11 @@ const runSlackRequest = async (
         return
       }
       if (await claim(request)) {
+        const slackContext = selectedSlackContext(input)
         const outcome = await sendMessage(lunalUserId, binding.taskId, {
           chatId: chat.id,
-          prompt: taskPrompt(input, prompt),
+          prompt,
+          ...(slackContext && { slackContext }),
           access: 'confirm',
           steerId: request.id,
         })
@@ -472,7 +471,14 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
       if (!found || found.request.reviewVersion !== version || !review) return
       const retry = action.action_id === 'lunal_retry_files'
       const fileIds = retry ? review.requestedIds : review.availableIds
-      if (fileIds.length && review.retryAt > Date.now()) return
+      if (fileIds.length && review.retryAt > Date.now()) {
+        const current = await authorizeSlackTaskInput(found.input, found.request.versions as unknown as SlackAuthorizationVersions)
+        if (current.allowed) {
+          const seconds = Math.max(1, Math.ceil((review.retryAt - Date.now()) / 1000))
+          await privateSlackReply(current, found.input, `Slack is still limiting file downloads. Try again in ${seconds}s.`)
+        }
+        return
+      }
       await runSlackRequest(found.input, found.request, review.prompt, review.selection, false, fileIds, retry)
       return
     }
