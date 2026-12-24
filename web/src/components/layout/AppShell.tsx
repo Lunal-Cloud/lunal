@@ -59,6 +59,8 @@ export default function AppShell() {
   // In settings, the sidebar is settings' own; its back arrow returns to where you came from.
   const inSettings = location.pathname.startsWith('/settings')
   // A task's header holds the menu button on phones, so the shell's bar would only waste a row.
+  // The new task page's background (and onboarding's, the same page behind it) fills the screen, so the button floats over it.
+  const floatingMenuButton = /^\/(tasks\/new|onboarding)$/.test(location.pathname)
   const ownMenuButton = /^\/tasks\/(?!new$)[^/]+$/.test(location.pathname)
 
   // Whether the page scrolls further up or down: the fades show where it does.
@@ -217,7 +219,7 @@ export default function AppShell() {
       >
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:shadow-card">
           {!ownMenuButton && (
-            <div className="flex h-12 shrink-0 items-center px-2 md:hidden">
+            <div className={cx('flex h-12 shrink-0 items-center px-2 md:hidden', floatingMenuButton && 'absolute top-0 left-0 z-30')}>
               <IconButton label="Open menu" size="md" onClick={openMenu}>
                 <IconMenu />
               </IconButton>
