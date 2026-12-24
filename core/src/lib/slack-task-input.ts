@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 const id = z.string().regex(/^[A-Z][A-Z0-9]{1,63}$/)
 const ts = z.string().regex(/^\d{1,16}\.\d{1,16}$/)
-const message = z.object({
+export const slackMessage = z.object({
   ts,
   thread_ts: ts.optional(),
   text: z.string().max(40_000).default(''),
@@ -12,6 +12,18 @@ const message = z.object({
   blocks: z.array(z.unknown()).max(100).optional(),
   attachments: z.array(z.unknown()).max(50).optional(),
 })
+
+export const slackFileCandidate = z.object({
+  id: z.string().regex(/^F[A-Z0-9]{1,63}$/),
+  name: z.string().trim().min(1).max(255),
+})
+export type SlackFileCandidate = z.infer<typeof slackFileCandidate>
+
+export const slackFileCandidates = (files: unknown[] = []) =>
+  files.flatMap((value) => {
+    const parsed = slackFileCandidate.safeParse(value)
+    return parsed.success ? [parsed.data] : []
+  })
 
 export const slackTaskInput = z.object({
   teamId: id,
@@ -23,6 +35,7 @@ export const slackTaskInput = z.object({
   source: z.enum(['mention', 'dm', 'shortcut']),
   text: z.string().max(40_000),
   isDm: z.boolean(),
+  files: z.array(slackFileCandidate).max(50).optional(),
   hasAttachments: z.boolean().optional(),
   unreadableContent: z.boolean().optional(),
 })
@@ -48,7 +61,7 @@ const taskEvent = z.object({
   team_id: id,
   api_app_id: id,
   is_ext_shared_channel: z.boolean().optional(),
-  event: message.extend({
+  event: slackMessage.extend({
     type: z.enum(['app_mention', 'message']),
     channel: id,
     user: id,
@@ -164,7 +177,7 @@ const collectAttachmentText = (attachment: unknown, out: string[]) => {
   }
 }
 
-const extractSlackMessageText = (msg: z.infer<typeof message>): { text: string; unreadableContent?: boolean } => {
+export const extractSlackMessageText = (msg: z.infer<typeof slackMessage>): { text: string; unreadableContent?: boolean } => {
   const plain = slackPlainText(msg.text).trim()
   const hadRichPayload = Boolean(msg.blocks?.length || msg.attachments?.length)
   const isBotMessage = Boolean(msg.bot_id) || msg.subtype === 'bot_message'
@@ -206,7 +219,7 @@ export const normalizeSlackTaskEvent = (payload: unknown): SlackTaskInput | null
     source: isDm ? 'dm' : 'mention',
     text: event.text,
     isDm,
-    ...(hasAttachments && { hasAttachments: true }),
+    ...(hasAttachments && { hasAttachments: true, files: slackFileCandidates(event.files) }),
   }
 }
 
@@ -219,7 +232,7 @@ const interaction = z.discriminatedUnion('type', [
     user: z.object({ id, team_id: id.optional() }),
     channel: z.object({ id }),
     trigger_id: z.string().min(1).max(256),
-    message,
+    message: slackMessage,
   }),
   z.object({
     type: z.literal('block_actions'),
@@ -276,5 +289,6 @@ export const normalizeSlackShortcut = (
     ...(extracted.unreadableContent && { unreadableContent: true }),
     isDm: input.channel.id.startsWith('D'),
     source: 'shortcut',
+    ...(input.message.files?.length && { hasAttachments: true, files: slackFileCandidates(input.message.files) }),
   }
 }
