@@ -3,19 +3,22 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
 import { cardClass, rowsClass, SettingRow, SettingsSection } from '@/components/settings/SettingsFrame'
 import Badge from '@/components/ui/Badge'
-import Button from '@/components/ui/Button'
+import Button, { IconButton } from '@/components/ui/Button'
 import { fieldClass } from '@/components/ui/classes'
 import { cx } from '@/components/ui/cx'
 import Field from '@/components/ui/Field'
 import Skeleton from '@/components/ui/Skeleton'
 import { useSchoolEmail, useStudent, useSubmitDocument, type Student } from '@/hooks/useStudent'
+import { IconClose, IconFileText, IconImage, IconUpload } from '@/icons'
 import { apiErrorMessage } from '@/lib/apiError'
+import { formatBytes } from '@/lib/formatBytes'
 import { toast } from '@/lib/toast'
 
 /** "Dec 24, 2026". */
 export const shortDate = (date: string) => new Date(date).toLocaleDateString(undefined, { dateStyle: 'medium' })
 
 const MAX_BYTES = 10 * 1024 * 1024
+const FILE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf']
 
 /** Clerk's errors, ours, or a plain one thrown here. */
 const messageOf = (error: unknown) =>
@@ -205,15 +208,26 @@ function DocumentForm({ uploadsEnabled }: { uploadsEnabled: boolean }) {
   const [school, setSchool] = useState('')
   const [file, setFile] = useState<File | null>(null)
   if (!uploadsEnabled) return <p className="text-[13px] leading-5 text-fg-muted">Uploads aren’t set up on this server.</p>
-  const tooBig = file !== null && file.size > MAX_BYTES
+  const problem = !file
+    ? undefined
+    : !FILE_TYPES.includes(file.type)
+      ? 'Use a PNG, JPEG, WebP or PDF.'
+      : file.size > MAX_BYTES
+        ? 'That file is over 10 MB.'
+        : undefined
+
+  const pick = (next: File | null) => {
+    setFile(next)
+    submitDocument.reset()
+  }
 
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault()
-        if (file && !tooBig) submitDocument.mutate({ school: school.trim(), file })
+        if (file && !problem) submitDocument.mutate({ school: school.trim(), file })
       }}
-      className="space-y-3"
+      className="space-y-4"
     >
       <Field label="School" htmlFor="student-school">
         <input
@@ -221,6 +235,7 @@ function DocumentForm({ uploadsEnabled }: { uploadsEnabled: boolean }) {
           required
           minLength={2}
           maxLength={200}
+          placeholder="Your school’s full name"
           value={school}
           onChange={(event) => setSchool(event.target.value)}
           className={inputClass}
@@ -228,30 +243,96 @@ function DocumentForm({ uploadsEnabled }: { uploadsEnabled: boolean }) {
       </Field>
       <Field
         label="Student ID or enrollment letter"
-        hint="Your name, the school and a current date must be readable. PNG, JPEG, WebP or PDF, up to 10 MB."
-        error={tooBig ? 'That file is over 10 MB.' : submitDocument.error ? messageOf(submitDocument.error) : undefined}
+        error={problem ?? (submitDocument.error ? messageOf(submitDocument.error) : undefined)}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <Button className={buttonSize} onClick={() => input.current?.click()}>
-            {file ? 'Replace' : 'Choose file'}
-          </Button>
-          {file && <span className="min-w-0 truncate text-[13px] text-fg-muted">{file.name}</span>}
-        </div>
+        {file ? (
+          <PickedFile file={file} locked={submitDocument.isPending} onReplace={() => input.current?.click()} onRemove={() => pick(null)} />
+        ) : (
+          <DropZone onChoose={() => input.current?.click()} onDrop={pick} />
+        )}
         <input
           ref={input}
           type="file"
-          accept="image/png,image/jpeg,image/webp,application/pdf"
+          accept={FILE_TYPES.join(',')}
           className="hidden"
           onChange={(event) => {
-            setFile(event.target.files?.[0] ?? null)
-            submitDocument.reset()
+            // Closing the file window without a choice keeps the one there.
+            if (event.target.files?.[0]) pick(event.target.files[0])
             event.target.value = ''
           }}
         />
       </Field>
-      <Button type="submit" variant="brand" className={buttonSize} disabled={!file || tooBig} loading={submitDocument.isPending}>
-        Send to be checked
-      </Button>
+      {/* The button on the right, where the email form has its own; under the line on a phone. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <p className="min-w-48 flex-1 px-0.5 text-[12.5px] leading-[17px] text-fg-subtle">
+          Your name, the school and a current date must be readable.
+        </p>
+        <Button
+          type="submit"
+          variant="brand"
+          className={buttonSize}
+          disabled={!file || problem !== undefined}
+          loading={submitDocument.isPending}
+        >
+          Send to be checked
+        </Button>
+      </div>
     </form>
+  )
+}
+
+/** Where the document goes: a click opens the file window, or it's dropped in. */
+function DropZone({ onChoose, onDrop }: { onChoose: () => void; onDrop: (file: File) => void }) {
+  const [over, setOver] = useState(false)
+  return (
+    <button
+      type="button"
+      onClick={onChoose}
+      onDragOver={(event) => {
+        event.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(event) => {
+        event.preventDefault()
+        setOver(false)
+        const file = event.dataTransfer.files[0]
+        if (file) onDrop(file)
+      }}
+      className={cx(
+        'flex w-full flex-col items-center rounded-[10px] border border-dashed px-4 py-5 text-center transition-colors',
+        over ? 'border-brand bg-brand/5' : 'border-border-strong hover:bg-wash',
+      )}
+    >
+      <IconUpload className={cx('size-5', over ? 'text-brand' : 'text-fg-muted')} />
+      <span className="mt-2 text-[13px] leading-5 text-fg-muted">
+        <span className="font-medium text-foreground">Choose a file</span> or drop it here
+      </span>
+      <span className="text-[12.5px] leading-[17px] text-fg-subtle">PNG, JPEG, WebP or PDF, up to 10 MB</span>
+    </button>
+  )
+}
+
+/** The chosen document, before it's sent. */
+function PickedFile({ file, locked, onReplace, onRemove }: { file: File; locked: boolean; onReplace: () => void; onRemove: () => void }) {
+  const Icon = file.type.startsWith('image/') ? IconImage : IconFileText
+  return (
+    <div className="flex min-w-0 items-center gap-3 rounded-[10px] py-2.5 pr-2 pl-2.5 shadow-[inset_0_0_0_var(--hairline)_var(--border)]">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-wash text-fg-muted">
+        <Icon className="size-[18px]" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13px] leading-[18px] font-medium">{file.name}</p>
+        <p className="text-[12px] leading-4 text-fg-subtle">{formatBytes(file.size)}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button variant="ghost" size="sm" disabled={locked} onClick={onReplace}>
+          Replace
+        </Button>
+        <IconButton label="Remove file" disabled={locked} onClick={onRemove}>
+          <IconClose />
+        </IconButton>
+      </div>
+    </div>
   )
 }

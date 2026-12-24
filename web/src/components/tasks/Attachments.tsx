@@ -5,6 +5,7 @@ import api from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { cx } from '@/components/ui/cx'
 import ImageViewer from '@/components/ui/ImageViewer'
+import { formatBytes } from '@/lib/formatBytes'
 
 /** What a prompt can carry: the server's limits. */
 const MAX_ATTACHMENTS = 10
@@ -37,9 +38,6 @@ export interface AttachmentPayload {
 }
 
 const isImage = (mime: string) => mime.startsWith('image/')
-
-const formatBytes = (bytes: number) =>
-  bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
 const toBase64 = (file: File) =>
   new Promise<string>((resolve, reject) => {
