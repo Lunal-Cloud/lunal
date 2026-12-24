@@ -26,7 +26,8 @@ interface Process {
 interface FakeOptions {
   /** Delays each POST /process in turn, to land holds out of order. */
   delays?: number[]
-  listFails?: boolean
+  /** Fails the nth GET /process (1-based), e.g. the numbering or cleanup list. */
+  listFails?: (attempt: number) => boolean
   /** Fails killing a hold, to exercise a real kill failure. */
   killFails?: (name: string) => boolean
   /** Ends a hold right before its kill, so Blaxel answers 404. */
@@ -39,10 +40,11 @@ interface FakeOptions {
  * end on a timer, like `sleep` counting machine uptime, so moving the server's
  * clock back cannot bring a finished hold back.
  */
-const fakeSandbox = ({ delays = [], listFails = false, killFails, finishBeforeKill }: FakeOptions = {}) => {
+const fakeSandbox = ({ delays = [], listFails, killFails, finishBeforeKill }: FakeOptions = {}) => {
   const processes: Process[] = []
   const posts: HoldRequest[] = []
   const events: string[] = []
+  let listAttempt = 0
 
   const running = (process: Process) => !process.killed && !process.ended
   const finish = (process: Process) => {
@@ -84,7 +86,7 @@ const fakeSandbox = ({ delays = [], listFails = false, killFails, finishBeforeKi
       return Response.json({})
     }
     if (init.method === 'GET' && url.pathname === '/process') {
-      if (listFails) return Response.json({ error: 'no' }, { status: 500 })
+      if (listFails?.(++listAttempt)) return Response.json({ error: 'no' }, { status: 500 })
       return Response.json(
         processes.map((process) => ({
           name: process.name,
@@ -109,6 +111,9 @@ const fakeSandbox = ({ delays = [], listFails = false, killFails, finishBeforeKi
     holds: () => processes.filter((process) => HOLD_NAME.test(process.name)),
     add: (name: string) =>
       processes.push({ name, command: 'agent', keepAlive: false, endsAt: Infinity, ended: false, killed: false, waiters: [] }),
+    /** A finished hold left in Blaxel's process list by an earlier server. */
+    addFinished: (name: string) =>
+      processes.push({ name, command: 'sleep 1', keepAlive: true, endsAt: Date.now(), ended: true, killed: false, waiters: [] }),
     isRunning: (name: string) => processes.some((process) => process.name === name && running(process)),
     /** How long it stays up from now. */
     awakeFor: () =>
@@ -217,10 +222,22 @@ describe('Blaxel keepAwake', () => {
   })
 
   test('still keeps it up when the older holds cannot be read', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const sandbox = fakeSandbox({ listFails: true })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const sandbox = fakeSandbox({ listFails: (attempt) => attempt === 2 })
     await keepAwake(5 * MINUTE)
+    expect(warn).toHaveBeenCalledWith('[blaxel] older holds', 'box', 'no')
     expect(sandbox.awakeFor()).toBe(5 * MINUTE)
+  })
+
+  test('a failed numbering list does not start a hold that the cleanup list would kill', async () => {
+    const sandbox = fakeSandbox({ listFails: (attempt) => attempt === 1 })
+    sandbox.addFinished('lunal-awake-100-deadbeef')
+    await expect(keepAwake(2 * MINUTE)).rejects.toThrow('no')
+    expect(sandbox.posts).toHaveLength(0)
+    expect(sandbox.events).toEqual([])
+    // The next call numbers above the finished hold and keeps the sandbox up.
+    await keepAwake(2 * MINUTE)
+    expect(sandbox.awakeFor()).toBe(2 * MINUTE)
   })
 
   test('a hold that finishes between the list and the kill does not warn', async () => {

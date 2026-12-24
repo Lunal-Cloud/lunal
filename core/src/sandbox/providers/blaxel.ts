@@ -141,16 +141,16 @@ const holdOrder = new Map<string, Promise<number>>()
  * Numbers a hold from Blaxel's process list, finished holds included, so a
  * server whose clock is behind older holds still gets a higher number instead
  * of killing its own. The chain keeps overlapping calls on this server in the
- * order they were made, however their requests land. The name's suffix keeps
- * two servers that list at the same time from colliding.
+ * order they were made, however their requests land. If two servers list at
+ * the same instant they get equal numbers with different suffixes; neither
+ * kills the other until the next call clears both. A failed list rejects
+ * rather than falling back to a low number that a later list would kill.
  */
 const assignHold = (credentials: Credentials, externalId: string): Promise<{ run: Run; hold: number; name: string }> => {
   const assignment = (holdOrder.get(externalId)?.catch(() => 0) ?? Promise.resolve(0)).then(async (previous) => {
     const run = await sandboxApi(credentials, externalId)
-    const newest = await run<BlaxelProcess[]>('GET', '/process')
-      .then(newestHold)
-      .catch(() => 0)
-    const hold = Math.max(newest + 1, previous + 1)
+    const processes = await run<BlaxelProcess[]>('GET', '/process')
+    const hold = Math.max(newestHold(processes) + 1, previous + 1)
     return { run, hold, name: `lunal-awake-${hold}-${randomUUID().slice(0, 8)}` }
   })
   holdOrder.set(
@@ -283,8 +283,9 @@ export const blaxelProvider: SandboxProvider = {
           waitForCompletion: false,
         },
       })
-      // Only once the new one runs, so there's no gap. Of overlapping calls, the last to get here
-      // sees every hold, ended ones too, and leaves the newest. A failure here only leaves the
+      // Only once the new one runs, so there's no gap. Of overlapping calls, whichever lists here
+      // last sees every hold, ended ones too, and kills all running holds below the newest number,
+      // including its own if a higher one landed in between. A failure here only leaves the
       // sandbox up until the older hold ends, or the next call clears it.
       try {
         const processes = await run<BlaxelProcess[]>('GET', '/process')
