@@ -12,11 +12,26 @@ const MAX_SOCKETS = 50
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 /** Body pieces sent to core at most this big. */
 const CHUNK_BYTES = 256 * 1024
+/** Pause reading local HTTP response bodies while the daemon WS has this much queued. */
+const BACKPRESSURE_BYTES = 2 * 1024 * 1024
 /** Headers a proxy shouldn't pass on. */
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'host'])
 
 const streams = new Map<string, AbortController>()
 const sockets = new Map<string, WebSocket>()
+/** Last localhost address that accepted a connection on each port, avoiding repeated failed ::1/127.0.0.1 probes. */
+const hostByPort = new Map<number, string>()
+
+const hostsFor = (port: number) => {
+  const preferred = hostByPort.get(port)
+  return preferred ? [preferred, ...HOSTS.filter((h) => h !== preferred)] : HOSTS
+}
+
+const waitForBackpressure = async (rpc: Rpc, signal: AbortSignal) => {
+  while (!signal.aborted && rpc.linked && rpc.bufferedAmount > BACKPRESSURE_BYTES) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
 
 const headerList = (params: Record<string, unknown>) => {
   const raw = params.headers
@@ -46,11 +61,14 @@ const refused = (error: unknown) =>
   )
 
 const fetchLocal = async (port: number, path: string, init: RequestInit) => {
-  for (const host of HOSTS) {
+  for (const host of hostsFor(port)) {
     try {
       // decompress: false passes compressed bodies through as they are (Bun).
-      return await fetch(`http://${host}:${port}${path}`, { ...init, redirect: 'manual', decompress: false } as RequestInit)
+      const response = await fetch(`http://${host}:${port}${path}`, { ...init, redirect: 'manual', decompress: false } as RequestInit)
+      hostByPort.set(port, host)
+      return response
     } catch (error) {
+      if (hostByPort.get(port) === host) hostByPort.delete(port)
       if ((init.signal as AbortSignal | undefined)?.aborted || !refused(error)) throw error
     }
   }
@@ -91,7 +109,9 @@ export const registerPorts = (rpc: Rpc) => {
           for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
             if (abort.signal.aborted) break
             for (let at = 0; at < chunk.length; at += CHUNK_BYTES) {
-              rpc.emit('http.data', { id, data: Buffer.from(chunk.subarray(at, at + CHUNK_BYTES)).toString('base64') })
+              await waitForBackpressure(rpc, abort.signal)
+              if (abort.signal.aborted) break
+              rpc.emitHttpData(id, chunk.subarray(at, at + CHUNK_BYTES))
             }
           }
         }
@@ -139,12 +159,13 @@ export const registerPorts = (rpc: Rpc) => {
         socket.onerror = () => reject(new MethodError('refused', `Couldn't open a WebSocket on port ${port}.`))
       })
     let socket: WebSocket | null = null
-    for (const host of HOSTS) {
+    for (const host of hostsFor(port)) {
       try {
         socket = await open(host)
+        hostByPort.set(port, host)
         break
       } catch {
-        // The next host.
+        if (hostByPort.get(port) === host) hostByPort.delete(port)
       }
     }
     if (!socket) throw new MethodError('refused', `Couldn't open a WebSocket on port ${port}.`)
@@ -152,8 +173,8 @@ export const registerPorts = (rpc: Rpc) => {
     sockets.set(id, socket)
     socket.onmessage = (event) => {
       const binary = typeof event.data !== 'string'
-      const data = binary ? Buffer.from(event.data as ArrayBuffer) : Buffer.from(event.data as string, 'utf8')
-      rpc.emit('ws.message', { id, data: data.toString('base64'), binary })
+      const data = binary ? new Uint8Array(event.data as ArrayBuffer) : Buffer.from(event.data as string, 'utf8')
+      rpc.emitWsMessage(id, data, binary)
     }
     socket.onclose = (event) => {
       if (sockets.get(id) !== socket) return
@@ -161,6 +182,13 @@ export const registerPorts = (rpc: Rpc) => {
       rpc.emit('ws.close', { id, code: event.code, reason: event.reason })
     }
     return { protocol: socket.protocol }
+  })
+
+  rpc.onWsBinary((id, data, binary) => {
+    const socket = sockets.get(id)
+    if (!socket || socket.readyState !== WebSocket.OPEN) return
+    if (binary) socket.send(new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength))
+    else socket.send(Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('utf8'))
   })
 
   rpc.onNotify('ws.send', (raw) => {

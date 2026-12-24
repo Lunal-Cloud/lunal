@@ -331,6 +331,8 @@ export interface HelloMessage {
   version: string
   /** The port it serves terminals on for browsers to connect to straight (DAEMON_TERMINAL_PORT). Older daemons leave it out. */
   terminalPort?: number
+  /** Daemon takes preview WebSocket messages (`ws.send`) as binary frames (see encodeWsMessage). Older daemons leave it out. */
+  binaryPreview?: boolean
 }
 
 export interface PingMessage {
@@ -359,6 +361,8 @@ export interface WelcomeMessage {
   heartbeatMs: number
   /** Core takes terminal output as binary frames (see encodeTerminalData). Older cores leave it out. */
   binaryTerminal?: boolean
+  /** Core takes preview HTTP response chunks and WebSocket frames as binary frames (see encodeHttpData / encodeWsMessage). */
+  binaryPreview?: boolean
   /** Core starts the desktop when an agent asks (`desktop.start`). Older cores leave it out. */
   desktopStart?: boolean
   /** Core gives an agent links to its sandbox's ports (`preview.link`). Older cores leave it out. */
@@ -420,6 +424,7 @@ export const parseDaemonMessage = (raw: string): DaemonMessage | null => {
             protocol: message.protocol,
             version: message.version,
             ...(isNumber(message.terminalPort) && { terminalPort: message.terminalPort }),
+            ...(message.binaryPreview === true && { binaryPreview: true }),
           }
         : null
     case 'ping':
@@ -449,6 +454,7 @@ export const parseCoreMessage = (raw: string): CoreMessage | null => {
             sandboxId: message.sandboxId,
             heartbeatMs: message.heartbeatMs,
             binaryTerminal: message.binaryTerminal === true,
+            binaryPreview: message.binaryPreview === true,
             desktopStart: message.desktopStart === true,
             previewLinks: message.previewLinks === true,
           }
@@ -466,29 +472,83 @@ export const parseCoreMessage = (raw: string): CoreMessage | null => {
   }
 }
 
-// Terminal output, the busiest stream, as binary frames: no base64, no JSON.
+// Busiest streams (terminal output, preview HTTP bodies, and preview/desktop
+// WebSocket frames) as raw binary frames: no base64, no JSON.
 
 /** A binary frame's first byte: what it carries. */
 const TERMINAL_DATA_FRAME = 1
+const HTTP_DATA_FRAME = 2
+const WS_MESSAGE_FRAME = 3
 
-/** Terminal output as a binary frame: the kind, the terminal id's length and id (ASCII), then the bytes. */
-export const encodeTerminalData = (id: string, data: Uint8Array): Uint8Array<ArrayBuffer> => {
+const encodeIdFrame = (kind: number, id: string, data: Uint8Array): Uint8Array<ArrayBuffer> => {
   const frame = new Uint8Array(2 + id.length + data.length)
-  frame[0] = TERMINAL_DATA_FRAME
+  frame[0] = kind
   frame[1] = id.length
   for (let index = 0; index < id.length; index++) frame[2 + index] = id.charCodeAt(index) & 0x7f
   frame.set(data, 2 + id.length)
   return frame
 }
 
-/** A binary frame from the daemon, or null if it isn't one we know. */
-export const decodeTerminalData = (frame: Uint8Array): { id: string; data: Uint8Array } | null => {
-  if (frame.length < 2 || frame[0] !== TERMINAL_DATA_FRAME) return null
-  const length = frame[1]!
-  if (!length || length > 64 || frame.length < 2 + length) return null
+const decodeId = (frame: Uint8Array, offset: number, length: number) => {
   let id = ''
-  for (let index = 0; index < length; index++) id += String.fromCharCode(frame[2 + index]!)
-  return { id, data: frame.subarray(2 + length) }
+  for (let index = 0; index < length; index++) id += String.fromCharCode(frame[offset + index]!)
+  return id
+}
+
+/** Terminal output as a binary frame: the kind, the terminal id's length and id (ASCII), then the bytes. */
+export const encodeTerminalData = (id: string, data: Uint8Array): Uint8Array<ArrayBuffer> => encodeIdFrame(TERMINAL_DATA_FRAME, id, data)
+
+/** An HTTP preview response body chunk as a binary frame: kind, stream id length & ASCII id, then raw bytes. */
+export const encodeHttpData = (id: string, data: Uint8Array): Uint8Array<ArrayBuffer> => encodeIdFrame(HTTP_DATA_FRAME, id, data)
+
+/** A preview/desktop WebSocket message as a binary frame: kind, flags (bit 0 = binary), socket id length & ASCII id, then raw bytes. */
+export const encodeWsMessage = (id: string, data: Uint8Array, binary: boolean): Uint8Array<ArrayBuffer> => {
+  const frame = new Uint8Array(3 + id.length + data.length)
+  frame[0] = WS_MESSAGE_FRAME
+  frame[1] = binary ? 1 : 0
+  frame[2] = id.length
+  for (let index = 0; index < id.length; index++) frame[3 + index] = id.charCodeAt(index) & 0x7f
+  frame.set(data, 3 + id.length)
+  return frame
+}
+
+export type DecodedDaemonFrame =
+  | { kind: 'terminal.data'; id: string; data: Uint8Array }
+  | { kind: 'http.data'; id: string; data: Uint8Array }
+  | { kind: 'ws.message'; id: string; data: Uint8Array; binary: boolean }
+
+/** Decodes any binary frame sent over the daemon WebSocket, or null if unrecognized. */
+export const decodeDaemonFrame = (frame: Uint8Array): DecodedDaemonFrame | null => {
+  if (frame.length < 2) return null
+  const kind = frame[0]
+  if (kind === TERMINAL_DATA_FRAME || kind === HTTP_DATA_FRAME) {
+    const length = frame[1]!
+    if (!length || length > 64 || frame.length < 2 + length) return null
+    return {
+      kind: kind === TERMINAL_DATA_FRAME ? 'terminal.data' : 'http.data',
+      id: decodeId(frame, 2, length),
+      data: frame.subarray(2 + length),
+    }
+  }
+  if (kind === WS_MESSAGE_FRAME) {
+    if (frame.length < 3) return null
+    const binary = (frame[1]! & 1) === 1
+    const length = frame[2]!
+    if (!length || length > 64 || frame.length < 3 + length) return null
+    return {
+      kind: 'ws.message',
+      id: decodeId(frame, 3, length),
+      data: frame.subarray(3 + length),
+      binary,
+    }
+  }
+  return null
+}
+
+/** A terminal binary frame from the daemon, or null if it isn't one. */
+export const decodeTerminalData = (frame: Uint8Array): { id: string; data: Uint8Array } | null => {
+  const decoded = decodeDaemonFrame(frame)
+  return decoded?.kind === 'terminal.data' ? { id: decoded.id, data: decoded.data } : null
 }
 
 /*
