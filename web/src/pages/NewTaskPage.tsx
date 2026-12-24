@@ -348,6 +348,7 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
               minRows={3}
               attachments={attachments}
               placeholder="Describe a change, a bug to fix, or a question about the code…"
+              phonePlaceholder="Describe a change or ask a question…"
               commands={chosenKey?.commands?.length ? chosenKey.commands : agent?.commands}
               modelPicker={{
                 agent,
@@ -379,8 +380,8 @@ export default function NewTaskPage({ backdrop = false }: { backdrop?: boolean }
                     icon={provider && <SandboxLogo provider={provider.id} className="size-3.5 shrink-0" />}
                     summary={
                       <>
-                        <span className="truncate">{provider?.name ?? 'Sandbox'}</span>
-                        {/* Phones: just the provider, so the box's chips fit on one line. */}
+                        {/* Phones: just the provider's logo, so the box's chips fit on one line (screen readers still get its name). */}
+                        <span className={cx('truncate', provider && 'max-sm:sr-only')}>{provider?.name ?? 'Sandbox'}</span>
                         {sizeLabel && <span className="hidden text-fg-subtle sm:inline">{sizeLabel}</span>}
                       </>
                     }

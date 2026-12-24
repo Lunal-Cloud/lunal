@@ -29,6 +29,7 @@ export default function Composer({
   onChange,
   onSubmit,
   placeholder,
+  phonePlaceholder = placeholder,
   disabled,
   pending,
   onStop,
@@ -47,6 +48,8 @@ export default function Composer({
   onChange: (value: string) => void
   onSubmit: () => void
   placeholder: string
+  /** On a phone: short enough for one line. */
+  phonePlaceholder?: string
   disabled?: boolean
   pending?: boolean
   /** Given while the agent works: the send button is Stop while the box is empty (typed text is sent, to steer it). */
@@ -143,7 +146,7 @@ export default function Composer({
   // Says what / and @ do, once they do something. Not on a phone: it wouldn't fit on the line.
   const phone = useMediaQuery(PHONE)
   const offers = [offered.length ? '/ for commands' : '', loadFiles ? '@ for files' : ''].filter(Boolean)
-  const shownPlaceholder = !disabled && offers.length && !phone ? `${placeholder} Type ${offers.join(', ')}` : placeholder
+  const shownPlaceholder = phone ? phonePlaceholder : !disabled && offers.length ? `${placeholder} Type ${offers.join(', ')}` : placeholder
 
   const syncCaret = () => setCaret(ref.current?.selectionStart ?? 0)
 

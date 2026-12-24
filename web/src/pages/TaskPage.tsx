@@ -769,6 +769,7 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
                         // A tab still being made can't take messages yet. While the agent works, what's sent steers it.
                         disabled={isPendingChat(chat?.id)}
                         placeholder={running ? 'The agent is working. Send a message to steer it…' : 'Ask for a follow-up…'}
+                        phonePlaceholder={running ? 'Send a message to steer it…' : undefined}
                         commands={commandsOf(harness)}
                         modelPicker={{
                           agent: agentInfo,
