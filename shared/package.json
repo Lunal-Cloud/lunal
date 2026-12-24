@@ -1,7 +1,7 @@
 {
   "name": "@lunal/shared",
   "private": true,
-  "version": "0.1.0-beta.33",
+  "version": "0.1.0-beta.34",
   "description": "Types and constants shared by core, the daemon and the web app",
   "type": "module",
   "exports": {

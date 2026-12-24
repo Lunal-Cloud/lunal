@@ -6,6 +6,15 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
 
+## web 0.1.0-beta.34 - 2026-12-25
+
+- Windows sandboxes on Instabox work: they start, and Claude Code runs in them.
+- The Desktop view shows a Windows or Mac sandbox's own screen, to watch and use. Windows starts with a plain background and no effects, so it lags less.
+- Lunal is easier to use on a phone: every settings page fits, with shorter text, full-width fields and bigger buttons, and the new task page fills the screen.
+- Settings → Plan is tidier, and the student form is easier to fill in.
+- Signing out, or deleting your account, takes you to the website.
+- Blaxel sandboxes stay awake for as long as they were last asked to.
+
 ## web 0.1.0-beta.33 - 2026-12-24
 
 - Students have their own page at lunal.cloud/students. Its button takes you through sign-in and on to verifying.
