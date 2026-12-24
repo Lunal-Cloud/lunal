@@ -49,6 +49,8 @@ case "$(uname -m)" in
   *) echo "Lunal's daemon doesn't run on $(uname -m) machines." >&2; exit 126 ;;
 esac
 TARGET="$PLATFORM-$ARCH"
+# Instabox's Windows turns off Git Bash's path conversion, which curl.exe (/c/Users/…) and tasklist (//FI) below rely on.
+[ "$PLATFORM" = windows ] && unset MSYS2_ARG_CONV_EXCL MSYS_NO_PATHCONV
 case "$TARGET" in
   linux-x64) WANT="$LUNAL_SHA_LINUX_X64"; WANT_MUSL="$LUNAL_SHA_LINUX_X64_MUSL" ;;
   linux-arm64) WANT="$LUNAL_SHA_LINUX_ARM64"; WANT_MUSL="$LUNAL_SHA_LINUX_ARM64_MUSL" ;;
@@ -81,6 +83,8 @@ if [ -n "$WANT" ] && [ -n "$LUNAL_DOWNLOAD" ]; then
     # One try: a fresh link, then the file. curl's own --retry skips TLS and connection
     # errors, so a blip (an "unexpected eof" in the handshake) is retried here instead.
     fetch_daemon() {
+      # On Windows a folder by this name can be left behind, which curl can't write over.
+      rm -rf "$TMP"
       if command -v curl >/dev/null 2>&1; then
         # The header goes in on stdin (printf is built in): on curl's command line, anything in the sandbox could list it.
         LINK="$(printf 'Authorization: Bearer %s\\n' "$LUNAL_TOKEN" | curl -fsS --connect-timeout 15 -H @- "$LUNAL_DOWNLOAD/$TARGET")" &&
