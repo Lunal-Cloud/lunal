@@ -5,7 +5,7 @@ import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import { Loading } from '@/components/ui/Spinner'
 import { IconCheck } from '@/icons'
-import { formatPrice, useBilling, usePortal } from '@/hooks/useBilling'
+import { useBilling, usePortal } from '@/hooks/useBilling'
 import { apiErrorMessage } from '@/lib/apiError'
 import { toast } from '@/lib/toast'
 
@@ -75,18 +75,12 @@ export default function PlanSettings() {
           </div>
         </SettingsSection>
       ) : (
-        // Side by side where there's room, so students see theirs without scrolling.
-        <div className="grid items-start gap-x-6 lg:grid-cols-2 lg:[&>section]:mt-8">
-          <SettingsSection
-            title="No plan yet"
-            description={`Set everything up for free. Starting tasks needs the Self-host plan${
-              formatPrice(data.price) ? `, ${formatPrice(data.price)} once` : ''
-            }.`}
-          >
-            <SelfHostPlan className="max-w-sm" />
+        <>
+          <SettingsSection title="No plan yet" description="Set everything up for free. Starting tasks needs the Self-host plan.">
+            <SelfHostPlan wide />
           </SettingsSection>
           <StudentPlan />
-        </div>
+        </>
       )}
       {/* A free year about to end can be renewed. */}
       {data?.enabled && data.licensed && <StudentPlan />}

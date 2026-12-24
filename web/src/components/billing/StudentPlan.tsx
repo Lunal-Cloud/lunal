@@ -60,17 +60,22 @@ export default function StudentPlan() {
           </SettingRow>
         </div>
       ) : (
-        <div className={cx(cardClass, 'max-w-sm p-4')}>
-          <Refusal latest={data.latest} />
-          {document ? <DocumentForm uploadsEnabled={data.uploadsEnabled} /> : <EmailForm />}
+        <div className={cx(cardClass, 'divide-y divide-border')}>
+          <div className="p-4">
+            <Refusal latest={data.latest} />
+            {document ? <DocumentForm uploadsEnabled={data.uploadsEnabled} /> : <EmailForm />}
+          </div>
           {data.emailAllowed && data.uploadsEnabled && (
-            <button
-              type="button"
-              onClick={() => setByDocument(!document)}
-              className="mt-3 text-[13px] text-fg-muted underline-offset-2 hover:text-foreground hover:underline"
-            >
-              {document ? 'Use a school email instead' : 'No school email? Upload your student ID'}
-            </button>
+            <p className="px-4 py-3 text-[13px] leading-5 text-fg-muted">
+              {document ? 'Have a school email? ' : 'No school email? '}
+              <button
+                type="button"
+                onClick={() => setByDocument(!document)}
+                className="font-medium text-foreground underline-offset-2 hover:underline"
+              >
+                {document ? 'Use it instead' : 'Upload your student ID'}
+              </button>
+            </p>
           )}
         </div>
       )}
@@ -88,6 +93,10 @@ function Refusal({ latest }: { latest: Student['latest'] }) {
   )
 }
 
+/** The input with its buttons beside it; they go under it on a phone. */
+const controlRow = 'flex flex-wrap items-center gap-2'
+const controlInput = 'min-w-48 flex-1'
+
 function EmailForm() {
   const { send, verify } = useSchoolEmail()
   const [email, setEmail] = useState('')
@@ -103,56 +112,58 @@ function EmailForm() {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form onSubmit={submit}>
       {sent ? (
         <Field label="Code" htmlFor="student-code" hint={`We sent a 6-digit code to ${email.trim()}.`} error={error}>
-          <input
-            id="student-code"
-            key="code"
-            autoFocus
-            required
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            value={code}
-            onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
-            className={fieldClass()}
-          />
+          <div className={controlRow}>
+            <input
+              id="student-code"
+              key="code"
+              autoFocus
+              required
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={code}
+              onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
+              className={fieldClass('md', controlInput)}
+            />
+            <Button type="submit" variant="primary" loading={verify.isPending}>
+              Verify
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={verify.isPending}
+              onClick={() => {
+                setSent(false)
+                setCode('')
+                verify.reset()
+              }}
+            >
+              Change email
+            </Button>
+          </div>
         </Field>
       ) : (
         <Field label="School email" htmlFor="student-email" hint="It’s added to your Lunal account." error={error}>
-          <input
-            id="student-email"
-            key="email"
-            type="email"
-            required
-            autoComplete="email"
-            placeholder="you@university.edu"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            className={fieldClass()}
-          />
+          <div className={controlRow}>
+            <input
+              id="student-email"
+              key="email"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="you@university.edu"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              className={fieldClass('md', controlInput)}
+            />
+            <Button type="submit" variant="primary" loading={send.isPending}>
+              Send code
+            </Button>
+          </div>
         </Field>
       )}
-      <div className="flex gap-2">
-        <Button type="submit" variant="primary" size="sm" loading={send.isPending || verify.isPending}>
-          {sent ? 'Verify' : 'Send code'}
-        </Button>
-        {sent && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={verify.isPending}
-            onClick={() => {
-              setSent(false)
-              setCode('')
-              verify.reset()
-            }}
-          >
-            Change email
-          </Button>
-        )}
-      </div>
     </form>
   )
 }

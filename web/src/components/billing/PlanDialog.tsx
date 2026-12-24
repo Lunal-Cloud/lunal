@@ -38,44 +38,54 @@ function PlanCard({
   description,
   children,
   action,
+  wide = false,
   className,
 }: {
   name: string
   badge?: ReactNode
   featured?: boolean
-  price: ReactNode
+  /** Left out while it isn't known. */
+  price?: ReactNode
   description: ReactNode
   children: ReactNode
   action: ReactNode
+  /** From 640px, what it gives goes beside the price instead of under it. */
+  wide?: boolean
   className?: string
 }) {
   return (
     <div
       className={cx(
-        'flex flex-col rounded-xl p-5',
+        'flex flex-col gap-5 rounded-xl p-5',
+        wide && 'sm:flex-row sm:gap-6 sm:p-6',
         featured
           ? 'bg-brand/5 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--brand)_40%,transparent)]'
           : 'bg-wash shadow-[inset_0_0_0_var(--hairline)_var(--border)]',
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="flex items-center gap-1.5 text-[15px] font-semibold tracking-[-0.01em]">
-          {featured && <IconCrown className="size-4 text-brand" />}
-          {name}
-        </h3>
-        {badge}
+      {/* `contents` in one column, so the button can come after the perks. */}
+      <div className={cx('contents', wide && 'sm:flex sm:flex-1 sm:flex-col')}>
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-1.5 text-[15px] font-semibold tracking-[-0.01em]">
+              {featured && <IconCrown className="size-4 text-brand" />}
+              {name}
+            </h3>
+            {badge}
+          </div>
+          {price && <div className={cx('mt-2 flex flex-wrap items-baseline gap-x-1.5', wide && 'sm:mt-4')}>{price}</div>}
+          <p className="mt-2 text-[13px] leading-5 text-fg-muted">{description}</p>
+        </div>
+        <div className={cx('order-last mt-auto pt-1', wide && 'sm:order-none')}>{action}</div>
       </div>
-      <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5">{price}</div>
-      <p className="mt-2 text-[13px] leading-5 text-fg-muted">{description}</p>
-      <ul className="mt-5 mb-6 space-y-2.5">{children}</ul>
-      <div className="mt-auto">{action}</div>
+      <ul className={cx('space-y-2.5', wide && 'sm:flex-1 sm:border-l sm:border-brand/15 sm:pl-6')}>{children}</ul>
     </div>
   )
 }
 
 /** The Self-host plan's card: its price (and the crossed-out one), what it gives, and checkout. */
-export function SelfHostPlan({ className }: { className?: string }) {
+export function SelfHostPlan({ wide, className }: { wide?: boolean; className?: string }) {
   const billing = useBilling()
   const checkout = useCheckout()
   const current = billing.data?.price ?? null
@@ -92,6 +102,7 @@ export function SelfHostPlan({ className }: { className?: string }) {
     <PlanCard
       featured
       name="Self-host"
+      wide={wide}
       className={className}
       badge={
         <span className="rounded-full bg-brand/15 px-2.5 py-0.5 text-[12px] font-medium text-brand">
@@ -99,20 +110,22 @@ export function SelfHostPlan({ className }: { className?: string }) {
         </span>
       }
       price={
-        <>
-          {original > 0 && (
-            <span className="text-[15px] text-fg-subtle line-through">
-              {formatPrice({ amount: original, currency: current!.currency })}
-            </span>
-          )}
-          <span className="text-[26px] font-semibold tracking-[-0.02em]">{formatPrice(current) ?? '—'}</span>
-          <span className="text-[13px] text-fg-subtle">once</span>
-          {off > 0 && (
-            <span className="ml-1 self-center rounded-full bg-success-soft px-2 py-0.5 text-[12px] font-semibold text-success">
-              {off}% off
-            </span>
-          )}
-        </>
+        current && (
+          <>
+            {original > 0 && (
+              <span className="text-[15px] text-fg-subtle line-through">
+                {formatPrice({ amount: original, currency: current.currency })}
+              </span>
+            )}
+            <span className="text-[26px] font-semibold tracking-[-0.02em]">{formatPrice(current)}</span>
+            <span className="text-[13px] text-fg-subtle">once</span>
+            {off > 0 && (
+              <span className="ml-1 self-center rounded-full bg-success-soft px-2 py-0.5 text-[12px] font-semibold text-success">
+                {off}% off
+              </span>
+            )}
+          </>
+        )
       }
       description={
         licensed ? (
