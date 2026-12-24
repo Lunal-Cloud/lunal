@@ -1,3 +1,5 @@
+import { DAEMON_PATH, DAEMON_SOCKET_PATH } from '@lunal/shared'
+import { holdBack } from './hold-back.ts'
 import * as p from './params.ts'
 import { MethodError, type Rpc } from './rpc.ts'
 
@@ -17,6 +19,9 @@ const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'tra
 
 const streams = new Map<string, AbortController>()
 const sockets = new Map<string, WebSocket>()
+/** Sockets with a connection to core of their own: they live and end with it, not with the link. */
+let linkedSockets = 0
+const LINK_TIMEOUT_MS = 5000
 
 const headerList = (params: Record<string, unknown>) => {
   const raw = params.headers
@@ -57,7 +62,51 @@ const fetchLocal = async (port: number, path: string, init: RequestInit) => {
   throw new MethodError('refused', `Nothing is listening on port ${port}.`)
 }
 
-export const registerPorts = (rpc: Rpc) => {
+/** A connection to core for one socket, or null when it can't be had: its messages go over the link then. */
+const openLink = (coreUrl: string, token: string) =>
+  new Promise<WebSocket | null>((resolve) => {
+    const url = new URL(coreUrl)
+    url.pathname = url.pathname.slice(0, -DAEMON_PATH.length) + DAEMON_SOCKET_PATH
+    const link = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[])
+    link.binaryType = 'arraybuffer'
+    const timer = setTimeout(() => {
+      link.close()
+      resolve(null)
+    }, LINK_TIMEOUT_MS)
+    const settle = (result: WebSocket | null) => {
+      clearTimeout(timer)
+      resolve(result)
+    }
+    link.onopen = () => settle(link)
+    link.onerror = () => settle(null)
+    link.onclose = () => settle(null)
+  })
+
+/** Joins a socket in the sandbox to its connection to core: each message as it is, and one's end is the other's. */
+const join = (socket: WebSocket, link: WebSocket, early: (string | ArrayBuffer)[]) => {
+  linkedSockets++
+  const sent = holdBack(socket, () => (link.readyState === WebSocket.OPEN ? link.bufferedAmount : 0))
+  const send = (data: string | ArrayBuffer) => {
+    if (link.readyState !== WebSocket.OPEN) return
+    link.send(data)
+    sent()
+  }
+  for (const data of early.splice(0)) send(data)
+  socket.onmessage = (event) => send(event.data as string | ArrayBuffer)
+  link.onmessage = (event) => socket.readyState === WebSocket.OPEN && socket.send(event.data as string | ArrayBuffer)
+  link.onclose = () => socket.close()
+  socket.onclose = (event) => {
+    linkedSockets--
+    link.close(closeCode(event.code), event.reason)
+  }
+  if (link.readyState !== WebSocket.OPEN) socket.close()
+}
+
+/** A close code as one that can be sent. */
+const closeCode = (code: unknown) =>
+  typeof code === 'number' && code >= 1000 && code < 5000 && ![1005, 1006, 1015].includes(code) ? code : 1000
+
+export const registerPorts = (rpc: Rpc, coreUrl: string) => {
   rpc.on('http.request', async (raw) => {
     const params = p.object(raw)
     const id = p.string(params, 'id', 64)
@@ -128,13 +177,18 @@ export const registerPorts = (rpc: Rpc) => {
       ? params.protocols.filter((item): item is string => typeof item === 'string').slice(0, 10)
       : []
     if (sockets.has(id)) throw new MethodError('exists', 'A socket with that id is already open.')
-    if (sockets.size >= MAX_SOCKETS) throw new MethodError('too_many', 'Too many sockets at once.')
+    if (sockets.size + linkedSockets >= MAX_SOCKETS) throw new MethodError('too_many', 'Too many sockets at once.')
+
+    const token = p.optionalString(params, 'link', 256)
+    const linking = token ? openLink(coreUrl, token) : null
+    const early: (string | ArrayBuffer)[] = []
 
     const open = (host: string) =>
       new Promise<WebSocket>((resolve, reject) => {
         // Bun's WebSocket takes headers (the page's cookies, origin).
         const socket = new WebSocket(`ws://${host}:${port}${path}`, { headers, protocols } as unknown as string[])
         socket.binaryType = 'arraybuffer'
+        socket.onmessage = (event) => early.push(event.data as string | ArrayBuffer)
         socket.onopen = () => resolve(socket)
         socket.onerror = () => reject(new MethodError('refused', `Couldn't open a WebSocket on port ${port}.`))
       })
@@ -147,13 +201,24 @@ export const registerPorts = (rpc: Rpc) => {
         // The next host.
       }
     }
-    if (!socket) throw new MethodError('refused', `Couldn't open a WebSocket on port ${port}.`)
+    if (!socket) {
+      void linking?.then((link) => link?.close())
+      throw new MethodError('refused', `Couldn't open a WebSocket on port ${port}.`)
+    }
+
+    const link = await linking
+    if (link) {
+      join(socket, link, early)
+      return { protocol: socket.protocol, linked: true }
+    }
 
     sockets.set(id, socket)
-    socket.onmessage = (event) => {
-      const binary = typeof event.data !== 'string'
-      rpc.emitSocketData(id, binary ? new Uint8Array(event.data as ArrayBuffer) : Buffer.from(event.data as string, 'utf8'), binary)
+    const pass = (data: string | ArrayBuffer) => {
+      const binary = typeof data !== 'string'
+      rpc.emitSocketData(id, binary ? new Uint8Array(data) : Buffer.from(data, 'utf8'), binary)
     }
+    for (const data of early.splice(0)) pass(data)
+    socket.onmessage = (event) => pass(event.data as string | ArrayBuffer)
     socket.onclose = (event) => {
       if (sockets.get(id) !== socket) return
       sockets.delete(id)
@@ -175,11 +240,7 @@ export const registerPorts = (rpc: Rpc) => {
     const id = p.string(params, 'id', 64)
     const socket = sockets.get(id)
     sockets.delete(id)
-    const code =
-      typeof params.code === 'number' && params.code >= 1000 && params.code < 5000 && params.code !== 1005 && params.code !== 1006
-        ? params.code
-        : 1000
-    socket?.close(code, typeof params.reason === 'string' ? params.reason.slice(0, 120) : undefined)
+    socket?.close(closeCode(params.code), typeof params.reason === 'string' ? params.reason.slice(0, 120) : undefined)
   })
 
   rpc.onDisconnect(() => {

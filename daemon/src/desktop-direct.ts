@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { DAEMON_DESKTOP_PATH, DESKTOP_ACTIVE_EVERY_MS, isDesktopInput } from '@lunal/shared'
 import type { ServerWebSocket } from 'bun'
+import { holdBack } from './hold-back.ts'
 import * as p from './params.ts'
 import type { Rpc } from './rpc.ts'
 
@@ -48,12 +49,15 @@ export interface DesktopStream {
   /** What the desktop said before the browser's side was open. */
   early: (string | ArrayBuffer)[]
   browser: ServerWebSocket<DesktopStream> | null
+  /** To be called after each message to the browser (hold-back.ts). */
+  sent(): void
 }
 
 const relay = (stream: DesktopStream, data: string | ArrayBuffer) => {
   if (!stream.browser) return void stream.early.push(data)
   // 0: dropped, with the browser too far behind. A stream with a hole in it is no use: it connects again.
-  if (stream.browser.send(data) === 0) stream.browser.close(1013, 'too slow')
+  if (stream.browser.send(data) === 0) return stream.browser.close(1013, 'too slow')
+  stream.sent()
 }
 
 /** Answers a request under DAEMON_DESKTOP_PATH: the desktop's stream, for one with a good token. */
@@ -78,7 +82,13 @@ export const openDesktopStream = async (
     protocols,
   } as unknown as string[])
   upstream.binaryType = 'arraybuffer'
-  const stream: DesktopStream = { kind: 'desktop', upstream, early: [], browser: null }
+  const stream: DesktopStream = {
+    kind: 'desktop',
+    upstream,
+    early: [],
+    browser: null,
+    sent: holdBack(upstream, () => stream.browser?.getBufferedAmount() ?? 0),
+  }
   upstream.onmessage = (event) => relay(stream, event.data as string | ArrayBuffer)
   const opened = await new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => resolve(false), OPEN_TIMEOUT_MS)

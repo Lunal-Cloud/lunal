@@ -20,6 +20,13 @@ export const PROTOCOL_VERSION = 1
 
 /** The WebSocket path on core that daemons connect to. */
 export const DAEMON_PATH = '/api/daemon'
+/**
+ * Where the daemon opens a connection of its own for one busy socket (the
+ * desktop's stream), so it doesn't share the link with everything else. The
+ * token core gave for it (`ws.open`'s `link`) goes in the Authorization
+ * header; from there on the socket's messages pass as they are, both ways.
+ */
+export const DAEMON_SOCKET_PATH = `${DAEMON_PATH}/socket`
 
 /** Largest message either side accepts. */
 export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024
@@ -151,8 +158,13 @@ export interface DaemonMethods {
    * `http.data` events and an `http.end`.
    */
   'http.request': { params: HttpRequestParams; result: HttpResponseHead }
-  /** A WebSocket to localhost (a dev server's hot reload). Frames come back as `ws.message` events. */
-  'ws.open': { params: WsOpenParams; result: { protocol: string } }
+  /**
+   * A WebSocket to localhost (a dev server's hot reload). Frames come back as
+   * `ws.message` events, unless it's `linked`: then they pass over the
+   * connection the daemon opened for it (DAEMON_SOCKET_PATH), and none of the
+   * `ws.` messages are used.
+   */
+  'ws.open': { params: WsOpenParams; result: { protocol: string; linked?: boolean } }
   /**
    * A way to the desktop's stream straight from the daemon (DAEMON_DESKTOP_PATH):
    * the path to open on its port, for `ttlMs`. The daemon adds `authorization`
@@ -262,6 +274,8 @@ export interface WsOpenParams {
   path: string
   headers: HeaderList
   protocols: string[]
+  /** A token to give the socket a connection of its own with. Older daemons don't look at it. */
+  link?: string
 }
 
 export type DaemonMethod = keyof DaemonMethods

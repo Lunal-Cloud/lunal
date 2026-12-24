@@ -7,7 +7,7 @@ import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { devtoolsToken, previewSignature } from '../lib/crypto.js'
 import { previewBase as base } from '../lib/preview-url.js'
 import { prisma } from '../lib/prisma.js'
-import { callDaemon, daemonStatus, followDaemon, notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
+import { callDaemon, daemonStatus, followDaemon, notifyDaemon, offerLink, onDaemonEvent } from './daemon-gateway.js'
 import { ensureDaemon } from './daemon-service.js'
 import { authorizeDesktopRequest, DESKTOP_PORT } from './desktop-access.js'
 import { CHII_TARGET_JS, type createDevtoolsServer } from './devtools-service.js'
@@ -460,6 +460,33 @@ export const usePreviewDevtools = (server: ReturnType<typeof createDevtoolsServe
   devtoolsServer = server
 }
 
+/** A close code as one that can be sent. */
+const closeCode = (code: unknown) =>
+  typeof code === 'number' && code >= 1000 && code < 5000 && ![1005, 1006, 1015].includes(code) ? code : 1011
+
+/** Waiting to go out to a slow browser, before its sandbox is held back too. */
+const MAX_WAITING_BYTES = 1024 * 1024
+
+/** Joins a browser's socket to the connection its sandbox opened for it: each message as it is, and one's end is the other's. */
+const join = (browser: WebSocket, link: WebSocket) => {
+  const caughtUp = () => {
+    if (link.isPaused && browser.bufferedAmount < MAX_WAITING_BYTES / 2) link.resume()
+  }
+  link.on('message', (data: RawData, binary) => {
+    if (browser.readyState !== browser.OPEN) return
+    browser.send(data, { binary }, caughtUp)
+    if (browser.bufferedAmount > MAX_WAITING_BYTES) link.pause()
+  })
+  link.on('close', (code, reason) => browser.close(closeCode(code), reason))
+  browser.on('message', (data: RawData, binary) => link.readyState === link.OPEN && link.send(data, { binary }))
+  browser.on('close', () => {
+    // A paused one would never read the other side's goodbye.
+    link.resume()
+    link.close()
+  })
+  link.resume()
+}
+
 /** Forwards a WebSocket if it's for a preview host. Returns false otherwise. */
 export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
   const preview = previewLabel(req.headers.host)
@@ -503,9 +530,7 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
         if (browser.readyState === browser.OPEN) browser.send(bytes, { binary })
       } else if (event === 'ws.close' || event === 'disconnect') {
         unsubscribe()
-        const raw = typeof data?.code === 'number' ? data.code : 1011
-        const code = raw >= 1000 && raw < 5000 && ![1005, 1006, 1015].includes(raw) ? raw : 1011
-        closed = { code, reason: typeof data?.reason === 'string' ? data.reason.slice(0, 120) : undefined }
+        closed = { code: closeCode(data?.code), reason: typeof data?.reason === 'string' ? data.reason.slice(0, 120) : undefined }
         browser?.close(closed.code, closed.reason)
       }
     })
@@ -513,7 +538,9 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean)
-    let opened: { protocol: string }
+    // The desktop's picture gets a connection of its own: on the shared one, it and everything else wait for each other.
+    const offer = desktop ? offerLink(preview.sandboxId) : null
+    let opened: { protocol: string; linked?: boolean }
     try {
       opened = await callDaemon(
         preview.sandboxId,
@@ -527,19 +554,34 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
             ...(authorization ? ([['authorization', authorization]] as HeaderList) : []),
           ],
           protocols,
+          ...(offer && { link: offer.token }),
         },
         { timeoutMs: 15_000 },
       )
     } catch {
+      offer?.take(false)
       unsubscribe()
       return reject(socket, '502 Bad Gateway')
     }
+    const linked = opened.linked === true
+    const link = offer?.take(linked) ?? null
+    if (linked) unsubscribe()
+    if (linked && !link) return reject(socket, '502 Bad Gateway')
+    const leave = (code?: number, reason?: string) => {
+      unsubscribe()
+      if (link) link.terminate()
+      else if (!closed) notifyDaemon(preview.sandboxId, 'ws.close', { id, code, reason })
+    }
     if (opened.protocol) chosenProtocol.set(req, opened.protocol)
+    let accepted = false
     sockets.handleUpgrade(req, socket, head, (ws) => {
+      accepted = true
       browser = ws
+      ws.on('error', () => ws.terminate())
       for (const { bytes, binary } of pending.splice(0)) ws.send(bytes, { binary })
-      if (closed) return ws.close(closed.code, closed.reason)
+      if (closed && !link) return ws.close(closed.code, closed.reason)
       let activeAt = Date.now()
+      if (link) join(ws, link)
       ws.on('message', (data: RawData, isBinary) => {
         const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)
         // Opening the socket counted as use; so does working on the desktop through it.
@@ -547,14 +589,12 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
           activeAt = Date.now()
           void reach(preview.sandboxId).catch(() => {})
         }
-        notifyDaemon(preview.sandboxId, 'ws.send', { id, data: bytes.toString('base64'), binary: isBinary })
+        if (!link) notifyDaemon(preview.sandboxId, 'ws.send', { id, data: bytes.toString('base64'), binary: isBinary })
       })
-      ws.on('close', (code, reason) => {
-        unsubscribe()
-        if (!closed) notifyDaemon(preview.sandboxId, 'ws.close', { id, code, reason: reason.toString().slice(0, 120) })
-      })
-      ws.on('error', () => ws.terminate())
+      if (!link) ws.on('close', (code, reason) => leave(code, reason.toString().slice(0, 120)))
     })
+    // The browser left while the sandbox's side was opening.
+    if (!accepted) leave()
   })()
   return true
 }
