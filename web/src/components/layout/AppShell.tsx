@@ -26,6 +26,9 @@ export interface ShellContext {
   openMenu: () => void
 }
 
+/** A bigger icon than a button's usual 17px: it stands alone at the top. */
+const MENU_ICON_CLASS = '[--icon:23px]'
+
 /**
  * Phones: the button that opens the sidebar's drawer. The shell shows it in a bar
  * of its own above most pages; a page with a header of its own (a task) puts it there.
@@ -33,7 +36,7 @@ export interface ShellContext {
 export function MenuButton({ className }: { className?: string }) {
   const { openMenu } = useOutletContext<ShellContext>()
   return (
-    <IconButton label="Open menu" size="md" onClick={openMenu} className={cx('shrink-0 md:hidden', className)}>
+    <IconButton label="Open menu" size="md" onClick={openMenu} className={cx(MENU_ICON_CLASS, 'shrink-0 md:hidden', className)}>
       <IconMenu />
     </IconButton>
   )
@@ -220,7 +223,7 @@ export default function AppShell() {
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:shadow-card">
           {!ownMenuButton && (
             <div className={cx('flex h-12 shrink-0 items-center px-2 md:hidden', floatingMenuButton && 'absolute top-0 left-0 z-30')}>
-              <IconButton label="Open menu" size="md" onClick={openMenu}>
+              <IconButton label="Open menu" size="md" onClick={openMenu} className={MENU_ICON_CLASS}>
                 <IconMenu />
               </IconButton>
             </div>
