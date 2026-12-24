@@ -3,7 +3,7 @@ import type { Server } from 'node:http'
 import express from 'express'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ getAttachment: vi.fn(), createTask: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getAttachment: vi.fn(), createTask: vi.fn(), sendMessage: vi.fn() }))
 
 vi.mock('../src/middleware/auth.ts', () => ({
   requireAuth: (req: express.Request, _res: express.Response, next: express.NextFunction) => {
@@ -14,6 +14,7 @@ vi.mock('../src/middleware/auth.ts', () => ({
 vi.mock('../src/services/task-service.ts', () => ({
   getAttachment: mocks.getAttachment,
   createTask: mocks.createTask,
+  sendMessage: mocks.sendMessage,
   toTaskDto: (task: unknown) => task,
 }))
 
@@ -35,7 +36,14 @@ beforeAll(async () => {
 afterAll(() => new Promise((resolve) => server.close(resolve)))
 beforeEach(() => vi.clearAllMocks())
 
-const valid = ['image/png', 'application/vnd.api+json', 'text/plain; charset=utf-8', 'text/plain;charset="utf-8"', 'TEXT/HTML']
+const valid = [
+  'image/png',
+  'application/vnd.api+json',
+  'text/plain; charset=utf-8',
+  'text/plain;charset="utf-8"',
+  'text/plain; a="foo\\"bar"',
+  'TEXT/HTML',
+]
 const invalid = [
   'text/\nplain',
   'text/pl\u0000ain',
@@ -46,6 +54,9 @@ const invalid = [
   '/plain',
   'text plain',
   'a/b; x',
+  'text/plain;',
+  'text/plain; a="unclosed',
+  'text/plain; a="\\\n"',
   `a/${'b'.repeat(100)}`,
 ]
 
@@ -54,12 +65,10 @@ describe('isMediaType', () => {
   test.each(invalid)('rejects %j', (mime) => expect(isMediaType(mime)).toBe(false))
 })
 
-const upload = (mime: string) =>
-  fetch(`${base}/tasks`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ environmentId: 'env', prompt: 'Hi', attachments: [{ name: 'a.txt', mime, base64: 'aGk=' }] }),
-  })
+const post = (path: string, body: object) =>
+  fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+const files = (mime: string) => [{ name: 'a.txt', mime, base64: 'aGk=' }]
+const upload = (mime: string) => post('/tasks', { environmentId: 'env', prompt: 'Hi', attachments: files(mime) })
 
 describe('uploading an attachment', () => {
   test.each(['text/\u0001plain', 'tëxt/plain', 'text/plain\u0000x'])('with mime %j is a 400 validation_error', async (mime) => {
@@ -67,6 +76,13 @@ describe('uploading an attachment', () => {
     expect(res.status).toBe(400)
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe('validation_error')
     expect(mocks.createTask).not.toHaveBeenCalled()
+  })
+
+  test('to a message with a bad mime is a 400 validation_error', async () => {
+    const res = await post('/tasks/task/messages', { prompt: 'Hi', attachments: files('text/\u0001plain') })
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('validation_error')
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
   })
 
   test.each(['image/png', 'text/plain; charset=utf-8', ''])('with mime %j is accepted', async (mime) => {

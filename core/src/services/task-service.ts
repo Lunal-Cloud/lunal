@@ -41,6 +41,7 @@ import { setupOf } from './sandbox-setup.js'
 import { envFilesCurrent, noteFileVars, noteSharedVars, updateEnvFiles } from './sandbox-vars.js'
 import { toLayoutDto } from './task-layout.js'
 import { reopenTerminals, runStartScripts } from './terminal-resume.js'
+import { contentTypeFor } from '../lib/media-type.js'
 
 /*
  * A task is work with an agent on one or more repos, in one sandbox. It holds
@@ -462,7 +463,8 @@ export const sendMessage = async (
       })
     : []
   const files = [
-    ...reused.map((file) => ({ name: file.name, mime: file.mime, base64: Buffer.from(file.data).toString('base64') })),
+    // A file stored before mimes were checked keeps its bytes, as plain bytes.
+    ...reused.map((file) => ({ name: file.name, mime: contentTypeFor(file.mime), base64: Buffer.from(file.data).toString('base64') })),
     ...(input.attachments ?? []),
   ]
   if (files.length > 10) throw badRequest('too_many_files', 'Up to 10 files at a time.')
