@@ -133,7 +133,8 @@ export const serveScreen = ({
       const { pathname } = new URL(req.url)
       if (pathname === '/')
         return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
-      if (pathname !== '/stream') return new Response('Not found', { status: 404 })
+      // Named as KasmVNC's, so the daemon's way straight to the browser (desktop-direct.ts) takes either.
+      if (pathname !== '/websockify') return new Response('Not found', { status: 404 })
       if (viewers.size >= MAX_VIEWERS) return new Response('Busy', { status: 503 })
       if (server.upgrade(req, { data: { socket: null, ffmpeg: null, ahead: [], resume: null, cursor: 'default' } })) return
       return new Response('Expected a WebSocket', { status: 426 })

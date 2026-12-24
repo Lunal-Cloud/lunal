@@ -4,6 +4,7 @@ import type { ServerWebSocket } from 'bun'
 import { desktopStreamClosed, desktopStreamInput, desktopStreamOpened, openDesktopStream, type DesktopStream } from './desktop-direct.ts'
 import { log } from './log.ts'
 import { viewTerminal } from './terminal.ts'
+import { WINDOWS } from './windows.ts'
 
 /*
  * Shells served straight to the browser, on DAEMON_TERMINAL_PORT through the
@@ -114,8 +115,8 @@ export const serveTerminals = (token: string): number | null => {
     Bun.serve<Socket | DesktopStream>({
       port: DAEMON_TERMINAL_PORT,
       hostname: '0.0.0.0',
-      // A daemon taking over from an older one starts while it still listens.
-      reusePort: true,
+      // A daemon taking over from an older one starts while it still listens. (Windows can't, and stops the old one first.)
+      reusePort: !WINDOWS,
       fetch(req, server) {
         const { pathname } = new URL(req.url)
         if (pathname.startsWith(`${DAEMON_DESKTOP_PATH}/`))

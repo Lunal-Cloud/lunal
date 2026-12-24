@@ -12,7 +12,7 @@ import { previewOrigin } from '../lib/preview-url.js'
 import { callDaemon, daemonStatus, notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
 import { BINARY, callSandbox, INSTALL_DIR, prepareScreen } from './daemon-service.js'
 import { AUTHORIZATION_VAR, startScreen, STOP_SCREEN } from './windows-screen.js'
-import { endSandboxScreen, getSandboxBrowserUrl, getSandboxScreen, sandboxToucher } from './sandbox-service.js'
+import { daemonSocketUrl, endSandboxScreen, getSandboxBrowserUrl, getSandboxScreen, sandboxToucher } from './sandbox-service.js'
 
 export { DESKTOP_PORT }
 
@@ -274,8 +274,8 @@ const viewerParams = (prefix: string) =>
 /** How long opening the desktop waits to know if there's a way straight to it. It's found out meanwhile, for the next time. */
 const DIRECT_WAIT_MS = 2000
 
-/** The viewer's settings for streaming straight from the sandbox's daemon, or null when there's no way to it (or none known yet). */
-const directParams = async (userId: string, sandboxId: string) => {
+/** The desktop's stream straight from the sandbox's daemon, a WebSocket, or null when there's no way to it (or none known yet). */
+const directStream = async (userId: string, sandboxId: string) => {
   const daemon = daemonStatus(sandboxId)
   if (!daemon.connected || !daemon.terminalPort) return null
   try {
@@ -291,18 +291,28 @@ const directParams = async (userId: string, sandboxId: string) => {
         { timeoutMs: 5000 },
       ),
     ])
-    if (!base) return null
-    const url = new URL(base)
-    const secure = url.protocol === 'https:'
-    return {
-      host: url.hostname,
-      port: url.port || (secure ? '443' : '80'),
-      encrypt: secure ? '1' : '0',
-      path: `${url.pathname.replace(/\/+$/, '')}${link.path}${url.search}`.slice(1),
-    }
+    return base && daemonSocketUrl(base, link.path)
   } catch {
     // An older daemon, or a provider that wouldn't say: through core, as ever.
     return null
+  }
+}
+
+/** Starts finding out if there's a way straight to the sandbox, so it's likely known once the desktop is up. */
+const lookForDirect = (userId: string, sandboxId: string) => {
+  const { connected, terminalPort } = daemonStatus(sandboxId)
+  if (connected && terminalPort) void getSandboxBrowserUrl(userId, sandboxId, terminalPort).catch(() => {})
+}
+
+/** KasmVNC's viewer's settings for a stream. */
+const kasmParams = (stream: string) => {
+  const url = new URL(stream)
+  const secure = url.protocol === 'wss:'
+  return {
+    host: url.hostname,
+    port: url.port || (secure ? '443' : '80'),
+    encrypt: secure ? '1' : '0',
+    path: `${url.pathname}${url.search}`.slice(1),
   }
 }
 
@@ -390,22 +400,23 @@ const bringUpScreen = async (userId: string, sandboxId: string) => {
 export const startDesktop = async (userId: string, taskId: string, { video = false } = {}): Promise<DesktopSession> => {
   const sandbox = await liveSandbox(userId, taskId)
   if (ownScreen(sandbox)) {
+    if (video && sandbox.os === 'windows') lookForDirect(userId, sandbox.id)
     if (video && sandbox.os === 'windows' && (await bringUpScreen(userId, sandbox.id))) {
-      return { url: `${previewOrigin(sandbox.id, DESKTOP_PORT)}${desktopLinkPrefix(userId, sandbox.id)}/` }
+      const url = `${previewOrigin(sandbox.id, DESKTOP_PORT)}${desktopLinkPrefix(userId, sandbox.id)}/`
+      const direct = await directStream(userId, sandbox.id)
+      return { url, ...(direct && { directUrl: `${url}?${new URLSearchParams({ direct })}` }) }
     }
     return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true }
   }
-  // Asked for now, so it's likely known once the desktop is up.
-  const { connected, terminalPort } = daemonStatus(sandbox.id)
-  if (connected && terminalPort) void getSandboxBrowserUrl(userId, sandbox.id, terminalPort).catch(() => {})
+  lookForDirect(userId, sandbox.id)
   await bringUp(userId, sandbox.id)
   const prefix = desktopLinkPrefix(userId, sandbox.id)
   const viewer = `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}/vnc.html`
   const params = viewerParams(prefix)
   const url = `${viewer}?${params}`
-  const direct = await directParams(userId, sandbox.id)
+  const direct = await directStream(userId, sandbox.id)
   if (!direct) return { url }
-  for (const [name, value] of Object.entries(direct)) params.set(name, value)
+  for (const [name, value] of Object.entries(kasmParams(direct))) params.set(name, value)
   return { url, directUrl: `${viewer}?${params}` }
 }
 

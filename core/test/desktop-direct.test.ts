@@ -16,7 +16,8 @@ vi.mock('../src/services/daemon-gateway.ts', () => ({
   notifyDaemon: vi.fn(),
   onDaemonEvent: vi.fn(),
 }))
-vi.mock('../src/services/sandbox-service.ts', () => ({
+vi.mock('../src/services/sandbox-service.ts', async (original) => ({
+  daemonSocketUrl: (await original<typeof import('../src/services/sandbox-service.ts')>()).daemonSocketUrl,
   endSandboxScreen: vi.fn(),
   getSandboxScreen: vi.fn(),
   getSandboxBrowserUrl: mocks.browserUrl,

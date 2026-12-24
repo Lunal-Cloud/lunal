@@ -51,10 +51,12 @@ const fit = () => {
 addEventListener('resize', fit)
 
 // ── The connection ──
+/** The stream straight from the sandbox, when core found a way; else it comes the way this page did. */
+const direct = /^wss?:/.test(new URLSearchParams(location.search).get('direct') ?? '') ? new URLSearchParams(location.search).get('direct') : null
 const connect = () => {
   drawn = false
-  const url = new URL('stream', location.href)
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  const url = new URL(direct ?? 'websockify', location.href)
+  if (!direct) url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   socket = new WebSocket(url)
   socket.binaryType = 'arraybuffer'
   socket.onmessage = ({ data }) => {
@@ -72,6 +74,8 @@ const connect = () => {
   }
   socket.onclose = () => {
     pressed.clear()
+    // The page framing this has the other way: it takes over.
+    if (direct) tell('connection_state', 'reconnecting')
     if (++failures > 5) return tell('disconnectrx')
     tell('connection_state', 'connecting')
     setTimeout(connect, Math.min(4000, 250 * 2 ** failures))

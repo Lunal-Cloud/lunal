@@ -1,4 +1,4 @@
-import type { DaemonMethod, DaemonMethods } from '@lunal/shared'
+import { DAEMON_TERMINAL_PORT, type DaemonMethod, type DaemonMethods } from '@lunal/shared'
 import { LIGHT_DESKTOP } from './windows-desktop.js'
 import { SCREEN_SETUP, SCREEN_SETUP_TIMEOUT_MS } from './windows-screen.js'
 import { env } from '../config/env.js'
@@ -56,6 +56,10 @@ TARGET="$PLATFORM-$ARCH"
 [ "$PLATFORM" = windows ] && unset MSYS2_ARG_CONV_EXCL MSYS_NO_PATHCONV
 # Its screen turns off after ten idle minutes, and would open black in the Desktop view.
 [ "$PLATFORM" = windows ] && powercfg -x monitor-timeout-ac 0 >/dev/null 2>&1
+# Its firewall closes every port: the daemon's own is opened, for terminals and the desktop straight to the browser.
+if [ "$PLATFORM" = windows ] && ! netsh advfirewall firewall show rule name=Lunal >/dev/null 2>&1; then
+  netsh advfirewall firewall add rule name=Lunal dir=in action=allow protocol=TCP localport=${DAEMON_TERMINAL_PORT} >/dev/null 2>&1
+fi
 ${LIGHT_DESKTOP}
 if [ "$PLATFORM" = windows ]; then light_desktop >/dev/null 2>&1 < /dev/null & fi
 case "$TARGET" in

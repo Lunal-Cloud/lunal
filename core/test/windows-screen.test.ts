@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   os: 'windows',
   exec: vi.fn(async (..._args: unknown[]) => ({ exitCode: 0, stdout: 'READY\n', stderr: '' })),
   prepare: vi.fn(async () => {}),
+  browserUrl: vi.fn(async (): Promise<string | null> => null),
   end: vi.fn(async () => {}),
 }))
 vi.mock('../src/lib/prisma.ts', () => ({
@@ -18,7 +19,16 @@ vi.mock('../src/services/daemon-service.ts', () => ({
   callSandbox: (...args: unknown[]) => mocks.exec(...args),
   prepareScreen: mocks.prepare,
 }))
-vi.mock('../src/services/sandbox-service.ts', () => ({
+vi.mock('../src/services/daemon-gateway.ts', () => ({
+  callDaemon: async () => ({ path: '/desktop/token' }),
+  daemonStatus: () => ({ connected: true, terminalPort: 47680 }),
+  notifyDaemon: vi.fn(),
+  onDaemonEvent: vi.fn(),
+  disconnectDaemon: vi.fn(),
+}))
+vi.mock('../src/services/sandbox-service.ts', async (original) => ({
+  daemonSocketUrl: (await original<typeof import('../src/services/sandbox-service.ts')>()).daemonSocketUrl,
+  getSandboxBrowserUrl: mocks.browserUrl,
   getSandboxScreen: async () => 'https://provider.example/screen',
   endSandboxScreen: mocks.end,
 }))
@@ -38,6 +48,15 @@ test('is streamed by Lunal, its password never in the command', async () => {
   expect(Object.values(env)).toEqual([desktopAuthorization('winbox1')])
   expect(command).not.toContain(desktopAuthorization('winbox1'))
   expect(command).toContain('"$HOME/.lunal/bin/lunal-daemon.exe"')
+})
+
+test('comes straight from the sandbox where there’s a way, with the one through Lunal kept', async () => {
+  mocks.browserUrl.mockResolvedValue('https://47680-box.example')
+  const { url, directUrl } = await startDesktop('u', 't', { video: true })
+  mocks.browserUrl.mockResolvedValue(null)
+  const [page, query] = directUrl!.split('?')
+  expect(page).toBe(url)
+  expect(new URLSearchParams(query).get('direct')).toBe('wss://47680-box.example/desktop/token')
 })
 
 test('comes from its provider while Lunal’s can’t run, which is then made ready', async () => {

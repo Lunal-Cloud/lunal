@@ -123,14 +123,14 @@ export default function DesktopView({
   const providers = shown?.providers ?? false
   const startRef = useRef(start)
   startRef.current = start
-  /** Through Lunal instead, or in the provider's viewer. False when it already is. */
+  /** Through Lunal instead, and past that in the provider's viewer. False when there's nothing left to try. */
   const fallBack = useCallback(() => {
-    if (providers) {
-      void startRef.current(false)
+    if (fallback) {
+      setStatus({ state: 'connecting', url: fallback, hosted: false, providers })
       return true
     }
-    if (!fallback) return false
-    setStatus({ state: 'connecting', url: fallback, hosted: false })
+    if (!providers) return false
+    void startRef.current(false)
     return true
   }, [fallback, providers])
   const connecting = status.state === 'connecting'
