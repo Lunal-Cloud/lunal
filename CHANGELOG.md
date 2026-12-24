@@ -14,6 +14,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Settings → Plan is tidier, and the student form is easier to fill in.
 - Signing out, or deleting your account, takes you to the website.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
+- Slack tasks can include permitted thread messages and files you select, with a private review when context is missing.
 
 ## web 0.1.0-beta.33 - 2026-12-24
 
