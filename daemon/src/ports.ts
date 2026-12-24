@@ -1,3 +1,4 @@
+import { previewClose } from '@lunal/shared'
 import * as p from './params.ts'
 import { MethodError, type Rpc } from './rpc.ts'
 
@@ -73,6 +74,23 @@ const fetchLocal = async (port: number, path: string, init: RequestInit) => {
     }
   }
   throw new MethodError('refused', `Nothing is listening on port ${port}.`)
+}
+
+const forwardSocket = (rpc: Rpc, id: string, socket: WebSocket) => {
+  socket.onmessage = (event) => {
+    if (sockets.get(id) !== socket) return
+    const binary = typeof event.data !== 'string'
+    const data = binary ? new Uint8Array(event.data as ArrayBuffer) : Buffer.from(event.data as string, 'utf8')
+    if (!rpc.emitWsMessage(id, data, binary)) {
+      sockets.delete(id)
+      socket.close()
+    }
+  }
+  socket.onclose = (event) => {
+    if (sockets.get(id) !== socket) return
+    sockets.delete(id)
+    rpc.emit('ws.close', { id, ...previewClose(event.code, event.reason, 1011) })
+  }
 }
 
 export const registerPorts = (rpc: Rpc) => {
@@ -151,42 +169,27 @@ export const registerPorts = (rpc: Rpc) => {
     if (sockets.has(id)) throw new MethodError('exists', 'A socket with that id is already open.')
     if (sockets.size >= MAX_SOCKETS) throw new MethodError('too_many', 'Too many sockets at once.')
 
-    let socket: WebSocket | null = null
     for (const host of hostsFor(wsHosts.get(port))) {
       // Count pending handshakes too, so a disconnect closes them before a new link takes over.
-      const attempt = new WebSocket(`ws://${host}:${port}${path}`, { headers, protocols } as unknown as string[])
-      attempt.binaryType = 'arraybuffer'
-      sockets.set(id, attempt)
+      const socket = new WebSocket(`ws://${host}:${port}${path}`, { headers, protocols } as unknown as string[])
+      socket.binaryType = 'arraybuffer'
+      sockets.set(id, socket)
       const opened = await new Promise<boolean>((resolve) => {
-        attempt.onopen = () => resolve(true)
-        attempt.onerror = attempt.onclose = () => resolve(false)
+        socket.onopen = () => {
+          if (sockets.get(id) !== socket) return resolve(false)
+          // A server can send its greeting and close before the await resumes.
+          forwardSocket(rpc, id, socket)
+          wsHosts.set(port, host)
+          resolve(true)
+        }
+        socket.onerror = socket.onclose = () => resolve(false)
       })
-      if (sockets.get(id) !== attempt) throw new MethodError('cancelled', 'WebSocket opening cancelled.')
-      if (opened) {
-        socket = attempt
-        wsHosts.set(port, host)
-        break
-      }
+      if (opened) return { protocol: socket.protocol }
+      if (sockets.get(id) !== socket) throw new MethodError('cancelled', 'WebSocket opening cancelled.')
       sockets.delete(id)
       if (wsHosts.get(port) === host) wsHosts.delete(port)
     }
-    if (!socket) throw new MethodError('refused', `Couldn't open a WebSocket on port ${port}.`)
-
-    socket.onmessage = (event) => {
-      if (sockets.get(id) !== socket) return
-      const binary = typeof event.data !== 'string'
-      const data = binary ? new Uint8Array(event.data as ArrayBuffer) : Buffer.from(event.data as string, 'utf8')
-      if (!rpc.emitWsMessage(id, data, binary)) {
-        sockets.delete(id)
-        socket.close()
-      }
-    }
-    socket.onclose = (event) => {
-      if (sockets.get(id) !== socket) return
-      sockets.delete(id)
-      rpc.emit('ws.close', { id, code: event.code, reason: event.reason })
-    }
-    return { protocol: socket.protocol }
+    throw new MethodError('refused', `Couldn't open a WebSocket on port ${port}.`)
   })
 
   rpc.onWsBinary((id, data, binary) => {
@@ -209,11 +212,8 @@ export const registerPorts = (rpc: Rpc) => {
     const id = p.string(params, 'id', 64)
     const socket = sockets.get(id)
     sockets.delete(id)
-    const code =
-      typeof params.code === 'number' && params.code >= 1000 && params.code < 5000 && params.code !== 1005 && params.code !== 1006
-        ? params.code
-        : 1000
-    socket?.close(code, typeof params.reason === 'string' ? params.reason.slice(0, 120) : undefined)
+    const { code, reason } = previewClose(params.code, params.reason, 1000)
+    socket?.close(code, reason)
   })
 
   rpc.onDisconnect(() => {

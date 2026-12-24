@@ -170,3 +170,63 @@ test.each(['http.request', 'ws.open'] as const)('%s validates the ID before any 
   const result = await rpc.call(method, { id: 'é', port: 10105, method: 'GET', path: '/', headers: [] })
   expect(result).toMatchObject({ ok: false, error: { code: 'invalid_params' } })
 })
+
+test('a server can send its greeting and close as soon as the handshake finishes', async () => {
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      onopen!: () => void
+      onmessage?: (event: { data: string }) => void
+      onclose!: (event: { code: number; reason: string }) => void
+      constructor() {
+        queueMicrotask(() => {
+          this.onopen()
+          this.onmessage?.({ data: 'hello' })
+          this.onclose({ code: 3001, reason: 'done' })
+        })
+      }
+    },
+  )
+  const rpc = new Rpc()
+  registerPorts(rpc)
+  const events: unknown[] = []
+  rpc.attach(
+    (name, data) => {
+      events.push([name, data])
+      return true
+    },
+    null,
+    (frame) => {
+      events.push(decodeDaemonFrame(frame))
+      return true
+    },
+  )
+  expect((await rpc.call('ws.open', { id: 'hi', port: 10106, path: '/', headers: [] })).ok).toBe(true)
+  expect(events).toEqual([
+    { kind: 'ws.message', id: 'hi', binary: false, data: new TextEncoder().encode('hello') },
+    ['ws.close', { id: 'hi', code: 3001, reason: 'done' }],
+  ])
+})
+
+test('closing a local socket uses a valid code and at most 123 UTF-8 bytes', async () => {
+  const close = vi.fn()
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      onopen!: () => void
+      close = close
+      constructor() {
+        queueMicrotask(() => this.onopen())
+      }
+    },
+  )
+  const rpc = new Rpc()
+  registerPorts(rpc)
+  rpc.attach(() => true)
+  for (const code of [1000, 1004, 1006, 1009, 1015, 2049, 3001, 4999, 5000]) {
+    const id = 'close-' + code
+    expect((await rpc.call('ws.open', { id, port: 10107, path: '/', headers: [] })).ok).toBe(true)
+    rpc.notify('ws.close', { id, code, reason: '😀'.repeat(31) })
+    expect(close).toHaveBeenLastCalledWith([1000, 1009, 3001, 4999].includes(code) ? code : 1000, '😀'.repeat(30))
+  }
+})

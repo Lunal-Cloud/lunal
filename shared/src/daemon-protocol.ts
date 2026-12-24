@@ -11,8 +11,8 @@ import type { AgentCommand, AgentEvent, AgentInput, AgentModel } from './agent-s
  *   daemon ◀── notify ── core      a call that needs no answer (keystrokes)
  *   daemon ── event ──▶ core       something that happened (terminal output)
  *
- * Every message is one JSON text frame. Anything that doesn't parse as one
- * of these is dropped.
+ * Control messages use JSON. After negotiation, terminal output and
+ * preview data can use binary frames on the same WebSocket.
  */
 
 /** Bumped on breaking changes. Core accepts this version and, once there is one, the one before. */
@@ -470,6 +470,18 @@ export const parseCoreMessage = (raw: string): CoreMessage | null => {
     default:
       return null
   }
+}
+
+/** A WebSocket close frame has 125 bytes, two of them for the status code. */
+export const previewClose = (code: unknown, reason: unknown, fallback: 1000 | 1011) => {
+  const valid =
+    typeof code === 'number' &&
+    Number.isInteger(code) &&
+    ((code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code)) || (code >= 3000 && code < 5000))
+  const text = typeof reason === 'string' ? reason : ''
+  // encodeInto stops before splitting a UTF-8 character.
+  const { read } = new TextEncoder().encodeInto(text, new Uint8Array(123))
+  return { code: valid ? code : fallback, reason: text.slice(0, read) }
 }
 
 // Busiest streams (terminal output, preview HTTP bodies, and preview/desktop

@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { HeaderList, HttpResponseHead } from '@lunal/shared'
+import { previewClose, type HeaderList, type HttpResponseHead } from '@lunal/shared'
 import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { devtoolsToken, previewSignature } from '../lib/crypto.js'
 import { previewBase as base } from '../lib/preview-url.js'
@@ -489,12 +489,16 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
     return true
   }
 
+  // Until the upgrade succeeds, ws has no listeners on the browser connection.
+  const abandon = () => socket.destroy()
+  socket.once('end', abandon).once('error', abandon)
   void (async () => {
     try {
       if (!(await reach(preview.sandboxId))) return reject(socket, '404 Not Found')
     } catch {
       return reject(socket, '502 Bad Gateway')
     }
+    if (socket.destroyed) return
     const id = randomUUID()
     let browser: WebSocket | null = null
     let closed: { code: number; reason?: string } | null = null
@@ -508,9 +512,7 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
         if (browser.readyState === browser.OPEN) browser.send(binary ? bytes : bytes.toString('utf8'))
       } else if (event === 'ws.close' || event === 'disconnect') {
         unsubscribe()
-        const raw = typeof data?.code === 'number' ? data.code : 1011
-        const code = raw >= 1000 && raw < 5000 && ![1005, 1006, 1015].includes(raw) ? raw : 1011
-        closed = { code, reason: typeof data?.reason === 'string' ? data.reason.slice(0, 120) : undefined }
+        closed = previewClose(data?.code, data?.reason, 1011)
         browser?.close(closed.code, closed.reason)
       }
     })
@@ -518,6 +520,11 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean)
+    const cancelOpen = () => {
+      unsubscribe()
+      if (!closed) notifyDaemon(preview.sandboxId, 'ws.close', { id, code: 1000 })
+    }
+    socket.once('close', cancelOpen)
     let opened: { protocol: string }
     try {
       opened = await callDaemon(
@@ -536,14 +543,15 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
         { timeoutMs: 15_000 },
       )
     } catch {
-      unsubscribe()
-      // The daemon may still be handshaking after core's request timed out.
-      notifyDaemon(preview.sandboxId, 'ws.close', { id, code: 1000 })
-      return reject(socket, '502 Bad Gateway')
+      if (!socket.destroyed) reject(socket, '502 Bad Gateway')
+      return
     }
+    if (socket.destroyed) return
     if (opened.protocol) chosenProtocol.set(req, opened.protocol)
     sockets.handleUpgrade(req, socket, head, (ws) => {
+      socket.off('close', cancelOpen).off('end', abandon).off('error', abandon)
       browser = ws
+      ws.on('error', () => ws.terminate())
       for (const { bytes, binary } of pending.splice(0)) ws.send(binary ? bytes : bytes.toString('utf8'))
       if (closed) return ws.close(closed.code, closed.reason)
       ws.on('message', (data: RawData, isBinary) => {
@@ -554,9 +562,8 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
       })
       ws.on('close', (code, reason) => {
         unsubscribe()
-        if (!closed) notifyDaemon(preview.sandboxId, 'ws.close', { id, code, reason: reason.toString().slice(0, 120) })
+        if (!closed) notifyDaemon(preview.sandboxId, 'ws.close', { id, ...previewClose(code, reason.toString(), 1000) })
       })
-      ws.on('error', () => ws.terminate())
     })
   })()
   return true
