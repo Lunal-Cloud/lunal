@@ -37,10 +37,11 @@ describe('Slack file downloads', () => {
     expect(cancel).toHaveBeenCalledOnce()
   })
 
-  it('accepts the exact decoded limits and normalizes malformed content types', () => {
+  it('accepts the exact decoded limits and rejects malformed content types', () => {
     const base64 = Buffer.alloc(MAX_ATTACHMENT_BYTES).toString('base64')
-    const file = { name: 'test', mime: 'text/plain\r\nunexpected', base64 }
-    expect(taskAttachments.parse([file, file])[0]?.mime).toBe('application/octet-stream')
+    const file = { name: 'test', mime: 'text/plain', base64 }
+    expect(taskAttachments.safeParse([file, file]).success).toBe(true)
+    expect(taskAttachments.safeParse([{ ...file, mime: 'text/plain\r\nunexpected' }]).success).toBe(false)
     expect(taskAttachments.safeParse([file, file, { ...file, base64: 'AA==' }]).success).toBe(false)
   })
 })

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { contentTypeFor } from '../lib/media-type.js'
 import { slackApiRequest, SlackError } from '../lib/slack-client.js'
 import { redactSlackPrivateValues, type SlackFileCandidate, type SlackTaskInput } from '../lib/slack-task-input.js'
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_BYTES, taskAttachments } from '../lib/task-attachments.js'
@@ -116,7 +117,7 @@ export const importSlackFiles = async (input: SlackTaskInput, authorization: Sla
       if (bytes.byteLength !== file.size) throw new SlackError('file_changed', 409)
       remaining -= bytes.byteLength
       included.push(candidate)
-      attachments.push({ name: safeFileName(file.name), mime: file.mimetype ?? '', base64: bytes.toString('base64') })
+      attachments.push({ name: safeFileName(file.name), mime: contentTypeFor(file.mimetype ?? ''), base64: bytes.toString('base64') })
     } catch (error) {
       if (error instanceof SlackError && error.isRevokedToken) throw error
       if (error instanceof SlackError && error.code === 'file_too_large') {

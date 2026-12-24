@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { safeAttachmentMime, taskAttachments as attachments } from '../lib/task-attachments.js'
+import { taskAttachments as attachments } from '../lib/task-attachments.js'
 import { requireAuth } from '../middleware/auth.js'
 import { SEARCH_QUERY_MAX, searchTasks } from '../services/task-search.js'
 import { desktopAction, desktopScreenshot, startDesktop, stopDesktop } from '../services/desktop-service.js'
@@ -12,6 +12,7 @@ import { openPreview } from '../services/preview-service.js'
 import { listTaskTerminals } from '../services/terminal-service.js'
 import { BRANCH_PATTERN, REPO_PATTERN } from '../services/github-service.js'
 import { MACHINE_SIZES, SANDBOX_OSES } from '../sandbox/types.js'
+import { contentTypeFor } from '../lib/media-type.js'
 import { watchChat } from '../services/agent-run-service.js'
 import {
   getAttachment,
@@ -99,7 +100,7 @@ tasksRouter.get('/:id/terminals', async (req, res) => {
 tasksRouter.get('/:id/attachments/:attachmentId', async (req, res) => {
   const { id, attachmentId } = z.object({ id: z.string().min(1).max(64), attachmentId: z.string().min(1).max(64) }).parse(req.params)
   const file = await getAttachment(req.user!.id, id, attachmentId)
-  res.setHeader('Content-Type', safeAttachmentMime(file.mime))
+  res.setHeader('Content-Type', contentTypeFor(file.mime))
   res.setHeader('Cache-Control', 'private, max-age=31536000, immutable')
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox")

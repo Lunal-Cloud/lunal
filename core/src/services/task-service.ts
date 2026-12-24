@@ -42,6 +42,7 @@ import { setupOf } from './sandbox-setup.js'
 import { envFilesCurrent, noteFileVars, noteSharedVars, updateEnvFiles } from './sandbox-vars.js'
 import { toLayoutDto } from './task-layout.js'
 import { reopenTerminals, runStartScripts } from './terminal-resume.js'
+import { contentTypeFor } from '../lib/media-type.js'
 
 /*
  * A task is work with an agent on one or more repos, in one sandbox. It holds
@@ -247,6 +248,13 @@ const safeName = (name: string) =>
     .replace(/[/\\\0]/g, '_')
     .replace(/^\.+/, '_')
     .slice(0, 200) || 'file'
+
+/** A file sent before, to send again. One stored before mimes were checked goes as plain bytes. */
+export const reusedAttachment = (file: { name: string; mime: string; data: Uint8Array }): PromptAttachment => ({
+  name: file.name,
+  mime: contentTypeFor(file.mime),
+  base64: Buffer.from(file.data).toString('base64'),
+})
 
 const attachmentRows = (attachments: PromptAttachment[] | undefined) =>
   attachments?.length
@@ -472,10 +480,7 @@ export const sendMessage = async (
         select: { name: true, mime: true, data: true },
       })
     : []
-  const files = [
-    ...reused.map((file) => ({ name: file.name, mime: file.mime, base64: Buffer.from(file.data).toString('base64') })),
-    ...(input.attachments ?? []),
-  ]
+  const files = [...reused.map(reusedAttachment), ...(input.attachments ?? [])]
   if (files.length > 10) throw badRequest('too_many_files', 'Up to 10 files at a time.')
   const steered = await startRun(
     userId,
