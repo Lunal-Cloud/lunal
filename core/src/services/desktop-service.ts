@@ -271,13 +271,19 @@ const viewerParams = (prefix: string) =>
     idle_disconnect: '480',
   })
 
-/** The viewer's settings for streaming straight from the sandbox's daemon, or null when there's no way to it. */
+/** How long opening the desktop waits to know if there's a way straight to it. It's found out meanwhile, for the next time. */
+const DIRECT_WAIT_MS = 2000
+
+/** The viewer's settings for streaming straight from the sandbox's daemon, or null when there's no way to it (or none known yet). */
 const directParams = async (userId: string, sandboxId: string) => {
   const daemon = daemonStatus(sandboxId)
   if (!daemon.connected || !daemon.terminalPort) return null
   try {
     const [base, link] = await Promise.all([
-      getSandboxBrowserUrl(userId, sandboxId, daemon.terminalPort),
+      Promise.race([
+        getSandboxBrowserUrl(userId, sandboxId, daemon.terminalPort),
+        new Promise<null>((resolve) => setTimeout(resolve, DIRECT_WAIT_MS, null)),
+      ]),
       callDaemon(
         sandboxId,
         'desktop.link',
@@ -389,6 +395,9 @@ export const startDesktop = async (userId: string, taskId: string, { video = fal
     }
     return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true }
   }
+  // Asked for now, so it's likely known once the desktop is up.
+  const { connected, terminalPort } = daemonStatus(sandbox.id)
+  if (connected && terminalPort) void getSandboxBrowserUrl(userId, sandbox.id, terminalPort).catch(() => {})
   await bringUp(userId, sandbox.id)
   const prefix = desktopLinkPrefix(userId, sandbox.id)
   const viewer = `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}/vnc.html`

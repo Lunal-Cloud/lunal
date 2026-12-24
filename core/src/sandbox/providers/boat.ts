@@ -101,6 +101,12 @@ export const boatProvider: SandboxProvider = {
       return { exitCode: result.exitCode ?? -1, stdout: truncateOutput(result.stdout), stderr: truncateOutput(result.stderr) }
     }),
 
+  getBrowserUrl: (credentials, externalId, port) =>
+    call(async () => {
+      const hosted = await api(credentials).hostPort({ sandboxId: externalId, hostPortRequest: { port, _public: true, title: 'Lunal' } })
+      return hosted.url ? { url: hosted.url } : null
+    }),
+
   // Resumes an archived sandbox and pushes its TTL out.
   keepAwake: (credentials, externalId, timeoutMs) =>
     call(async () => {

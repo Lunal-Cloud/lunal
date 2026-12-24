@@ -320,6 +320,15 @@ export const instaboxProvider: SandboxProvider = {
       return { exitCode: result.exitCode, stdout: truncateOutput(result.stdout ?? ''), stderr: truncateOutput(result.stderr ?? '') }
     }),
 
+  // Publishing a port that's published keeps its URL.
+  getBrowserUrl: (credentials, externalId, port) =>
+    call(async () => {
+      const { url } = await api(credentials)<{ url: string }>('POST', `${machinePath(externalId)}/ports`, {
+        body: { port, name: 'Lunal', access: 'public' },
+      })
+      return { url }
+    }),
+
   // Instabox pauses a full idle period after the lease ends, so the lease is that much shorter than the time asked for.
   keepAwake: (credentials, externalId, timeoutMs) =>
     call(async () => {

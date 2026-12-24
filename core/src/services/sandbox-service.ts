@@ -1,7 +1,10 @@
+import { DAEMON_TERMINAL_PATH } from '@lunal/shared'
 import { env } from '../config/env.js'
 import type { Sandbox } from '../generated/prisma/client.js'
+import { errorReason } from '../lib/error-reason.js'
 import { badRequest, conflict, HttpError, notFoundError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
+import { socketOpens } from '../lib/socket-probe.js'
 import { getProvider } from '../sandbox/registry.js'
 import { toHttpError } from '../sandbox/errors.js'
 import {
@@ -517,27 +520,54 @@ export const endSandboxScreen = async (userId: string, id: string) => {
   if (endScreenLinks) await providerCall(context, () => endScreenLinks(credentials, externalId))
 }
 
-/** Browser URLs for sandbox ports, by sandbox and port: asking the provider takes a while. */
-const browserUrls = new Map<string, { url: string | null; until: number }>()
+/** Browser URLs for sandbox ports, by sandbox and port: asking the provider, and trying one, takes a while. */
+const browserUrls = new Map<string, { url: Promise<string | null>; until: number }>()
 /** How long one is reused (a signed one's less, a minute before it stops working). */
 const BROWSER_URL_REUSE_MS = 10 * 60_000
+/** One that couldn't be asked for (the provider was down, a limit) is asked for again after this. */
+const BROWSER_URL_RETRY_MS = 60_000
+/** A port opened just now can take this long to be reachable (its name, its certificate). */
+const BROWSER_URL_TRY_MS = 30_000
 
 /**
- * A URL a browser can open a sandbox's port at with nothing more, or null
- * when its provider has none for it (see getBrowserUrl). The sandbox must be up.
+ * A URL a browser can open WebSockets to a sandbox's daemon at, on `port`,
+ * with nothing more, or null when its provider has none that works (see
+ * getBrowserUrl). The sandbox must be up. Only makes things quicker, so a
+ * provider that refuses is taken for one that has none, whatever its reason.
  */
-export const getSandboxBrowserUrl = async (userId: string, id: string, port: number) => {
+export const getSandboxBrowserUrl = (userId: string, id: string, port: number) => {
   const key = `${id}:${port}`
   const now = Date.now()
   for (const [cached, { until }] of browserUrls) if (until <= now) browserUrls.delete(cached)
   const cached = browserUrls.get(key)
   if (cached) return cached.url
-  const { provider, credentials, externalId, context } = await resolveLive(userId, id)
-  const getBrowserUrl = provider.getBrowserUrl
-  const found = getBrowserUrl ? await providerCall(context, () => getBrowserUrl(credentials, externalId, port)) : null
-  const until = Math.min(now + BROWSER_URL_REUSE_MS, (found?.expiresAt ?? Infinity) - 60_000)
-  browserUrls.set(key, { url: found?.url ?? null, until })
-  return found?.url ?? null
+  const find = async () => {
+    const { provider, credentials, externalId } = await resolveLive(userId, id)
+    const found = await provider.getBrowserUrl?.(credentials, externalId, port)
+    if (!found) return null
+    if (found.expiresAt) entry.until = Math.min(entry.until, found.expiresAt - 60_000)
+    if (await socketOpens(daemonSocketUrl(found.url, DAEMON_TERMINAL_PATH), BROWSER_URL_TRY_MS)) return found.url
+    console.warn('[sandbox] no way straight to it', provider.info.id, id)
+    return null
+  }
+  const entry = {
+    until: now + BROWSER_URL_REUSE_MS,
+    url: find().catch((error: unknown) => {
+      console.warn('[sandbox] no url for its port', id, errorReason(error))
+      entry.until = Date.now() + BROWSER_URL_RETRY_MS
+      return null
+    }),
+  }
+  browserUrls.set(key, entry)
+  return entry.url
+}
+
+/** A path on the daemon's own port, from the browser's URL for it, as a WebSocket's. Keeps what the URL carries (a token). */
+export const daemonSocketUrl = (base: string, path: string) => {
+  const url = new URL(base)
+  url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:'
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}${path}`
+  return url.toString()
 }
 
 /**
