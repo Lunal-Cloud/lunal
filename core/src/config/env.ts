@@ -105,8 +105,6 @@ const schema = z
       .string()
       .optional()
       .transform((value) => value === '1' || value === 'true'),
-    /** Safety net on concurrently live sandboxes per user (they run on the user's own account). */
-    MAX_ACTIVE_SANDBOXES_PER_USER: z.coerce.number().int().positive().default(10),
 
     /**
      * GitHub App (Settings → Developer settings → GitHub Apps). All four or

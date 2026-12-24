@@ -1,5 +1,4 @@
 import { DAEMON_TERMINAL_PATH } from '@lunal/shared'
-import { env } from '../config/env.js'
 import type { Sandbox } from '../generated/prisma/client.js'
 import { errorReason } from '../lib/error-reason.js'
 import { badRequest, conflict, HttpError, notFoundError } from '../lib/http-error.js'
@@ -218,11 +217,6 @@ export const createSandbox = async (userId: string, input: CreateSandboxRequest)
   }
 
   await preflight(provider, credential)
-
-  const active = await prisma.sandbox.count({ where: { userId, status: { in: [...ACTIVE_STATUSES] } } })
-  if (active >= env.MAX_ACTIVE_SANDBOXES_PER_USER) {
-    throw conflict('sandbox_limit', `You can run up to ${env.MAX_ACTIVE_SANDBOXES_PER_USER} sandboxes at once.`)
-  }
 
   const os = input.os && input.os !== 'linux' ? input.os : undefined
   const platform = os ? provider.info.platforms?.find((candidate) => candidate.os === os) : undefined
