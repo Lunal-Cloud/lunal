@@ -1,6 +1,7 @@
-import { lstat, mkdir, opendir, readFile, stat, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { lstat, mkdir, opendir, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { FsEntry } from '@lunal/shared'
+import { MAX_DAEMON_FILE_BYTES, type FsEntry } from '@lunal/shared'
 import * as p from './params.ts'
 import { MethodError, type Rpc } from './rpc.ts'
 
@@ -10,8 +11,6 @@ import { MethodError, type Rpc } from './rpc.ts'
  */
 
 const MAX_ENTRIES = 5000
-const MAX_READ_BYTES = 12 * 1024 * 1024
-const MAX_WRITE_BYTES = 12 * 1024 * 1024
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException)?.code
 
@@ -57,7 +56,8 @@ export const registerFiles = (rpc: Rpc) => {
   rpc.on('fs.read', async (raw) => {
     const params = p.object(raw)
     const path = p.path(params)
-    const maxBytes = p.int(params, 'maxBytes', 0, MAX_READ_BYTES)
+    // Older cores ask for up to 12 MiB when saving a snapshot.
+    const maxBytes = Math.min(p.int(params, 'maxBytes', 0, Number.MAX_SAFE_INTEGER), MAX_DAEMON_FILE_BYTES)
 
     let info
     try {
@@ -70,14 +70,21 @@ export const registerFiles = (rpc: Rpc) => {
     if (info.isDirectory()) return { type: 'dir' as const }
     if (!info.isFile()) return { type: 'other' as const }
     if (info.size > maxBytes) return { type: 'file' as const, size: info.size, tooLarge: true as const, base64: null }
-    const bytes = await readFile(path)
-    return { type: 'file' as const, size: bytes.length, tooLarge: false as const, base64: bytes.toString('base64') }
+    // A file can grow after stat, and /proc files often report zero. The inclusive end lets us detect one extra byte.
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const chunk of createReadStream(path, { end: maxBytes })) {
+      size += chunk.length
+      if (size > maxBytes) return { type: 'file' as const, size, tooLarge: true as const, base64: null }
+      chunks.push(chunk)
+    }
+    return { type: 'file' as const, size, tooLarge: false as const, base64: Buffer.concat(chunks, size).toString('base64') }
   })
 
   rpc.on('fs.write', async (raw) => {
     const params = p.object(raw)
     const path = p.path(params)
-    const bytes = Buffer.from(p.string(params, 'base64', Math.ceil(MAX_WRITE_BYTES / 3) * 4), 'base64')
+    const bytes = Buffer.from(p.string(params, 'base64', Math.ceil(MAX_DAEMON_FILE_BYTES / 3) * 4), 'base64')
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, bytes)
     return { size: bytes.length }
