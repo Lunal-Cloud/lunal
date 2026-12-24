@@ -25,3 +25,16 @@ test('an updated SDK is loaded beside the one in use, and a missing update falls
   expect(await version({ LUNAL_SDK_ROOT: join(dir, 'gone') })).toBe('old')
   await expect(loadSdk(env, 'other/index.mjs', 'Not installed.')).rejects.toThrow('Not installed.')
 })
+
+test('reads global npm prefix from ~/.npmrc without spawning npm', async () => {
+  const home = join(dir, 'home')
+  const prefix = join(dir, 'custom-npm')
+  const root = join(prefix, 'lib/node_modules')
+  mkdirSync(home, { recursive: true })
+  mkdirSync(join(root, 'rcpkg'), { recursive: true })
+  writeFileSync(join(home, '.npmrc'), `prefix=${prefix}\n`)
+  writeFileSync(join(root, 'rcpkg/index.mjs'), `export const fromRc = true`)
+  const env = { HOME: home, PATH: '' }
+  const loaded = await loadSdk<{ fromRc: boolean }>(env, 'rcpkg/index.mjs', 'Missing.')
+  expect(loaded.fromRc).toBe(true)
+})

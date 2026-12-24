@@ -1,7 +1,7 @@
 import type { ExecResult } from '@lunal/shared'
 import * as p from './params.ts'
 import type { Rpc } from './rpc.ts'
-import { markPathStale } from './login-path.ts'
+import { loginEnv } from './login-path.ts'
 
 /** Most output kept per stream: a noisy command can't blow up memory or the message. */
 const MAX_OUTPUT_BYTES = 1024 * 1024
@@ -26,17 +26,17 @@ const collect = async (stream: ReadableStream<Uint8Array>) => {
   return dropped ? `${text}\n[output truncated at ${MAX_OUTPUT_BYTES} bytes]` : text
 }
 
-/** Runs a command in a login shell (so tools installed by nvm, pyenv… are on PATH). */
+/** Runs a command with the cached login shell environment (avoiding per-call `bash -lc` startup). */
 export const runCommand = async (input: {
   command: string
   cwd?: string
   env?: Record<string, string>
   timeoutMs: number
 }): Promise<ExecResult> => {
-  markPathStale()
-  const proc = Bun.spawn(['bash', '-lc', input.command], {
+  const baseEnv = await loginEnv()
+  const proc = Bun.spawn(['bash', '-c', input.command], {
     cwd: input.cwd,
-    env: { ...process.env, ...input.env },
+    env: { ...process.env, ...baseEnv, ...input.env },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
