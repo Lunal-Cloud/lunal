@@ -123,6 +123,11 @@ const schema = z
     R2_ACCESS_KEY_ID: z.string().min(1).optional(),
     R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
     R2_BUCKET: z.string().min(1).optional(),
+    /**
+     * For working on the daemon: a folder of binaries built here (daemon/dist), which sandboxes
+     * then download from this server instead of the published ones.
+     */
+    DAEMON_DIR: z.string().min(1).optional(),
     /** PEM private key. `\\n` escapes are accepted for single-line env files. */
     GITHUB_APP_PRIVATE_KEY: z
       .string()
