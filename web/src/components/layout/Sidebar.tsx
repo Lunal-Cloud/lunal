@@ -890,7 +890,7 @@ function PlanButton() {
       </button>
       <Link
         to="/settings/plan#student"
-        className="mx-2 -mt-0.5 mb-1.5 rounded-[6px] py-0.5 text-center text-[12px] text-fg-subtle transition-colors hover:text-foreground"
+        className="mx-2 -mt-0.5 mb-1.5 rounded-[6px] py-0.5 text-center text-[12px] text-fg-subtle underline decoration-fg-faint underline-offset-2 transition-colors hover:text-foreground hover:decoration-current"
       >
         Free for students
       </Link>
