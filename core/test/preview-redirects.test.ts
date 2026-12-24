@@ -19,3 +19,15 @@ test('only redirects back to the previewed server lose their host', () => {
   expect(localLocation('http://localhost:4000/login', 3000)).toBe('http://localhost:4000/login')
   expect(localLocation('https://example.org/login', 3000)).toBe('https://example.org/login')
 })
+
+test('a double slash in the local path stays a path on the preview host', () => {
+  const redirect = localLocation('http://localhost:3000//assets/logo?size=2#icon', 3000)
+  expect(new URL(redirect, page).href).toBe('https://box.preview.example//assets/logo?size=2#icon')
+})
+
+test('a default port follows the protocol of the local redirect', () => {
+  expect(localLocation('https://localhost:443/login', 443)).toBe('/login')
+  expect(localLocation('https://localhost/login', 80)).toBe('https://localhost/login')
+  expect(localLocation('http://[::1]:80/login', 80)).toBe('/login')
+  expect(localLocation('ftp://localhost/pub', 80)).toBe('ftp://localhost/pub')
+})

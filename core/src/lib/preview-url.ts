@@ -16,8 +16,12 @@ export const localLocation = (location: string, port: number) => {
   try {
     // A non-local base leaves relative redirects for the browser to resolve against the current page.
     const target = new URL(location, 'http://preview')
-    const local = ['localhost', '127.0.0.1', '[::1]', '0.0.0.0'].includes(target.hostname) && Number(target.port || 80) === port
-    return local ? `${target.pathname}${target.search}${target.hash}` : location
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return location
+    const targetPort = Number(target.port || (target.protocol === 'https:' ? 443 : 80))
+    if (targetPort !== port || !['localhost', '127.0.0.1', '[::1]', '0.0.0.0'].includes(target.hostname)) return location
+    // An initial // would turn the first path segment into a hostname.
+    const prefix = target.pathname.startsWith('//') ? '/.' : ''
+    return `${prefix}${target.pathname}${target.search}${target.hash}`
   } catch {
     return location
   }
