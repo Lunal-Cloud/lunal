@@ -47,10 +47,11 @@ const attachments = z
   .array(
     z.object({
       name: z.string().trim().min(1).max(255),
-      // Empty means unknown (stored as application/octet-stream).
+      // Empty means unknown (stored as application/octet-stream). Only spaces and tabs are trimmed: other
+      // characters around it (a line break, say) make it not a media type.
       mime: z
         .string()
-        .trim()
+        .overwrite((mime) => mime.replace(/^[ \t]+|[ \t]+$/g, ''))
         .max(MEDIA_TYPE_MAX)
         .refine((mime) => mime === '' || isMediaType(mime), 'Invalid file type.'),
       base64: z.string().max(Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4, 'Each file can be up to 5 MB.'),

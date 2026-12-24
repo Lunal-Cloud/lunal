@@ -71,12 +71,15 @@ const files = (mime: string) => [{ name: 'a.txt', mime, base64: 'aGk=' }]
 const upload = (mime: string) => post('/tasks', { environmentId: 'env', prompt: 'Hi', attachments: files(mime) })
 
 describe('uploading an attachment', () => {
-  test.each(['text/\u0001plain', 'tëxt/plain', 'text/plain\u0000x'])('with mime %j is a 400 validation_error', async (mime) => {
-    const res = await upload(mime)
-    expect(res.status).toBe(400)
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('validation_error')
-    expect(mocks.createTask).not.toHaveBeenCalled()
-  })
+  test.each(['text/\u0001plain', 'tëxt/plain', 'text/plain\u0000x', 'image/png\r\n', '\u00a0image/png'])(
+    'with mime %j is a 400 validation_error',
+    async (mime) => {
+      const res = await upload(mime)
+      expect(res.status).toBe(400)
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('validation_error')
+      expect(mocks.createTask).not.toHaveBeenCalled()
+    },
+  )
 
   test('to a message with a bad mime is a 400 validation_error', async () => {
     const res = await post('/tasks/task/messages', { prompt: 'Hi', attachments: files('text/\u0001plain') })
@@ -88,6 +91,12 @@ describe('uploading an attachment', () => {
   test.each(['image/png', 'text/plain; charset=utf-8', ''])('with mime %j is accepted', async (mime) => {
     mocks.createTask.mockResolvedValue({ id: 'task' })
     expect((await upload(mime)).status).toBe(201)
+  })
+
+  test('with spaces and tabs around its mime keeps just the media type', async () => {
+    mocks.createTask.mockResolvedValue({ id: 'task' })
+    expect((await upload(' image/png\t')).status).toBe(201)
+    expect(mocks.createTask.mock.calls[0]![1].attachments[0].mime).toBe('image/png')
   })
 })
 
