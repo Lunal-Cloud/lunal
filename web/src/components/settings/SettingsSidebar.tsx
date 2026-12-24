@@ -7,8 +7,8 @@ import {
   IconBot,
   IconCube,
   IconLayers,
-  IconKey,
   IconPanelLeftClose,
+  IconPlan,
   IconPlug,
   IconSearch,
   IconSettings,
@@ -40,7 +40,7 @@ export const SETTINGS_PAGES = [
     group: null,
     to: '/settings/plan',
     label: 'Plan',
-    icon: IconKey,
+    icon: IconPlan,
     keywords: 'billing payment license self-host price receipt invoice polar student school free',
   },
   {
