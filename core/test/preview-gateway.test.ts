@@ -10,9 +10,9 @@ vi.mock('../src/lib/prisma.ts', () => ({ prisma: { sandbox: { findUnique: async 
 vi.mock('../src/services/daemon-service.ts', () => ({ ensureDaemon: vi.fn() }))
 vi.mock('../src/services/sandbox-service.ts', () => ({ sandboxToucher: async () => () => {}, withSandboxAwake: vi.fn() }))
 
-// The sandbox replies with HTML headers and no body.
+// The sandbox replies with HTML headers and, for a range request, part of the page.
 let head: HttpResponseHead
-let onEvent: (event: string, data: { id: string }) => void
+let onEvent: (event: string, data: { id: string; data?: string }) => void
 vi.mock('../src/services/daemon-gateway.ts', () => ({
   daemonStatus: () => ({ connected: true }),
   followDaemon: (_sandbox: string, listeners: { onEvent: typeof onEvent }) => {
@@ -20,6 +20,7 @@ vi.mock('../src/services/daemon-gateway.ts', () => ({
     return () => {}
   },
   callDaemon: async (_sandbox: string, _method: string, { id }: { id: string }) => {
+    if (head.status === 206) onEvent('http.data', { id, data: Buffer.from('<html>').toString('base64') })
     onEvent('http.end', { id })
     return head
   },
@@ -38,10 +39,11 @@ afterAll(() => {
   server.close()
 })
 
-const page = (status: number, length: string | null) => {
+const page = (status: number, length: string | null, method = 'GET') => {
   head = { status, statusText: '', headers: [['Content-Type', 'text/html']] }
   if (length !== null) head.headers.push(['Content-Length', length])
-  return fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { headers: { accept: 'text/html' } })
+  if (status === 206) head.headers.push(['Content-Range', 'bytes 0-5/80'])
+  return fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { method, headers: { accept: 'text/html' } })
 }
 
 test.each([
@@ -53,6 +55,20 @@ test.each([
   expect(response.status).toBe(status)
   expect(response.headers.get('content-length')).toBe(length)
   expect(await response.text()).toBe('')
+})
+
+test('HEAD preserves the size of the page without injecting scripts', async () => {
+  const response = await page(200, '80', 'HEAD')
+  expect(response.headers.get('content-length')).toBe('80')
+  expect(await response.text()).toBe('')
+})
+
+test('a partial HTML response still matches its byte range', async () => {
+  const response = await page(206, '6')
+  expect(response.status).toBe(206)
+  expect(response.headers.get('content-range')).toBe('bytes 0-5/80')
+  expect(response.headers.get('content-length')).toBe('6')
+  expect(await response.text()).toBe('<html>')
 })
 
 test('an empty 200 HTML page still gets the preview scripts', async () => {

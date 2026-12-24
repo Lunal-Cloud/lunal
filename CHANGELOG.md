@@ -14,7 +14,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Settings → Plan is tidier, and the student form is easier to fill in.
 - Signing out, or deleting your account, takes you to the website.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
-- Previews leave the page’s original size alone when the server tells the browser to use its cached copy.
+- Previews preserve the original size of cached pages and return exactly the bytes requested for part of a page.
 
 ## web 0.1.0-beta.33 - 2026-12-24
 

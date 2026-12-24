@@ -394,11 +394,11 @@ export const handlePreviewRequest = (req: IncomingMessage, res: ServerResponse) 
           outHeaders = outgoingHeaders(head, preview.port)
           const type = String(outHeaders['content-type'] ?? '').toLowerCase()
           const encoding = String(outHeaders['content-encoding'] ?? 'identity').toLowerCase()
-          // A 304 can describe the cached page’s length even though the response itself has no body.
-          const allowsBody = status >= 200 && status !== 204 && status !== 205 && status !== 304
+          // Keep the original length for bodyless responses and the exact byte range for partial pages.
+          const canInject = status >= 200 && ![204, 205, 206, 304].includes(status)
           inject =
             document &&
-            allowsBody &&
+            canInject &&
             type.startsWith('text/html') &&
             encoding === 'identity' &&
             Number(outHeaders['content-length'] ?? 0) <= MAX_INJECT_BYTES
