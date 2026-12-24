@@ -147,7 +147,7 @@ const holdOrder = new Map<string, Promise<number>>()
  * rather than falling back to a low number that a later list would kill.
  */
 const assignHold = (credentials: Credentials, externalId: string): Promise<{ run: Run; hold: number; name: string }> => {
-  const assignment = (holdOrder.get(externalId)?.catch(() => 0) ?? Promise.resolve(0)).then(async (previous) => {
+  const assignment = (holdOrder.get(externalId) ?? Promise.resolve(0)).then(async (previous) => {
     const run = await sandboxApi(credentials, externalId)
     const processes = await run<BlaxelProcess[]>('GET', '/process')
     const hold = Math.max(newestHold(processes) + 1, previous + 1)
@@ -269,11 +269,12 @@ export const blaxelProvider: SandboxProvider = {
   exec: (credentials, externalId, input) => call(() => runProcess(credentials, externalId, input)),
 
   // The request wakes it if it's in standby; the process it starts keeps it up.
-  keepAwake: (credentials, externalId, timeoutMs) => {
-    const seconds = Number.isFinite(timeoutMs) ? Math.max(1, Math.ceil(timeoutMs / 1000)) : 1
-    const assigned = assignHold(credentials, externalId)
-    return call(async () => {
-      const { run, name } = await assigned
+  keepAwake: (credentials, externalId, timeoutMs) =>
+    call(async () => {
+      if (!Number.isFinite(timeoutMs)) throw new Error(`[blaxel] invalid keepAwake duration: ${timeoutMs}`)
+      const seconds = Math.max(1, Math.ceil(timeoutMs / 1000))
+      // Taken before anything is awaited: the latest call wins, however its requests land.
+      const { run, name } = await assignHold(credentials, externalId)
       await run('POST', '/process', {
         body: {
           name,
@@ -300,8 +301,7 @@ export const blaxelProvider: SandboxProvider = {
       } catch (error) {
         console.warn('[blaxel] older holds', externalId, errorReason(error))
       }
-    })
-  },
+    }),
 
   destroy: (credentials, externalId) =>
     call(async () => {
@@ -310,5 +310,6 @@ export const blaxelProvider: SandboxProvider = {
       } catch (error) {
         if (!isGone(error)) throw error
       }
+      holdOrder.delete(externalId)
     }),
 }

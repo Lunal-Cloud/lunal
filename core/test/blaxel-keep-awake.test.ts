@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { blaxelProvider } from '../src/sandbox/providers/blaxel.ts'
+import type { SandboxProvider } from '../src/sandbox/types.js'
 
 const MINUTE = 60_000
 const credentials = { apiKey: 'key', workspace: 'ws' }
@@ -108,6 +108,7 @@ const fakeSandbox = ({ delays = [], listFails, killFails, finishBeforeKill }: Fa
   return {
     posts,
     events,
+    lists: () => listAttempt,
     holds: () => processes.filter((process) => HOLD_NAME.test(process.name)),
     add: (name: string) =>
       processes.push({ name, command: 'agent', keepAlive: false, endsAt: Infinity, ended: false, killed: false, waiters: [] }),
@@ -121,9 +122,15 @@ const fakeSandbox = ({ delays = [], listFails, killFails, finishBeforeKill }: Fa
   }
 }
 
+/** Fresh module per test, so numbering state from 'box' never carries over. */
+let blaxelProvider: SandboxProvider
 const keepAwake = (ms: number) => blaxelProvider.keepAwake!(credentials, 'box', ms)
 
-beforeEach(() => void vi.useFakeTimers({ now: new Date('2026-12-21T12:00:00Z') }))
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date('2026-12-21T12:00:00Z') })
+  vi.resetModules()
+  ;({ blaxelProvider } = await import('../src/sandbox/providers/blaxel.ts'))
+})
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -203,6 +210,40 @@ describe('Blaxel keepAwake', () => {
     expect(sandbox.awakeFor()).toBe(2 * MINUTE)
   })
 
+  test('two servers numbering together tie, so neither kills the other until the next call clears both', async () => {
+    const sandbox = fakeSandbox()
+    vi.resetModules()
+    const { blaxelProvider: serverA } = await import('../src/sandbox/providers/blaxel.ts')
+    vi.resetModules()
+    const { blaxelProvider: serverB } = await import('../src/sandbox/providers/blaxel.ts')
+    await Promise.all([serverA.keepAwake!(credentials, 'box', 5 * MINUTE), serverB.keepAwake!(credentials, 'box', 2 * MINUTE)])
+    expect(sandbox.posts.map((post) => /^lunal-awake-(\d+)/.exec(post.name)?.[1])).toEqual(['1', '1'])
+    expect(sandbox.events.filter((event) => event.startsWith('kill:'))).toEqual([])
+    expect(sandbox.awakeFor()).toBe(5 * MINUTE)
+    // A later call numbers above both and clears them.
+    await keepAwake(MINUTE)
+    expect(sandbox.events.filter((event) => event.startsWith('kill:'))).toHaveLength(2)
+    expect(sandbox.awakeFor()).toBe(MINUTE)
+  })
+
+  test('numbers above finished old-format holds (no suffix)', async () => {
+    const sandbox = fakeSandbox()
+    const oldNumber = 1_797_864_000_000 // ahead of this test's clock, as a real server's Date.now() was
+    sandbox.addFinished(`lunal-awake-${oldNumber}`)
+    await keepAwake(2 * MINUTE)
+    expect(sandbox.posts[0]!.name).toMatch(new RegExp(`^lunal-awake-${oldNumber + 1}-[a-z0-9]{8}$`))
+    expect(sandbox.awakeFor()).toBe(2 * MINUTE)
+  })
+
+  test('kills a running old-format hold (no suffix)', async () => {
+    const sandbox = fakeSandbox()
+    const old = 'lunal-awake-1000000000000'
+    sandbox.add(old)
+    await keepAwake(2 * MINUTE)
+    expect(sandbox.isRunning(old)).toBe(false)
+    expect(sandbox.awakeFor()).toBe(2 * MINUTE)
+  })
+
   test('starts the new hold before killing older ones', async () => {
     const sandbox = fakeSandbox()
     await keepAwake(5 * MINUTE)
@@ -261,10 +302,17 @@ describe('Blaxel keepAwake', () => {
     expect(warn).toHaveBeenCalledWith('[blaxel] older holds', 'box', 'kill failed')
   })
 
-  test.each([0, -5_000, Number.NaN, Number.POSITIVE_INFINITY])('clamps an invalid duration (%s)', async (ms) => {
+  test.each([0, -5_000])('clamps a short duration (%s) to one second', async (ms) => {
     const sandbox = fakeSandbox()
     await keepAwake(ms)
     expect(sandbox.posts[0]).toMatchObject({ command: 'sleep 1', keepAlive: true, timeout: 61, waitForCompletion: false })
     expect(sandbox.awakeFor()).toBe(1_000)
+  })
+
+  test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])('rejects a non-finite duration (%s)', async (ms) => {
+    const sandbox = fakeSandbox()
+    await expect(keepAwake(ms)).rejects.toThrow(`invalid keepAwake duration: ${ms}`)
+    expect(sandbox.posts).toHaveLength(0)
+    expect(sandbox.lists()).toBe(0)
   })
 })
