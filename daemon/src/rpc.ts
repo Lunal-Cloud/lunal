@@ -1,4 +1,5 @@
 import {
+  encodeSocketData,
   encodeTerminalData,
   type DaemonError,
   type DaemonEvent,
@@ -53,6 +54,9 @@ export class Rpc {
     return this.sender !== null
   }
 
+  /** Whether core takes sockets' messages as binary frames: from its welcome. */
+  binarySockets = false
+
   /** Whether core starts the desktop when asked (`desktop.start`): from its welcome. */
   desktopStart = false
 
@@ -68,6 +72,12 @@ export class Rpc {
   emitTerminalData(id: string, data: Uint8Array) {
     if (this.binarySender) return this.binarySender(encodeTerminalData(id, data))
     return this.emit('terminal.data', { id, data: Buffer.from(data).toString('base64') })
+  }
+
+  /** A message from a socket core opened (`ws.open`): a binary frame where core takes them, else base64 in an event. */
+  emitSocketData(id: string, data: Uint8Array, binary: boolean) {
+    if (this.binarySender && this.binarySockets) return this.binarySender(encodeSocketData(id, data, binary))
+    return this.emit('ws.message', { id, data: Buffer.from(data).toString('base64'), binary })
   }
 
   /** For the connection: how events (and binary frames, if core takes them) go out, or null while disconnected. */

@@ -152,8 +152,7 @@ export const registerPorts = (rpc: Rpc) => {
     sockets.set(id, socket)
     socket.onmessage = (event) => {
       const binary = typeof event.data !== 'string'
-      const data = binary ? Buffer.from(event.data as ArrayBuffer) : Buffer.from(event.data as string, 'utf8')
-      rpc.emit('ws.message', { id, data: data.toString('base64'), binary })
+      rpc.emitSocketData(id, binary ? new Uint8Array(event.data as ArrayBuffer) : Buffer.from(event.data as string, 'utf8'), binary)
     }
     socket.onclose = (event) => {
       if (sockets.get(id) !== socket) return

@@ -150,12 +150,13 @@ export class Connection {
 
   private onWelcome(
     socket: WebSocket,
-    { sandboxId, heartbeatMs, binaryTerminal = false, desktopStart = false, previewLinks = false }: WelcomeMessage,
+    { sandboxId, heartbeatMs, binaryTerminal = false, binarySockets = false, desktopStart = false, previewLinks = false }: WelcomeMessage,
   ) {
     this.state = 'ready'
     this.sandboxId = sandboxId
     this.lastPongAt = Date.now()
     log.info('connected', { sandboxId, binaryTerminal })
+    this.rpc.binarySockets = binarySockets
     this.rpc.desktopStart = desktopStart
     this.rpc.previewLinks = previewLinks
     this.rpc.attach(

@@ -490,13 +490,14 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
     const id = randomUUID()
     let browser: WebSocket | null = null
     let closed: { code: number; reason?: string } | null = null
-    const pending: { bytes: Buffer; binary: boolean }[] = []
+    const pending: { bytes: Uint8Array; binary: boolean }[] = []
     const unsubscribe = subscribe(preview.sandboxId, id, (event, data) => {
-      if (event === 'ws.message' && typeof data?.data === 'string') {
-        const bytes = Buffer.from(data.data, 'base64')
+      if (event === 'ws.message' && (data?.data instanceof Uint8Array || typeof data?.data === 'string')) {
+        // Bytes, or base64 from a daemon that predates binary frames.
+        const bytes = typeof data.data === 'string' ? Buffer.from(data.data, 'base64') : data.data
         const binary = data.binary === true
         if (!browser) return void pending.push({ bytes, binary })
-        if (browser.readyState === browser.OPEN) browser.send(binary ? bytes : bytes.toString('utf8'))
+        if (browser.readyState === browser.OPEN) browser.send(bytes, { binary })
       } else if (event === 'ws.close' || event === 'disconnect') {
         unsubscribe()
         const raw = typeof data?.code === 'number' ? data.code : 1011
@@ -533,7 +534,7 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
     if (opened.protocol) chosenProtocol.set(req, opened.protocol)
     sockets.handleUpgrade(req, socket, head, (ws) => {
       browser = ws
-      for (const { bytes, binary } of pending.splice(0)) ws.send(binary ? bytes : bytes.toString('utf8'))
+      for (const { bytes, binary } of pending.splice(0)) ws.send(bytes, { binary })
       if (closed) return ws.close(closed.code, closed.reason)
       ws.on('message', (data: RawData, isBinary) => {
         const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)

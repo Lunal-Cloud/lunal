@@ -5,7 +5,7 @@ import type { Duplex } from 'node:stream'
 import {
   CloseCode,
   DAEMON_PATH,
-  decodeTerminalData,
+  decodeDaemonFrame,
   HEARTBEAT_MS,
   HELLO_TIMEOUT_MS,
   MAX_MESSAGE_BYTES,
@@ -87,11 +87,11 @@ const accept = (socket: WebSocket) => {
 
   socket.on('message', (data: RawData, isBinary) => {
     if (isBinary) {
-      // Terminal output, the one stream sent binary (no base64, no JSON).
+      // The busy streams (terminal output, a socket's messages) come binary: no base64, no JSON.
       if (!connection) return
       connection.lastSeenAt = Date.now()
-      const frame = decodeTerminalData(Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data)]))
-      if (frame) bus.emit(`event:${connection.sandboxId}`, 'terminal.data', frame)
+      const frame = decodeDaemonFrame(Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data)]))
+      if (frame) bus.emit(`event:${connection.sandboxId}`, frame.event, frame)
       return
     }
     const message = parseDaemonMessage(data.toString())
@@ -193,7 +193,15 @@ const greet = async (socket: WebSocket, token: string, protocol: number, version
   }
   connections.set(sandboxId, connection)
   previous?.socket.close(CloseCode.Replaced, 'another daemon connected')
-  send(socket, { type: 'welcome', sandboxId, heartbeatMs: HEARTBEAT_MS, binaryTerminal: true, desktopStart: true, previewLinks: true })
+  send(socket, {
+    type: 'welcome',
+    sandboxId,
+    heartbeatMs: HEARTBEAT_MS,
+    binaryTerminal: true,
+    binarySockets: true,
+    desktopStart: true,
+    previewLinks: true,
+  })
   console.log('[daemon] connected', sandboxId, `v${version}`)
   bus.emit(`connect:${sandboxId}`)
   return connection

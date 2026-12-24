@@ -295,7 +295,11 @@ export interface DaemonEvents {
   'http.data': { id: string; data: string }
   /** The body is done, or broke off (`error`). */
   'http.end': { id: string; error?: string }
-  /** A frame from a WebSocket opened with `ws.open`; text frames as UTF-8, base64 either way. */
+  /**
+   * A frame from a WebSocket opened with `ws.open`; text frames as UTF-8, base64
+   * either way. A core whose `welcome` says `binarySockets` gets it as a binary
+   * frame instead (see encodeSocketData).
+   */
   'ws.message': { id: string; data: string; binary: boolean }
   'ws.close': { id: string; code: number; reason: string }
   'agent.event': AgentEventEnvelope
@@ -359,6 +363,8 @@ export interface WelcomeMessage {
   heartbeatMs: number
   /** Core takes terminal output as binary frames (see encodeTerminalData). Older cores leave it out. */
   binaryTerminal?: boolean
+  /** Core takes `ws.message` as binary frames (see encodeSocketData). Older cores leave it out. */
+  binarySockets?: boolean
   /** Core starts the desktop when an agent asks (`desktop.start`). Older cores leave it out. */
   desktopStart?: boolean
   /** Core gives an agent links to its sandbox's ports (`preview.link`). Older cores leave it out. */
@@ -449,6 +455,7 @@ export const parseCoreMessage = (raw: string): CoreMessage | null => {
             sandboxId: message.sandboxId,
             heartbeatMs: message.heartbeatMs,
             binaryTerminal: message.binaryTerminal === true,
+            binarySockets: message.binarySockets === true,
             desktopStart: message.desktopStart === true,
             previewLinks: message.previewLinks === true,
           }
@@ -466,29 +473,46 @@ export const parseCoreMessage = (raw: string): CoreMessage | null => {
   }
 }
 
-// Terminal output, the busiest stream, as binary frames: no base64, no JSON.
+// The busiest streams (terminal output, the desktop's picture) as binary frames: no base64, no JSON.
 
 /** A binary frame's first byte: what it carries. */
 const TERMINAL_DATA_FRAME = 1
+const SOCKET_BINARY_FRAME = 2
+const SOCKET_TEXT_FRAME = 3
 
-/** Terminal output as a binary frame: the kind, the terminal id's length and id (ASCII), then the bytes. */
-export const encodeTerminalData = (id: string, data: Uint8Array): Uint8Array<ArrayBuffer> => {
+/** A binary frame: the kind, the length of the id it's for and that id (ASCII), then the bytes. */
+const encodeFrame = (kind: number, id: string, data: Uint8Array): Uint8Array<ArrayBuffer> => {
   const frame = new Uint8Array(2 + id.length + data.length)
-  frame[0] = TERMINAL_DATA_FRAME
+  frame[0] = kind
   frame[1] = id.length
   for (let index = 0; index < id.length; index++) frame[2 + index] = id.charCodeAt(index) & 0x7f
   frame.set(data, 2 + id.length)
   return frame
 }
 
+/** Terminal output as a binary frame, for its terminal's id. */
+export const encodeTerminalData = (id: string, data: Uint8Array) => encodeFrame(TERMINAL_DATA_FRAME, id, data)
+
+/** A `ws.message` as a binary frame, for its socket's id. `binary` says which kind the socket sent, as in the event. */
+export const encodeSocketData = (id: string, data: Uint8Array, binary: boolean) =>
+  encodeFrame(binary ? SOCKET_BINARY_FRAME : SOCKET_TEXT_FRAME, id, data)
+
+export type DaemonFrame =
+  | { event: 'terminal.data'; id: string; data: Uint8Array }
+  | { event: 'ws.message'; id: string; data: Uint8Array; binary: boolean }
+
 /** A binary frame from the daemon, or null if it isn't one we know. */
-export const decodeTerminalData = (frame: Uint8Array): { id: string; data: Uint8Array } | null => {
-  if (frame.length < 2 || frame[0] !== TERMINAL_DATA_FRAME) return null
+export const decodeDaemonFrame = (frame: Uint8Array): DaemonFrame | null => {
+  const kind = frame[0]
+  if (frame.length < 2 || (kind !== TERMINAL_DATA_FRAME && kind !== SOCKET_BINARY_FRAME && kind !== SOCKET_TEXT_FRAME)) return null
   const length = frame[1]!
   if (!length || length > 64 || frame.length < 2 + length) return null
   let id = ''
   for (let index = 0; index < length; index++) id += String.fromCharCode(frame[2 + index]!)
-  return { id, data: frame.subarray(2 + length) }
+  const data = frame.subarray(2 + length)
+  return kind === TERMINAL_DATA_FRAME
+    ? { event: 'terminal.data', id, data }
+    : { event: 'ws.message', id, data, binary: kind === SOCKET_BINARY_FRAME }
 }
 
 /*
