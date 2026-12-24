@@ -32,6 +32,7 @@ import AgentSteps from '@/components/tasks/AgentSteps'
 import AccessChip from '@/components/tasks/AccessChip'
 import RequestCard from '@/components/tasks/run/RequestCard'
 import SlackQuotes from '@/components/tasks/SlackQuotes'
+import { linkedTaskRequest, taskRequestLink, type TaskRequestLink } from '@/lib/taskRequestLink'
 import { preloadFileIcons } from '@/lib/fileIcons'
 import UsageButton from '@/components/agents/UsageButton'
 import Skeleton from '@/components/ui/Skeleton'
@@ -142,6 +143,8 @@ export default function TaskPage() {
 
 /** Opens the task as its page was left, here or on another device. */
 function OpenTask({ task, fresh }: { task: Task; /** Loaded since the page opened, not from the cache. */ fresh: boolean }) {
+  const { search } = useLocation()
+  const requestLink = taskRequestLink(search)
   const [opened, setOpened] = useState(() => layoutFor(task.id, task.layout))
   // Shown from the cache first: if another device changed it since, it opens again as that left it. Only
   // now, not later: a page in use never changes under you.
@@ -151,7 +154,7 @@ function OpenTask({ task, fresh }: { task: Task; /** Loaded since the page opene
     const latest = layoutFor(task.id, task.layout)
     if (latest.elsewhere && latest.savedAt > opened.savedAt) setOpened(latest)
   }
-  return <TaskView key={opened.savedAt} task={task} saved={opened.layout} />
+  return <TaskView key={`${opened.savedAt}:${requestLink ? search : ''}`} task={task} saved={opened.layout} requestLink={requestLink} />
 }
 
 /** Below this width the task's header takes two rows. */
@@ -174,13 +177,13 @@ const readSidebar = (): { open: boolean; tab: SidebarTab } => {
   }
 }
 
-function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
+function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout | null; requestLink: TaskRequestLink | null }) {
   const { sidebarCollapsed } = useOutletContext<ShellContext>()
   const queryClient = useQueryClient()
   const location = useLocation()
   const find = (location.state as FindState | null)?.find
   // A search result is in the chat, whatever was open.
-  const [view, setView] = useState<View>(find ? 'chat' : (saved?.view ?? 'chat'))
+  const [view, setView] = useState<View>(find || requestLink ? 'chat' : (saved?.view ?? 'chat'))
   /** The editor stays mounted once opened, so switching to chat never drops unsaved edits. */
   const [editorOpened, setEditorOpened] = useState(view === 'editor')
   /**
@@ -315,9 +318,9 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
     })
   const createChat = useCreateChat(task.id)
   const closeChat = useCloseChat(task.id)
-  const [chatId, setChatId] = useState(() =>
-    saved?.chatId && task.chats.some((c) => c.id === saved.chatId) ? saved.chatId : task.chats[0]?.id,
-  )
+  const initialChatId = requestLink?.chatId ?? saved?.chatId
+  const [chatId, setChatId] = useState(() => task.chats.find((chat) => chat.id === initialChatId)?.id ?? task.chats[0]?.id)
+  const [dismissedRequestLink, dismissRequestLink] = useState(false)
   // The tab shown last: kept for the moment a picked one isn't in the task yet (a new tab, a frame
   // before it's added), instead of jumping to the first tab and back.
   const [shownId, setShownId] = useState(chatId)
@@ -430,6 +433,7 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   }, [task.chats])
 
   const selectChat = (id: string) => {
+    dismissRequestLink(true)
     setChatId(id)
     nearBottom.current = true
     showView('chat')
@@ -753,12 +757,17 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
                           This task's sandbox was cleaned up after going unused. Your work is saved, and your next message restores it.
                         </p>
                       )}
-                      {chat && lastReply?.status === 'RUNNING' && (
+                      {(requestLink && !dismissedRequestLink || (chat && lastReply?.status === 'RUNNING')) && (
                         <LiveRequestCard
                           stream={stream}
-                          fallbackRun={lastReply.run}
-                          onReply={(requestId, reply) =>
-                            replyToAgent.mutateAsync({ chatId: chat.id, requestId, reply }).catch((error: unknown) => {
+                          fallbackRun={lastReply?.status === 'RUNNING' ? lastReply.run : null}
+                          liveMessageId={liveMessageId}
+                          chatId={chat?.id}
+                          focusLink={dismissedRequestLink ? null : requestLink}
+                          onDismiss={() => dismissRequestLink(true)}
+                          onReply={(runId, requestId, reply) => {
+                            if (!chat) return Promise.resolve()
+                            return replyToAgent.mutateAsync({ chatId: chat.id, runId, requestId, reply }).catch((error: unknown) => {
                               toast.error("Couldn't answer the agent", { description: apiErrorMessage(error) })
                               throw error
                             })
@@ -1232,19 +1241,43 @@ function PendingSteerBubble({ taskId, item, stream }: { taskId: string; item: Pe
 function LiveRequestCard({
   stream,
   fallbackRun,
+  liveMessageId,
+  chatId,
+  focusLink,
+  onDismiss,
   onReply,
 }: {
   stream: LiveStream
   fallbackRun: RunState | null
-  onReply: (requestId: string, reply: RequestReply) => Promise<unknown>
+  liveMessageId: string | undefined
+  chatId: string | undefined
+  focusLink: TaskRequestLink | null
+  onDismiss: () => void
+  onReply: (runId: string, requestId: string, reply: RequestReply) => Promise<unknown>
 }) {
-  const waiting = useLivePart(stream, (live) => {
-    const run = live ?? fallbackRun
-    return run?.status === 'running' ? run.waiting : EMPTY_WAITING
-  })
-  const first = waiting[0]
-  if (!first) return null
-  return <RequestCard key={first.id} request={first} more={waiting.length - 1} onReply={(reply) => onReply(first.id, reply)} />
+  const live = useLivePart(stream, (run) => run)
+  const run = live ?? fallbackRun
+  const waiting = run?.status === 'running' ? run.waiting : EMPTY_WAITING
+  const request = focusLink ? linkedTaskRequest(focusLink, chatId, run) : waiting[0]
+  if (focusLink && !request) {
+    const loading = !live && !fallbackRun && chatId === focusLink.chatId && liveMessageId === focusLink.runId
+    return (
+      <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 text-sm">
+        <span role="status">{loading ? 'Looking for the linked request…' : 'The linked request is no longer pending.'}</span>
+        <Button size="sm" variant="ghost" onClick={onDismiss}>Back to chat</Button>
+      </div>
+    )
+  }
+  if (!run || !request) return null
+  return (
+    <RequestCard
+      key={`${run.id}:${request.id}`}
+      request={request}
+      focusRequest={Boolean(focusLink)}
+      more={waiting.length - 1}
+      onReply={(reply) => onReply(run.id, request.id, reply)}
+    />
+  )
 }
 
 const AgentMessage = memo(function AgentMessage({ taskId, message, stream }: { taskId: string; message: TaskMessage; stream: LiveStream }) {

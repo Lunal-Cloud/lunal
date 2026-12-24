@@ -8,6 +8,9 @@ import { logSlackTaskFailure } from '../lib/slack-task-log.js'
 import { authorizeSlackAction } from './slack-auth-service.js'
 import { authorizeSlackTaskInput, withSlackTaskToken } from './slack-task-routing.js'
 
+import { activeAgentRequests } from './agent-run-service.js'
+import { sendSlackWaitingNotices, slackRequestFingerprint } from './slack-input-notices.js'
+
 type SyncOptions = { chatId?: string; create?: boolean; showMutedOrDisconnected?: boolean }
 const deliveries = new Map<string, Promise<void>>()
 const plain = (text: string) => ({ type: 'plain_text', text })
@@ -98,21 +101,38 @@ const sync = async (taskId: string, options: SyncOptions) => {
   const reply = chat.messages[0]
   const canStop = active && chat.status === 'RUNNING' && reply?.status === 'RUNNING'
   const run = reply?.run as Pick<RunState, 'status'> | undefined
+  const live = activeAgentRequests(binding.chatId)
+  const pending = canStop && !binding.mutedAt && live?.messageId === reply.id && live.waiting.length ? live : null
+  const notify = async () => {
+    if (!pending) return
+    await sendSlackWaitingNotices(binding, input, authorization.versions, pending.runId, pending.waiting, (request) => {
+      const latest = activeAgentRequests(binding.chatId)
+      return (
+        latest?.runId === pending.runId &&
+        latest.waiting.some((waiting) => waiting.id === request.id && slackRequestFingerprint(waiting) === slackRequestFingerprint(request))
+      )
+    }).catch((error: unknown) => logSlackTaskFailure('waiting for input notification', binding.id, error))
+  }
   const state = !active
     ? 'Slack thread disconnected'
     : binding.mutedAt
       ? 'Slack updates muted'
-      : canStop
-        ? 'In progress'
-        : reply?.status === 'FAILED'
-          ? 'Failed'
-          : run?.status === 'stopped' || (reply?.status === 'DONE' && !run && reply.content === 'Stopped.')
-            ? 'Stopped'
-            : reply?.status === 'DONE'
-              ? 'Completed'
-              : 'Ready'
+      : pending
+        ? 'Waiting for input'
+        : canStop
+          ? 'In progress'
+          : reply?.status === 'FAILED'
+            ? 'Failed'
+            : run?.status === 'stopped' || (reply?.status === 'DONE' && !run && reply.content === 'Stopped.')
+              ? 'Stopped'
+              : reply?.status === 'DONE'
+                ? 'Completed'
+                : 'Ready'
   const fingerprint = [binding.controlVersion, state, authorization.canSteer, canStop ? reply.id : ''].join(':')
-  if (binding.cardTs && binding.cardFingerprint === fingerprint) return
+  if (binding.cardTs && binding.cardFingerprint === fingerprint) {
+    await notify()
+    return
+  }
 
   // Authorization and binding revisions can change while reading the status.
   const latest = await authorizeSlackAction({
@@ -149,46 +169,51 @@ const sync = async (taskId: string, options: SyncOptions) => {
       { type: 'actions', elements },
     ],
   }
-  if (binding.cardTs) {
-    await withSlackTaskToken(authorization, (token) => slackApiRequest('chat.update', token, { body: { ...body, ts: binding.cardTs } }))
-  } else {
-    // A follow-up on a legacy binding and the initial acknowledgement can both
-    // request a card. Claim the first post across processes.
-    const now = new Date()
-    const lease = new Date(now.getTime() + 60_000)
-    const claimed = await prisma.slackTaskBinding.updateMany({
-      where: {
-        id: binding.id,
-        controlVersion: binding.controlVersion,
-        cardTs: null,
-        OR: [{ cardLeaseUntil: null }, { cardLeaseUntil: { lte: now } }],
-      },
-      data: { cardLeaseUntil: lease },
-    })
-    if (!claimed.count) return
-    const posted = await withSlackTaskToken(authorization, (token) =>
-      slackApiRequest<{ ts: string }>('chat.postMessage', token, {
-        body: { ...body, thread_ts: binding.threadTs, unfurl_links: false, unfurl_media: false },
-      }),
-    ).catch(async (error: unknown) => {
-      // An explicit rejection didn't create a card. An ambiguous failure keeps
-      // the lease so duplicate deliveries don't immediately post again.
-      if (error instanceof SlackError && error.status < 500) {
-        const retryAt = error.status === 429 ? new Date(Date.now() + (error.retryAfterSec ?? 60) * 1000) : null
-        await prisma.slackTaskBinding.updateMany({ where: { id: binding.id, cardLeaseUntil: lease }, data: { cardLeaseUntil: retryAt } })
-      }
-      throw error
-    })
-    if (typeof posted.ts !== 'string' || !/^\d+\.\d+$/.test(posted.ts)) throw new Error('Slack did not return a status message timestamp.')
+  try {
+    if (binding.cardTs) {
+      await withSlackTaskToken(authorization, (token) => slackApiRequest('chat.update', token, { body: { ...body, ts: binding.cardTs } }))
+    } else {
+      // A follow-up on a legacy binding and the initial acknowledgement can both
+      // request a card. Claim the first post across processes.
+      const now = new Date()
+      const lease = new Date(now.getTime() + 60_000)
+      const claimed = await prisma.slackTaskBinding.updateMany({
+        where: {
+          id: binding.id,
+          controlVersion: binding.controlVersion,
+          cardTs: null,
+          OR: [{ cardLeaseUntil: null }, { cardLeaseUntil: { lte: now } }],
+        },
+        data: { cardLeaseUntil: lease },
+      })
+      if (!claimed.count) return
+      const posted = await withSlackTaskToken(authorization, (token) =>
+        slackApiRequest<{ ts: string }>('chat.postMessage', token, {
+          body: { ...body, thread_ts: binding.threadTs, unfurl_links: false, unfurl_media: false },
+        }),
+      ).catch(async (error: unknown) => {
+        // An explicit rejection didn't create a card. An ambiguous failure keeps
+        // the lease so duplicate deliveries don't immediately post again.
+        if (error instanceof SlackError && error.status < 500) {
+          const retryAt = error.status === 429 ? new Date(Date.now() + (error.retryAfterSec ?? 60) * 1000) : null
+          await prisma.slackTaskBinding.updateMany({ where: { id: binding.id, cardLeaseUntil: lease }, data: { cardLeaseUntil: retryAt } })
+        }
+        throw error
+      })
+      if (typeof posted.ts !== 'string' || !/^\d+\.\d+$/.test(posted.ts))
+        throw new Error('Slack did not return a status message timestamp.')
+      await prisma.slackTaskBinding.updateMany({
+        where: { id: binding.id, cardTs: null, cardLeaseUntil: lease },
+        data: { cardTs: posted.ts, cardLeaseUntil: null },
+      })
+    }
     await prisma.slackTaskBinding.updateMany({
-      where: { id: binding.id, cardTs: null, cardLeaseUntil: lease },
-      data: { cardTs: posted.ts, cardLeaseUntil: null },
+      where: { id: binding.id, controlVersion: binding.controlVersion },
+      data: { cardFingerprint: fingerprint },
     })
+  } finally {
+    await notify()
   }
-  await prisma.slackTaskBinding.updateMany({
-    where: { id: binding.id, controlVersion: binding.controlVersion },
-    data: { cardFingerprint: fingerprint },
-  })
 }
 
 /** Serialize card edits for the task and read the latest bound chat on each delivery. */

@@ -277,7 +277,7 @@ const interaction = z.discriminatedUnion('type', [
     container: z.object({ message_ts: ts.optional(), channel_id: id.optional() }).optional(),
     actions: z.tuple([
       z.union([
-        z.object({ action_id: z.literal('lunal_choose_route'), value: requestId }),
+        z.object({ action_id: z.enum(['lunal_choose_route', 'lunal_answer_question']), value: requestId }),
         threadAction,
         z.object({
           action_id: z.enum(['lunal_retry_context', 'lunal_retry_files', 'lunal_continue_with_files']),
@@ -291,26 +291,49 @@ const interaction = z.discriminatedUnion('type', [
     team: z.object({ id }),
     api_app_id: id.optional(),
     user: z.object({ id, team_id: id.optional() }),
-    view: z.object({
-      callback_id: z.literal('lunal_start_task'),
-      private_metadata: z.union([requestId, reviewReference]),
-      state: z.object({
-        values: z.record(
-          z.string(),
-          z.record(
+    view: z.discriminatedUnion('callback_id', [
+      z.object({
+        callback_id: z.literal('lunal_start_task'),
+        private_metadata: z.union([requestId, reviewReference]),
+        state: z.object({
+          values: z.record(
             z.string(),
-            z.object({
-              value: z.string().nullish(),
-              selected_option: z.object({ value: z.string() }).nullish(),
-              selected_options: z
-                .array(z.object({ value: z.string() }))
-                .max(10)
-                .optional(),
-            }),
+            z.record(
+              z.string(),
+              z.object({
+                value: z.string().nullish(),
+                selected_option: z.object({ value: z.string() }).nullish(),
+                selected_options: z
+                  .array(z.object({ value: z.string() }))
+                  .max(10)
+                  .optional(),
+              }),
+            ),
           ),
-        ),
+        }),
       }),
-    }),
+      z.object({
+        callback_id: z.literal('lunal_answer_question'),
+        id,
+        private_metadata: requestId,
+        state: z.object({
+          values: z.object({
+            answer: z
+              .object({
+                value: z.object({
+                  value: z.string().max(20_000).nullish(),
+                  selected_option: z.object({ value: z.string().max(3) }).nullish(),
+                  selected_options: z
+                    .array(z.object({ value: z.string().max(3) }))
+                    .max(50)
+                    .nullish(),
+                }),
+              })
+              .optional(),
+          }),
+        }),
+      }),
+    ]),
   }),
 ])
 
