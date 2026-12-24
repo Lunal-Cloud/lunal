@@ -4,7 +4,7 @@ import { randomUUID } from 'expo-crypto'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Drawer } from 'expo-router/drawer'
 import * as WebBrowser from 'expo-web-browser'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Keyboard, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import AboveKeyboard from '@/components/AboveKeyboard'
@@ -266,8 +266,13 @@ function OpenTask({ task }: { task: Task }) {
   const update = useUpdateTask(task.id)
   const request = waiting[0]
 
+  const taskContext = useMemo(
+    () => ({ taskId: task.id, root: task.workPath ?? task.sandbox?.workPath }),
+    [task.id, task.workPath, task.sandbox?.workPath],
+  )
+
   return (
-    <TaskContext.Provider value={{ taskId: task.id, root: task.workPath ?? task.sandbox?.workPath }}>
+    <TaskContext.Provider value={taskContext}>
       <Drawer.Screen
         options={{
           header: () => (

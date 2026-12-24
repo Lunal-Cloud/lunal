@@ -227,6 +227,37 @@ const NONE = () => () => {}
 const NOTHING = () => null
 
 /**
+ * Keeps the chat's SSE stream open while `active` without subscribing the
+ * caller to every streaming frame, so container components don't re-render at 60fps.
+ */
+export const useOpenLiveRun = (taskId: string, chatId: string | undefined, active: boolean, onEnd: (finished: LiveRun | null) => void) => {
+  const stream = chatId && active ? streamFor(taskId, chatId) : null
+  useEffect(() => {
+    if (!stream) return
+    stream.onEnd = onEnd
+    return stream.open()
+  }, [stream, onEnd])
+}
+
+/**
+ * Reads a chat's live run (kept open by `useOpenLiveRun` or `useLiveRun`)
+ * inside a leaf component, isolating 60fps updates to that subtree.
+ */
+export const useLiveRunValue = (taskId: string, chatId: string | undefined, active: boolean): LiveRun | null => {
+  const stream = chatId && active ? streamFor(taskId, chatId) : null
+  return useSyncExternalStore(stream?.subscribe ?? NONE, stream?.get ?? NOTHING)
+}
+
+/**
+ * Selects a slice of the live run: the caller only re-renders when `pick`
+ * returns a different reference (e.g., `run.waiting` stays identical across token chunks).
+ */
+export const useLivePart = <T>(taskId: string, chatId: string | undefined, active: boolean, pick: (live: LiveRun | null) => T): T => {
+  const stream = chatId && active ? streamFor(taskId, chatId) : null
+  return useSyncExternalStore(stream?.subscribe ?? NONE, () => pick(stream?.value ?? null))
+}
+
+/**
  * The chat's run while `active` (the chat is running), live. `onEnd` is told
  * when it finishes (even after the chat was left), with the finished run, to
  * show it complete and fetch the saved result.
@@ -237,11 +268,6 @@ export const useLiveRun = (
   active: boolean,
   onEnd: (finished: LiveRun | null) => void,
 ): LiveRun | null => {
-  const stream = chatId && active ? streamFor(taskId, chatId) : null
-  useEffect(() => {
-    if (!stream) return
-    stream.onEnd = onEnd
-    return stream.open()
-  }, [stream, onEnd])
-  return useSyncExternalStore(stream?.subscribe ?? NONE, stream?.get ?? NOTHING)
+  useOpenLiveRun(taskId, chatId, active, onEnd)
+  return useLiveRunValue(taskId, chatId, active)
 }

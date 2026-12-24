@@ -133,7 +133,7 @@ function DevtoolsPanel({
   // And shows it pressed when device mode changes here.
   const syncButton = () =>
     frameRef.current?.contentWindow?.postMessage({ source: TO_DEVTOOLS, type: 'device-mode', enabled: deviceMode }, '*')
-  useEffect(syncButton)
+  useEffect(syncButton, [deviceMode])
 
   if (!target) {
     return (
