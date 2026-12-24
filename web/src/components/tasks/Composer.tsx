@@ -86,13 +86,17 @@ export default function Composer({
   const [pickerMode, setPickerMode] = useState<string | null>(null)
   const modelPickerOpen = pickerMode !== null
 
+  const phone = useMediaQuery(PHONE)
+  // A phone's box is a line shorter: its placeholder is one line.
+  const rows = phone ? Math.min(minRows, 2) : minRows
+
   // Grow with the content, up to a cap.
   useLayoutEffect(() => {
     const textarea = ref.current
     if (!textarea) return
     textarea.style.height = 'auto'
     textarea.style.height = `${Math.min(textarea.scrollHeight, 320)}px`
-  }, [value])
+  }, [value, rows])
 
   const canSend = !disabled && !pending && value.trim() !== ''
 
@@ -144,7 +148,6 @@ export default function Composer({
   const current = Math.min(active, Math.max(items.length - 1, 0))
 
   // Says what / and @ do, once they do something. Not on a phone: it wouldn't fit on the line.
-  const phone = useMediaQuery(PHONE)
   const offers = [offered.length ? '/ for commands' : '', loadFiles ? '@ for files' : ''].filter(Boolean)
   const shownPlaceholder = phone ? phonePlaceholder : !disabled && offers.length ? `${placeholder} Type ${offers.join(', ')}` : placeholder
 
@@ -248,7 +251,7 @@ export default function Composer({
           {attachments && <AttachmentTray items={attachments.items} onRemove={attachments.remove} />}
           <textarea
             ref={ref}
-            rows={minRows}
+            rows={rows}
             value={value}
             disabled={disabled}
             placeholder={shownPlaceholder}
