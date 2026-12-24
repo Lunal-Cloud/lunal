@@ -8,7 +8,7 @@ import {
   type QueryKey,
 } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import type { AccessMode, RequestReply, RunState } from '@lunal/shared'
+import type { AccessMode, RequestReply, RunState, SlackMessageContext } from '@lunal/shared'
 import { retryWhileWaking, wakingRetryDelay } from '@/lib/waking'
 import api from '@/lib/api'
 import { forgetLayout, type ServerLayout } from '@/lib/taskLayout'
@@ -51,6 +51,7 @@ export interface TaskMessage {
   role: 'USER' | 'AGENT'
   status: 'RUNNING' | 'DONE' | 'FAILED'
   content: string
+  slackContext?: SlackMessageContext
   /** What a running reply is doing right now. */
   phase: string | null
   output: string | null

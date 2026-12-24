@@ -349,6 +349,8 @@ model TaskMessage {
   status      MessageStatus    @default(DONE)
   /// Prompt, or the agent's final message.
   content     String           @default("")
+  /// Slack quotes and source identifiers, kept apart from the requester’s prompt.
+  slackContext Json?
   /// What the run is doing right now (starting sandbox, cloning, ...). RUNNING only.
   phase       String?
   /// The CLI's raw event stream, truncated. Agent messages only.

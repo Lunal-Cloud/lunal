@@ -1,3 +1,5 @@
+import type { SlackMessageContext } from '@lunal/shared'
+import { promptWithSlackContext } from '../lib/slack-context-prompt.js'
 import {
   emptyRun,
   finalReply,
@@ -352,7 +354,7 @@ export const chatHistory = async (chatId: string, leaveOut: string[]) => {
     where: { chatId, id: { notIn: leaveOut }, content: { not: '' } },
     orderBy: { createdAt: 'desc' },
     take: HISTORY_MESSAGES,
-    select: { role: true, content: true, run: true },
+    select: { role: true, content: true, run: true, slackContext: true },
   })
   let text = ''
   for (const message of messages) {
@@ -363,7 +365,8 @@ export const chatHistory = async (chatId: string, leaveOut: string[]) => {
             step.kind === 'steer' && step.text.trim() ? [`User: ${step.text.trim()}\n\n`] : [],
           )
         : []
-    const lines = `${steers.join('')}${message.role === 'USER' ? 'User' : 'Assistant'}: ${message.content.trim()}\n\n`
+    const content = promptWithSlackContext(message.content.trim(), message.slackContext as unknown as SlackMessageContext | null)
+    const lines = `${steers.join('')}${message.role === 'USER' ? 'User' : 'Assistant'}: ${content}\n\n`
     if (text.length + lines.length > HISTORY_CHARS) break
     text = lines + text
   }

@@ -1188,6 +1188,27 @@ function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage
             {open ? 'Show less' : 'Show more'}
           </button>
         )}
+        {message.slackContext && (
+          <details className="max-w-full self-stretch rounded-lg border border-line px-3 py-2 text-sm">
+            <summary className="cursor-pointer text-fg-muted">
+              Slack context{message.slackContext.messages.length > 0 && ` (${message.slackContext.messages.length} messages)`}
+            </summary>
+            <a
+              className="my-2 block text-brand hover:underline"
+              href={`https://app.slack.com/archives/${message.slackContext.channelId}/p${message.slackContext.threadTs.replace('.', '')}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open Slack thread
+            </a>
+            {message.slackContext.messages.map(({ ts, text }) => (
+              <blockquote key={ts} className="mb-2 border-l border-line pl-2">
+                <time className="text-xs text-fg-muted">{sentAt(new Date(Number(ts) * 1000).toISOString())}</time>
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
+              </blockquote>
+            ))}
+          </details>
+        )}
         {/* On hover (always, on touch): when it was sent, and copy it. */}
         <div className="flex h-[30px] items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 touch:opacity-100">
           <time
