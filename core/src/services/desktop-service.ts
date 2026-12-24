@@ -215,6 +215,28 @@ const SCREEN_LINK_MS = 12 * 60 * 60_000
 /** Windows or macOS: the screen is the machine's own. */
 const ownScreen = (sandbox: { os: string | null }) => !!sandbox.os && sandbox.os !== 'linux'
 
+/**
+ * The viewer's own "medium" picture (KasmVNC 1.5.2, app/ui.js), at up to 60
+ * frames a second: its presets hold that one to 24, and only "custom" (10)
+ * takes a rate, along with each of the preset's values.
+ */
+const PICTURE = {
+  video_quality: '10',
+  framerate_image_mode: '60',
+  framerate_streaming_mode: '60',
+  jpeg_video_quality: '7',
+  webp_video_quality: '7',
+  dynamic_quality_min: '4',
+  dynamic_quality_max: '9',
+  treat_lossless: '7',
+  max_video_resolution_x: '960',
+  max_video_resolution_y: '540',
+  video_time: '5',
+  video_area: '65',
+  video_scaling: '0',
+  video_out_time: '3',
+}
+
 /** The viewer's settings, as URL parameters. */
 const viewerParams = (prefix: string) =>
   new URLSearchParams({
@@ -228,6 +250,7 @@ const viewerParams = (prefix: string) =>
     clipboard_down: '1',
     clipboard_seamless: '1',
     enable_webp: '1',
+    ...PICTURE,
     // Minutes without input before it lets go of the stream.
     idle_disconnect: '480',
   })
