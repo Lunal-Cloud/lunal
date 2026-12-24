@@ -8,6 +8,7 @@ import AppLoader from '@/components/shared/AppLoader'
 import BetaTag from '@/components/shared/BetaTag'
 import LunalLogo from '@/components/shared/LunalLogo'
 import { peekAuthReturnTo, rememberAuthReturnTo, takeAuthReturnTo } from '@/lib/authReturn'
+import { isSigningOut } from '@/lib/signOut'
 
 const LINKS = [
   { label: 'Sponsor on GitHub', href: 'https://github.com/sponsors/rinkitadhana', Icon: SiGithubsponsors },
@@ -30,6 +31,7 @@ export default function AuthPage() {
     window.location.replace(returnTo)
   }, [isLoaded, isSignedIn, returnTo])
 
+  if (isSigningOut()) return <AppLoader message="Signing out…" />
   if (!isLoaded) return <AppLoader />
   if (isSignedIn) return returnTo ? <AppLoader /> : <Navigate to="/dashboard" replace />
 

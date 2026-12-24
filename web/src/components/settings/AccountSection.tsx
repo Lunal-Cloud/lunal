@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useGetMe } from '@/hooks/useMe'
 import api from '@/lib/api'
 import { apiErrorMessage } from '@/lib/apiError'
+import { leaveSignedOut } from '@/lib/signOut'
 import { toast } from '@/lib/toast'
 
 /** Your account, and the way to delete it. */
@@ -30,8 +31,7 @@ export default function AccountSection() {
       return
     }
     // Clerk may refuse to end a session whose user is gone: a fresh page has none.
-    await logout().catch(() => window.location.assign('/auth'))
-    toast.success('Your account is deleted')
+    await logout().catch(leaveSignedOut)
   }
 
   return (

@@ -9,6 +9,7 @@ import { useNavigate } from 'react-router-dom'
 import { GET_ME_QUERY_KEY, type MeUser } from '@/hooks/useMe'
 import api from '@/lib/api'
 import { takeAuthReturnTo } from '@/lib/authReturn'
+import { leaveSignedOut, setSigningOut } from '@/lib/signOut'
 
 type EmailAuthResult =
   | { ok: true; status: 'signed_in' }
@@ -523,15 +524,23 @@ export function useAuth() {
     }
   }
 
+  /** Signs out, then leaves for Lunal's website. */
   const logout = async () => {
     // Leave the protected route first so ProtectedRoute never re-runs its
     // auth check (and flashes the "Authenticating..." loader) while signOut
-    // clears the session.
+    // clears the session. /auth shows the loader meanwhile.
+    setSigningOut(true)
     navigate('/auth', { replace: true })
     queryClient.removeQueries({ queryKey: ['get-me'] })
-    // Pass a callback so Clerk does an in-app (router) navigation instead of a
-    // full-page redirect to afterSignOutUrl - otherwise "/auth" loads twice.
-    await signOut(() => navigate('/auth', { replace: true }))
+    try {
+      // The callback takes the place of Clerk's own redirect to afterSignOutUrl.
+      await signOut(leaveSignedOut)
+    } catch (error) {
+      // Still signed in: /auth takes them back to the app.
+      setSigningOut(false)
+      navigate('/auth', { replace: true })
+      throw error
+    }
   }
 
   return {
