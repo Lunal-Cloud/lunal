@@ -79,6 +79,19 @@ export const modalProvider: SandboxProvider = {
         placeholder: 'main',
         help: 'Optional. Defaults to your workspace’s default environment.',
       },
+      {
+        key: 'region',
+        label: 'Region',
+        secret: false,
+        required: false,
+        options: [
+          { value: '', label: 'Any' },
+          { value: 'us', label: 'United States' },
+          { value: 'eu', label: 'Europe' },
+          { value: 'ap', label: 'Asia Pacific' },
+        ],
+        help: 'The one nearest you keeps the desktop and terminal quick. Modal charges 1.15× for picking one.',
+      },
     ],
     primaryField: 'tokenSecret',
     templateLabel: 'Container image',
@@ -104,6 +117,7 @@ export const modalProvider: SandboxProvider = {
         env: input.env,
         timeoutMs: input.timeoutMs,
         encryptedPorts: input.ports,
+        ...(credentials.region && { regions: [credentials.region] }),
         ...resources(input.size),
         tags: input.labels,
       })

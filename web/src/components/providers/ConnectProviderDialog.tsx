@@ -111,8 +111,10 @@ export function CredentialForm({
 
   useEffect(() => onPendingChange?.(pending), [pending, onPendingChange])
 
-  // A picked option (a provider) has its own keys page, or none (a custom endpoint).
-  const picked = provider.fields.flatMap((field) => field.options?.find((option) => option.value === values[field.key]) ?? [])[0]
+  // A picked option (a provider) has its own keys page, or none (a custom endpoint). Other choices (a region) have no say.
+  const picked = provider.fields
+    .filter((field) => field.options?.some((option) => option.keysUrl))
+    .flatMap((field) => field.options?.find((option) => option.value === values[field.key]) ?? [])[0]
   const keysUrl = mode === 'subscription' && subscription ? null : picked ? (picked.keysUrl ?? null) : provider.keysUrl
   useEffect(() => onKeysUrlChange?.(keysUrl), [keysUrl, onKeysUrlChange])
 
