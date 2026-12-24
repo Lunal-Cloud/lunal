@@ -158,7 +158,7 @@ function EmailForm() {
               onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
               className={controlInput}
             />
-            <Button type="submit" variant="primary" className={buttonSize} loading={verify.isPending}>
+            <Button type="submit" variant="brand" className={buttonSize} loading={verify.isPending}>
               Verify
             </Button>
             <Button
@@ -189,7 +189,7 @@ function EmailForm() {
               onChange={(event) => setEmail(event.target.value)}
               className={controlInput}
             />
-            <Button type="submit" variant="primary" className={buttonSize} loading={send.isPending}>
+            <Button type="submit" variant="brand" className={buttonSize} loading={send.isPending}>
               Send code
             </Button>
           </div>
@@ -232,7 +232,7 @@ function DocumentForm({ uploadsEnabled }: { uploadsEnabled: boolean }) {
         error={tooBig ? 'That file is over 10 MB.' : submitDocument.error ? messageOf(submitDocument.error) : undefined}
       >
         <div className="flex min-w-0 items-center gap-2">
-          <Button size="sm" onClick={() => input.current?.click()}>
+          <Button className={buttonSize} onClick={() => input.current?.click()}>
             {file ? 'Replace' : 'Choose file'}
           </Button>
           {file && <span className="min-w-0 truncate text-[13px] text-fg-muted">{file.name}</span>}
@@ -249,7 +249,7 @@ function DocumentForm({ uploadsEnabled }: { uploadsEnabled: boolean }) {
           }}
         />
       </Field>
-      <Button type="submit" variant="primary" size="sm" disabled={!file || tooBig} loading={submitDocument.isPending}>
+      <Button type="submit" variant="brand" className={buttonSize} disabled={!file || tooBig} loading={submitDocument.isPending}>
         Send to be checked
       </Button>
     </form>

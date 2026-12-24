@@ -430,6 +430,16 @@
       linear-gradient(var(--btn-hover-top), var(--btn-hover-bottom)) padding-box,
       linear-gradient(var(--btn-edge-top), var(--btn-edge-mid), var(--btn-edge-bottom)) border-box;
   }
+  /* Lunal's own offers (the plan, the student year). */
+  .btn-brand {
+    --shine: var(--on-brand);
+    --dim: color-mix(in srgb, var(--on-brand) 55%, transparent);
+    color: var(--on-brand);
+    background: var(--brand);
+  }
+  .btn-brand:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--brand) 92%, white);
+  }
   .btn-secondary {
     color: var(--foreground);
     background: var(--surface);

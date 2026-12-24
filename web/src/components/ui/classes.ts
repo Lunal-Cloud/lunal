@@ -1,6 +1,6 @@
 import { cx } from './cx'
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive' | 'danger-ghost'
+export type ButtonVariant = 'primary' | 'brand' | 'secondary' | 'ghost' | 'destructive' | 'danger-ghost'
 export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg'
 
 /** Classes for anything that should look like a button (links included). */
