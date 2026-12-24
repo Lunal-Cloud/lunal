@@ -91,12 +91,26 @@ export default function Composer({
   const rows = phone ? Math.min(minRows, 2) : minRows
 
   // Grow with the content, up to a cap.
-  useLayoutEffect(() => {
+  const fitHeight = useCallback(() => {
     const textarea = ref.current
     if (!textarea) return
     textarea.style.height = 'auto'
     textarea.style.height = `${Math.min(textarea.scrollHeight, 320)}px`
-  }, [value, rows])
+  }, [])
+  useLayoutEffect(fitHeight, [fitHeight, value, rows])
+  // Text wraps differently at another width: measured while the window was narrow, the box would stay tall.
+  useEffect(() => {
+    const textarea = ref.current
+    if (!textarea) return
+    let width = textarea.clientWidth
+    const sized = new ResizeObserver(() => {
+      if (textarea.clientWidth === width) return
+      width = textarea.clientWidth
+      fitHeight()
+    })
+    sized.observe(textarea)
+    return () => sized.disconnect()
+  }, [fitHeight])
 
   const canSend = !disabled && !pending && value.trim() !== ''
 
