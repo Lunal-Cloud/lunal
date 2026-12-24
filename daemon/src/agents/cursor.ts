@@ -245,6 +245,7 @@ export const cursorDriver: DriverFactory = (setup) => {
     },
     reply() {
       // Cursor never asks.
+      return false
     },
     close() {
       agent?.close()

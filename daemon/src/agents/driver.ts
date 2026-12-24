@@ -41,7 +41,7 @@ export interface Driver {
   /** Stops the current run as soon as the agent can. */
   stop(): void
   /** Answers a request the current run made. */
-  reply(requestId: string, reply: RequestReply): void
+  reply(requestId: string, reply: RequestReply): boolean
   /** Ends the conversation: the agent's process goes. */
   close(): void
   /**
@@ -104,10 +104,11 @@ export class Requests {
 
   answer(requestId: string, reply: RequestReply) {
     const entry = this.waiting.get(requestId)
-    if (!entry) return
+    if (!entry) return false
     this.waiting.delete(requestId)
     this.emit()({ type: 'request.close', requestId, reply })
     entry.resolve(reply)
+    return true
   }
 
   /** Settles everything still open with no reply (the run stopped). */

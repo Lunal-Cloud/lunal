@@ -1125,10 +1125,17 @@ export const stopChat = async (userId: string, taskId: string, chatId: string, e
 }
 
 /** Answers what the agent asked in the chat. */
-export const answerAgent = async (userId: string, taskId: string, chatId: string, requestId: string, reply: RequestReply) => {
+export const answerAgent = async (
+  userId: string,
+  taskId: string,
+  chatId: string,
+  requestId: string,
+  reply: RequestReply,
+  options: { runId?: string; clarificationOnly?: boolean } = {},
+) => {
   await findTask(userId, taskId)
   const chat = await findChat(taskId, chatId)
-  if (!replyToAgent(chat.id, requestId, reply)) throw conflict('request_gone', 'The agent isn’t waiting for that anymore.')
+  if (!(await replyToAgent(chat.id, requestId, reply, options))) throw conflict('request_gone', 'The agent isn’t waiting for that anymore.')
 }
 
 /** Opens a new chat (tab) in the task: a fresh agent session in the same sandbox. */

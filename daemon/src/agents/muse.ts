@@ -358,7 +358,7 @@ export const museDriver: DriverFactory = (setup) => {
       void turn?.interrupt().catch(() => {})
     },
     reply(requestId, reply) {
-      requests.answer(requestId, reply)
+      return requests.answer(requestId, reply)
     },
     close() {
       requests.drop()

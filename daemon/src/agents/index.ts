@@ -375,6 +375,15 @@ export const registerAgents = (rpc: Rpc) => {
     return { taken: true }
   })
 
+  rpc.on('agent.reply', async (raw) => {
+    const params = p.object(raw)
+    const chat = chats.get(p.string(params, 'chatId', 100))
+    const runId = p.string(params, 'runId', 100)
+    if (!chat?.runId || chat.runId !== runId || chat.ending || chat.stopped) return { accepted: false }
+    const requestId = p.string(params, 'requestId', 500)
+    return { accepted: chat.driver.reply(requestId, p.object(params.reply) as RequestReply) }
+  })
+
   rpc.on('agent.close', async (raw) => {
     closeChat(p.string(p.object(raw), 'chatId', 100))
     return null

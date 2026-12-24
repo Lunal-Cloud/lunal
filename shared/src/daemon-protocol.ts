@@ -1,4 +1,4 @@
-import type { AgentCommand, AgentEvent, AgentInput, AgentModel } from './agent-stream.js'
+import type { AgentCommand, AgentEvent, AgentInput, AgentModel, RequestReply } from './agent-stream.js'
 /*
  * How core and the daemon talk. The daemon runs inside a sandbox and dials
  * out to core over one WebSocket; core never connects to the sandbox.
@@ -159,6 +159,8 @@ export interface DaemonMethods {
   'agent.replay': { params: { runId: string; after: number }; result: { events: AgentEventEnvelope[]; ended: boolean } }
   /** Ends a conversation's agent process (the chat was closed). */
   'agent.close': { params: { chatId: string }; result: null }
+  /** Acknowledges only the reply that consumes a pending request in this run. */
+  'agent.reply': { params: { chatId: string; runId: string; requestId: string; reply: RequestReply }; result: { accepted: boolean } }
   /**
    * Gives the conversation's current run more from the user (see AgentInput
    * 'steer'). Not taken when that run is over or ending: core starts a new one then.
