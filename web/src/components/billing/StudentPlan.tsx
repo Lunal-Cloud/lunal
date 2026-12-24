@@ -95,8 +95,9 @@ function Refusal({ latest }: { latest: Student['latest'] }) {
 
 /** The input with its buttons beside it; they go under it on a phone. */
 const controlRow = 'flex flex-wrap items-center gap-2'
-// 16px on a phone stops iOS from zooming into it.
-const inputClass = fieldClass('sm', 'max-sm:text-base')
+const inputClass = fieldClass('md', 'h-9 sm:text-[13.5px]')
+/** Buttons as tall as the input: 36px, between `sm` and `md`. */
+const buttonSize = '[--fs:13.5px] [--h:36px] [--px:14px]'
 const controlInput = cx(inputClass, 'min-w-48 flex-1')
 
 function EmailForm() {
@@ -130,12 +131,12 @@ function EmailForm() {
               onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
               className={controlInput}
             />
-            <Button type="submit" variant="primary" size="sm" loading={verify.isPending}>
+            <Button type="submit" variant="primary" className={buttonSize} loading={verify.isPending}>
               Verify
             </Button>
             <Button
               variant="ghost"
-              size="sm"
+              className={buttonSize}
               disabled={verify.isPending}
               onClick={() => {
                 setSent(false)
@@ -161,7 +162,7 @@ function EmailForm() {
               onChange={(event) => setEmail(event.target.value)}
               className={controlInput}
             />
-            <Button type="submit" variant="primary" size="sm" loading={send.isPending}>
+            <Button type="submit" variant="primary" className={buttonSize} loading={send.isPending}>
               Send code
             </Button>
           </div>
