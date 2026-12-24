@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
@@ -37,4 +37,56 @@ test('reads global npm prefix from ~/.npmrc without spawning npm', async () => {
   const env = { HOME: home, PATH: '' }
   const loaded = await loadSdk<{ fromRc: boolean }>(env, 'rcpkg/index.mjs', 'Missing.')
   expect(loaded.fromRc).toBe(true)
+})
+
+test('respects a custom npmrc and the last prefix in that file', async () => {
+  const config = join(dir, 'custom.ini')
+  for (const name of ['default', 'old', 'current']) {
+    const root = join(dir, name, 'lib/node_modules/thing')
+    mkdirSync(root, { recursive: true })
+    writeFileSync(join(root, 'index.mjs'), 'export const version = ' + JSON.stringify(name))
+  }
+  writeFileSync(join(dir, '.npmrc'), 'prefix=' + join(dir, 'default') + '\n')
+  writeFileSync(config, 'prefix=' + join(dir, 'old') + '\nprefix=' + join(dir, 'current') + '\n')
+  const env = { HOME: dir, PATH: '', NPM_CONFIG_USERCONFIG: config }
+  const sdk = await loadSdk<{ version: string }>(env, 'thing/index.mjs', 'Missing.')
+  expect(sdk.version).toBe('current')
+})
+
+test('shares in-flight npm lookups, retries failures and refreshes on config changes', async () => {
+  const config = join(dir, 'npmrc')
+  const calls = join(dir, 'calls')
+  writeFileSync(
+    join(dir, 'npm'),
+    '#!/bin/sh\necho root >> "$HOME/calls"\nread -r root < "$npm_config_userconfig" || exit 1\necho "$root"\n',
+    { mode: 0o755 },
+  )
+  const env = { HOME: dir, PATH: dir, npm_config_userconfig: config }
+  const version = async () => (await loadSdk<{ version: string }>(env, 'thing/index.mjs', 'Missing.')).version
+  await expect(version()).rejects.toThrow('Missing.')
+  for (const name of ['one', 'second']) {
+    const root = join(dir, name)
+    mkdirSync(join(root, 'thing'), { recursive: true })
+    writeFileSync(join(root, 'thing/index.mjs'), 'export const version = ' + JSON.stringify(name))
+    writeFileSync(config, root + '\n')
+    expect(await Promise.all([version(), version(), version()])).toEqual([name, name, name])
+    expect(await version()).toBe(name)
+  }
+  expect(readFileSync(calls, 'utf8')).toBe('root\nroot\nroot\n')
+})
+
+test('npmrc interpolation can select different roots for concurrent agents', async () => {
+  writeFileSync(join(dir, '.npmrc'), 'prefix=$' + '{INSTALL_ROOT}\n')
+  writeFileSync(join(dir, 'npm'), '#!/bin/sh\necho "$INSTALL_ROOT/lib/node_modules"\n', { mode: 0o755 })
+  const versions = await Promise.all(
+    ['one', 'two'].map(async (name) => {
+      const prefix = join(dir, name)
+      const root = join(prefix, 'lib/node_modules/thing')
+      mkdirSync(root, { recursive: true })
+      writeFileSync(join(root, 'index.mjs'), 'export const version = ' + JSON.stringify(name))
+      const sdk = await loadSdk<{ version: string }>({ HOME: dir, PATH: dir, INSTALL_ROOT: prefix }, 'thing/index.mjs', 'Missing.')
+      return sdk.version
+    }),
+  )
+  expect(versions).toEqual(['one', 'two'])
 })
