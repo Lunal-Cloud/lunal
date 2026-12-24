@@ -41,15 +41,20 @@ export default function SaveBar({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12, transition: { duration: 0.12 } }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-auto flex w-full max-w-md items-center gap-2 rounded-[14px] bg-surface py-2 pr-2 pl-4 shadow-popover"
+            className="pointer-events-auto flex w-full items-center gap-6 rounded-[14px] border border-border-strong bg-surface p-1.5 pl-4 shadow-popover sm:w-96"
           >
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium">Unsaved changes</span>
-            <Button variant="ghost" size="sm" onClick={onDiscard} disabled={saving}>
-              Discard
-            </Button>
-            <Button variant="primary" size="sm" loading={saving} onClick={onSave} disabled={disabled}>
-              Save changes
-            </Button>
+            <span className="flex min-w-0 flex-1 items-center gap-2.5 text-[13px] font-medium">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-brand ring-3 ring-brand/20" />
+              <span className="truncate">Unsaved changes</span>
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button variant="ghost" size="sm" onClick={onDiscard} disabled={saving}>
+                Discard
+              </Button>
+              <Button variant="brand" size="sm" loading={saving} onClick={onSave} disabled={disabled}>
+                Save changes
+              </Button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
