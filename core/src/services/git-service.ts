@@ -339,31 +339,47 @@ const runForPaths = async (userId: string, taskId: string, input: { repo: string
 }
 
 /** Shell script to stage or unstage all paths in `$LUNAL_PATHS` in a single git invocation. */
-export const stageScript = (stage: boolean) =>
-  stage
-    ? ["printf '%s\\n' \"$LUNAL_PATHS\" | tr '\\n' '\\0' | git add -A --pathspec-from-file=- --pathspec-file-nul"]
-    : [
-        'if git rev-parse -q --verify HEAD >/dev/null 2>&1; then',
-        "  printf '%s\\n' \"$LUNAL_PATHS\" | tr '\\n' '\\0' | git restore --staged --pathspec-from-file=- --pathspec-file-nul",
-        'else',
-        "  printf '%s\\n' \"$LUNAL_PATHS\" | tr '\\n' '\\0' | xargs -0 -r git rm --cached -rq --ignore-unmatch --",
-        'fi',
-      ]
+export const stageScript = (stage: boolean) => {
+  const input = "printf '%s\\n' \"$LUNAL_PATHS\" | tr '\\n' '\\0'"
+  const fromStdin = '--pathspec-from-file=- --pathspec-file-nul'
+  // Even with NUL delimiters, Git interprets names like [id].tsx as patterns by default.
+  const literal = 'export GIT_LITERAL_PATHSPECS=1'
+  if (stage) return [literal, `${input} | git add -A ${fromStdin}`]
+  return [
+    literal,
+    'if git rev-parse -q --verify HEAD >/dev/null 2>&1; then',
+    `  ${input} | git restore --staged ${fromStdin}`,
+    'else',
+    `  ${input} | git rm --cached -rq --ignore-unmatch ${fromStdin}`,
+    'fi',
+  ]
+}
 
-/**
- * Shell script to discard unstaged changes for all paths in `$LUNAL_PATHS` in
- * O(1) git invocations: partition tracked vs. untracked once, then restore / clean in bulk.
- */
+/** Restore tracked paths in bulk. Only clean paths we know are untracked. */
 export const discardScript = () => [
-  'set -e',
+  // A failed ls-files must never look like an empty index.
+  'set -eo pipefail',
+  'export GIT_LITERAL_PATHSPECS=1',
   'D=$(mktemp -d)',
   'trap \'rm -rf "$D"\' EXIT',
   'printf \'%s\\n\' "$LUNAL_PATHS" > "$D/all"',
-  "tr '\\n' '\\0' < \"$D/all\" | xargs -0 -r git ls-files -z -- | tr '\\0' '\\n' > \"$D/tracked\"",
-  // Partition requested paths into tracked (including folders holding tracked files) vs. untracked in one pass.
-  'awk \'FILENAME == tracked { seen[$0]=1; p=$0; while (sub(/\\/[^\\/]+$/, "", p)) seen[p]=1; next } $0 == "" { next } $0 in seen { print > t; next } { print > u }\' tracked="$D/tracked" t="$D/t" u="$D/u" "$D/tracked" "$D/all"',
+  "tr '\\n' '\\0' < \"$D/all\" | xargs -0 git ls-files -z -- | tr '\\0' '\\n' > \"$D/tracked\"",
+  // A directory with tracked children is a restore target, never a recursive clean.
+  String.raw`awk '
+    BEGIN { seen["."]=1 }
+    FILENAME == tracked {
+      seen[$0]=1
+      p=$0
+      while (sub(/\/[^\/]*$/, "", p)) seen[p]=1
+      next
+    }
+    { sub(/\/$/, "") }
+    $0 == "" { next }
+    $0 in seen { print > t; next }
+    { print > u }
+  ' tracked="$D/tracked" t="$D/t" u="$D/u" "$D/tracked" "$D/all"`,
   'if [ -s "$D/t" ]; then tr \'\\n\' \'\\0\' < "$D/t" | git restore --worktree --pathspec-from-file=- --pathspec-file-nul; fi',
-  'if [ -s "$D/u" ]; then tr \'\\n\' \'\\0\' < "$D/u" | xargs -0 -r git clean -fdq --; fi',
+  'if [ -s "$D/u" ]; then tr \'\\n\' \'\\0\' < "$D/u" | xargs -0 git clean -fdq --; fi',
 ]
 
 /** Stages or unstages files (the + and − on a row). */

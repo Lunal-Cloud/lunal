@@ -26,6 +26,54 @@ describe('batched git stageScript and discardScript', () => {
     return dir
   }
 
+  const runScript = (cwd: string, lines: string[], paths: string[]) =>
+    execFileSync('bash', ['-c', lines.join('\n')], { cwd, env: { ...process.env, LUNAL_PATHS: paths.join('\n') }, stdio: 'pipe' })
+
+  it.each(['.', './', 'sub', 'sub/'])('restores tracked edits under %s without deleting a new file', (path) => {
+    const dir = initRepo()
+    mkdirSync(join(dir, 'sub'))
+    const tracked = join(dir, 'sub/tracked.txt')
+    const draft = join(dir, 'sub/draft.txt')
+    writeFileSync(tracked, 'staged')
+    execFileSync('git', ['add', '-A'], { cwd: dir })
+    writeFileSync(tracked, 'edit')
+    writeFileSync(draft, 'unsaved work')
+    runScript(dir, discardScript(), [path])
+    expect(readFileSync(tracked, 'utf8')).toBe('staged')
+    expect(readFileSync(draft, 'utf8')).toBe('unsaved work')
+  })
+
+  it('treats brackets literally when staging, unstaging and discarding', () => {
+    const dir = initRepo()
+    const target = '[id].tsx'
+    for (const name of [target, 'i.tsx']) writeFileSync(join(dir, name), 'base')
+    execFileSync('git', ['add', '-A'], { cwd: dir })
+    execFileSync('git', ['commit', '-qm', 'init'], { cwd: dir })
+    for (const name of [target, 'i.tsx']) writeFileSync(join(dir, name), 'edit')
+    const staged = () => execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: dir, encoding: 'utf8' }).trim()
+    runScript(dir, stageScript(true), [target])
+    expect(staged()).toBe(target)
+    runScript(dir, stageScript(true), ['i.tsx'])
+    runScript(dir, stageScript(false), [target])
+    expect(staged()).toBe('i.tsx')
+    runScript(dir, stageScript(false), ['i.tsx'])
+    runScript(dir, discardScript(), [target])
+    expect(readFileSync(join(dir, target), 'utf8')).toBe('base')
+    expect(readFileSync(join(dir, 'i.tsx'), 'utf8')).toBe('edit')
+  })
+
+  it('never cleans files if Git could not list the index', () => {
+    const dir = initRepo()
+    const draft = join(dir, 'draft.txt')
+    writeFileSync(draft, 'keep me')
+    const bin = join(dir, 'test-bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nif [ "$1" = ls-files ]; then exit 1; fi\nexec "$REAL_GIT" "$@"\n', { mode: 0o755 })
+    const script = ['export REAL_GIT=$(command -v git)', 'export PATH="$PWD/test-bin:$PATH"', ...discardScript()]
+    expect(() => runScript(dir, script, ['draft.txt'])).toThrow()
+    expect(readFileSync(draft, 'utf8')).toBe('keep me')
+  })
+
   it('stages, unstages, and discards tracked, untracked, and special-character paths in bulk', () => {
     const dir = initRepo()
     mkdirSync(join(dir, 'sub'), { recursive: true })
@@ -40,19 +88,16 @@ describe('batched git stageScript and discardScript', () => {
     writeFileSync(join(dir, 'new file.txt'), 'untracked\n')
 
     const paths = ['a.txt', 'sub/with space.txt', 'new file.txt']
-    const runScript = (lines: string[], targetPaths: string[]) =>
-      execFileSync('bash', ['-c', lines.join('\n')], { cwd: dir, env: { ...process.env, LUNAL_PATHS: targetPaths.join('\n') } })
-
-    runScript(stageScript(true), paths)
+    runScript(dir, stageScript(true), paths)
     const staged = execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: dir, encoding: 'utf8' })
     expect(staged).toContain('a.txt')
     expect(staged).toContain('sub/with space.txt')
     expect(staged).toContain('new file.txt')
 
-    runScript(stageScript(false), paths)
+    runScript(dir, stageScript(false), paths)
     expect(execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: dir, encoding: 'utf8' }).trim()).toBe('')
 
-    runScript(discardScript(), paths)
+    runScript(dir, discardScript(), paths)
     expect(readFileSync(join(dir, 'a.txt'), 'utf8')).toBe('one\n')
     expect(readFileSync(join(dir, 'sub/with space.txt'), 'utf8')).toBe('two\n')
     expect(existsSync(join(dir, 'new file.txt'))).toBe(false)
