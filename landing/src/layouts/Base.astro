@@ -20,8 +20,10 @@ const { title = siteTitle, description = siteDescription, noindex = false } = As
 
 // Link previews need absolute URLs. They come from `site` in astro.config.mjs;
 // until that is set, the tags fall back to root-relative paths.
+// Apps keep a preview image by its address, for days: raise ?v= whenever og.png changes
+// (here, soon.astro and web/index.html).
 const absolute = (path: string) => (Astro.site ? new URL(path, Astro.site).href : path)
-const ogImage = absolute('/og.png')
+const ogImage = absolute('/og.png?v=2')
 const pageUrl = Astro.site ? new URL(Astro.url.pathname, Astro.site).href : undefined
 const home = Astro.site?.href
 
