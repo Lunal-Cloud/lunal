@@ -17,8 +17,20 @@ const PACKAGES = [
 ].join(' ')
 
 /**
+ * FFmpeg's libraries, which KasmVNC loads to send the screen as H.264 video.
+ * Named by version, so by system. Without them it sends images.
+ */
+const VIDEO_LIBRARIES = `case "$VERSION_CODENAME" in
+        trixie) video="libavcodec61 libavformat61 libavutil59 libswscale8";;
+        bookworm) video="libavcodec59 libavformat59 libavutil57 libswscale6";;
+        noble) video="libavcodec60 libavformat60 libavutil58 libswscale7";;
+        jammy) video="libavcodec58 libavformat58 libavutil56 libswscale5";;
+      esac`
+
+/**
  * Installs whatever's missing: KasmVNC (from its GitHub release) and the desktop's
  * packages. Run on first start, or ahead of time when building a sandbox template.
+ * A desktop that's there without the video libraries is left as it is: it works.
  */
 export const installCommand = () => `
 D=${DIR}; mkdir -p $D
@@ -43,7 +55,10 @@ if [ $missing = 1 ]; then
       deb=$D/kasmvnc.deb
       curl -fsSL -o $deb "https://github.com/kasmtech/KasmVNC/releases/download/v${KASMVNC_VERSION}/kasmvncserver_\${ID}_\${VERSION_CODENAME}_${KASMVNC_VERSION}_$(dpkg --print-architecture).deb" || exit 1
     fi
-    $SUDO apt-get install -y -qq --no-install-recommends $deb ${PACKAGES}
+    $SUDO apt-get install -y -qq --no-install-recommends $deb ${PACKAGES} && {
+      ${VIDEO_LIBRARIES}
+      $SUDO apt-get install -y -qq --no-install-recommends $video || true
+    }
   } > $D/install.log 2>&1 || { echo "Installing the desktop failed: $(tail -c 400 $D/install.log)" >&2; exit 1; }
   rm -f $D/kasmvnc.deb
 fi

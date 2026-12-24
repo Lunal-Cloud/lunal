@@ -292,6 +292,8 @@ export default function DesktopView({
             onLoad={() => hosted && setStatus((s) => (s.state === 'connecting' ? { ...s, state: 'connected' } : s))}
             // Clipboard: copy and paste sync with the desktop where the browser allows it.
             allow="clipboard-read; clipboard-write; fullscreen; keyboard-map"
+            // An even size: the desktop takes it, and its video can't show an odd one's last row or column.
+            style={{ width: 'round(down, 100%, 2px)', height: 'round(down, 100%, 2px)' }}
             className={`absolute inset-0 size-full border-0 ${connected ? '' : 'invisible'}`}
           />
         )}

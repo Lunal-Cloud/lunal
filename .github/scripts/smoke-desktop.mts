@@ -15,11 +15,32 @@ const page = `<body style="margin:0;height:100vh;background:#0a0"><script>
   let keys = ''
   onkeydown = (event) => (keys += event.key).includes('hi') && fetch('/typed')
 </script>`
+/** The desktop's own viewer, framed as the web app frames it: what it says it streams, and whether a picture shows. */
+const watched = Promise.withResolvers<{ codec: string; drawn: boolean }>()
+let viewer = ''
+const framing = () => `<body style="margin:0"><iframe src="${viewer}" style="border:0;width:1000px;height:700px"></iframe><script>
+  let codec = ''
+  onmessage = ({ data }) => data.action === 'update_codecs' && (codec = String(data.value.current))
+  setInterval(() => {
+    const canvases = [...document.querySelector('iframe').contentDocument.querySelectorAll('canvas')]
+    const small = document.createElement('canvas').getContext('2d')
+    const drawn = canvases.some((canvas) => {
+      if (!canvas.width || !canvas.height) return false
+      small.drawImage(canvas, 0, 0, 40, 40)
+      return new Set(small.getImageData(0, 0, 40, 40).data).size > 8
+    })
+    if (codec && drawn) fetch('/watched?codec=' + codec)
+  }, 500)
+</script>`
 const server = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
-  fetch(request) {
-    const { pathname } = new URL(request.url)
+  async fetch(request) {
+    const { pathname, searchParams } = new URL(request.url)
+    if (pathname === '/watched') watched.resolve({ codec: searchParams.get('codec') ?? '', drawn: true })
+    if (pathname === '/framing') return new Response(framing(), { headers: { 'content-type': 'text/html' } })
+    const file = Bun.file(`/usr/share/kasmvnc/www${pathname}`)
+    if (pathname !== '/' && (await file.exists())) return new Response(file)
     if (pathname === '/opened') opened.resolve()
     if (pathname === '/clicked') clicked.resolve()
     if (pathname === '/typed') typed.resolve()
@@ -36,7 +57,7 @@ const screen = Bun.spawn(
     '-c',
     `printf 'smoke\\nsmoke\\n' | kasmvncpasswd -u smoke -w /tmp/kasmpasswd >/dev/null 2>&1
 exec Xvnc :99 -geometry 1600x1000 -depth 24 -interface 127.0.0.1 -websocketPort 6901 -httpd /usr/share/kasmvnc/www \\
-  -sslOnly 0 -SecurityTypes None -KasmPasswordFile /tmp/kasmpasswd -AlwaysShared -nolisten tcp`,
+  -sslOnly 0 -SecurityTypes None -KasmPasswordFile /tmp/kasmpasswd -AlwaysShared -nolisten tcp -videoCodec h264`,
   ],
   { stdout: 'inherit', stderr: 'inherit' },
 )
@@ -87,6 +108,13 @@ try {
   assert.match(await within('the stream', greeting((link.result as { path: string }).path)), /^RFB /)
   assert.equal(await within('the refusal', greeting('/desktop/wrong')), 'refused')
   console.log('Desktop stream straight from the daemon passed')
+
+  // And in the desktop's own viewer, over that stream: as H.264 (-1027), drawn. Off without FFmpeg's libraries.
+  const { path } = (await rpc.call('desktop.link', { port: 6901, authorization, ttlMs: 60_000 })).result as { path: string }
+  viewer = `/vnc.html?${new URLSearchParams({ autoconnect: '1', host: '127.0.0.1', port: String(port), encrypt: '0', path: path.slice(1), resize: 'off', video_quality: '10', framerate_streaming_mode: '60', video_stream_quality: '33', gop: '60' })}`
+  await openPage(`http://127.0.0.1:${server.port}/framing`)
+  assert.deepEqual(await within('the picture', watched.promise), { codec: '-1027', drawn: true })
+  console.log('Desktop as H.264 video passed')
 } finally {
   screen.kill('SIGKILL')
   await server.stop(true)

@@ -32,8 +32,10 @@ export { DESKTOP_PORT }
  * the input skip core: the viewer (still served through the gateway) connects
  * to the daemon itself, which adds the password (daemon/src/desktop-direct.ts).
  *
- * KasmVNC sends only what changed, in parallel, at a quality that drops while
- * things move and sharpens when they stop, which keeps it smooth on small VMs.
+ * KasmVNC sends the screen as H.264 video where it can (the libraries for it
+ * are installed and the browser plays it): a fraction of the data of images
+ * when things move. Otherwise as images of only what changed, at a quality that
+ * drops while things move and sharpens when they stop.
  *
  * The sandbox image has it installed (off until first opened: a couple of
  * seconds to start); other images install it on first use, about a minute.
@@ -129,8 +131,11 @@ if ! running xvnc && xdpyinfo >/dev/null 2>&1; then
 fi
 running xvnc || rm -f /tmp/.X${DISPLAY.slice(1)}-lock /tmp/.X11-unix/X${DISPLAY.slice(1)}
 printf '%s\\n%s\\n' "$DESKTOP_PASSWORD" "$DESKTOP_PASSWORD" | kasmvncpasswd -u ${DESKTOP_USER} -w $D/kasmpasswd >/dev/null 2>&1
+# Its other codecs are too slow without a GPU. Off (images) without the libraries, which older installs lack.
+VIDEO=""
+ls /usr/lib/*/libavcodec.so.* /usr/lib/*/libavformat.so.* /usr/lib/*/libswscale.so.* >/dev/null 2>&1 && VIDEO="-videoCodec h264"
 start xvnc Xvnc ${DISPLAY} -geometry ${WIDTH}x${HEIGHT} -depth 24 -interface 127.0.0.1 -websocketPort ${DESKTOP_PORT} \\
-  -httpd /usr/share/kasmvnc/www -sslOnly 0 -SecurityTypes None -KasmPasswordFile $D/kasmpasswd -AlwaysShared -nolisten tcp
+  -httpd /usr/share/kasmvnc/www -sslOnly 0 -SecurityTypes None -KasmPasswordFile $D/kasmpasswd -AlwaysShared -nolisten tcp $VIDEO
 for i in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 xdpyinfo >/dev/null 2>&1 || { echo "The desktop server didn't start: $(tail -c 300 $D/xvnc.log)" >&2; exit 1; }
 # Desktops started before we used XFCE ran fluxbox: replace it.
@@ -237,6 +242,13 @@ const PICTURE = {
   video_out_time: '3',
 }
 
+/**
+ * And its video, which it picks itself where there is any. The quality is
+ * x264's CRF counted down from 51, so 18: text stays sharp, where the viewer's
+ * own 43 sends far more for no visible gain. A whole picture once in 60 frames.
+ */
+const VIDEO = { video_stream_quality: '33', gop: '60' }
+
 /** The viewer's settings, as URL parameters. */
 const viewerParams = (prefix: string) =>
   new URLSearchParams({
@@ -251,6 +263,7 @@ const viewerParams = (prefix: string) =>
     clipboard_seamless: '1',
     enable_webp: '1',
     ...PICTURE,
+    ...VIDEO,
     // Minutes without input before it lets go of the stream.
     idle_disconnect: '480',
   })
