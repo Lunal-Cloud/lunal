@@ -7,6 +7,7 @@ import Button from '@/components/ui/Button'
 import { fieldClass } from '@/components/ui/classes'
 import { cx } from '@/components/ui/cx'
 import Field from '@/components/ui/Field'
+import Skeleton from '@/components/ui/Skeleton'
 import { useSchoolEmail, useStudent, useSubmitDocument, type Student } from '@/hooks/useStudent'
 import { apiErrorMessage } from '@/lib/apiError'
 import { toast } from '@/lib/toast'
@@ -24,8 +25,14 @@ const messageOf = (error: unknown) =>
 
 const started = () => toast.success('You have Self-host free for a year', { description: 'Start your first task.' })
 
-/** Settings → Plan: the Self-host plan free for students, by school email or by a document we check. */
-export default function StudentPlan() {
+const TITLE = 'Student?'
+const DESCRIPTION = 'Get Self-host free for a year, and renew it while you’re still studying.'
+
+/**
+ * Settings → Plan: the Self-host plan free for students, by school email or by a document we check.
+ * `skeleton` holds its place while it loads, where it's expected to show.
+ */
+export default function StudentPlan({ skeleton = false }: { skeleton?: boolean }) {
   const student = useStudent()
   const data = student.data
   const [byDocument, setByDocument] = useState(false)
@@ -35,6 +42,7 @@ export default function StudentPlan() {
   useEffect(() => {
     if (shown && hash === '#student') window.document.getElementById('student')?.scrollIntoView({ block: 'center' })
   }, [shown, hash])
+  if (skeleton && student.isLoading) return <StudentSkeleton />
   // Bought it, or most of a free year is left: nothing to ask for.
   if (!data?.canApply) return null
   const pending = data.latest?.status === 'PENDING'
@@ -43,12 +51,8 @@ export default function StudentPlan() {
   return (
     <SettingsSection
       id="student"
-      title={data.until ? 'Renew your student year' : 'Student?'}
-      description={
-        data.emailAllowed
-          ? 'Get Self-host free for a year, and renew it while you’re still studying.'
-          : 'Send a current student ID or enrollment letter for another free year.'
-      }
+      title={data.until ? 'Renew your student year' : TITLE}
+      description={data.emailAllowed ? DESCRIPTION : 'Send a current student ID or enrollment letter for another free year.'}
     >
       {pending ? (
         <div className={rowsClass}>
@@ -79,6 +83,29 @@ export default function StudentPlan() {
           )}
         </div>
       )}
+    </SettingsSection>
+  )
+}
+
+/** The email form's shape, as tall as the real one, so nothing moves when it lands. */
+function StudentSkeleton() {
+  return (
+    <SettingsSection id="student" title={TITLE} description={DESCRIPTION}>
+      <div aria-busy className={cx(cardClass, 'divide-y divide-border')}>
+        <div className="p-4">
+          <Skeleton widths={[100]} className="h-5 w-20 justify-center px-0.5" />
+          <div className="mt-[7px] flex items-center gap-2">
+            <div className="flex h-9 min-w-0 flex-1 items-center rounded-lg px-3 shadow-[inset_0_0_0_var(--hairline)_var(--border)]">
+              <Skeleton widths={[100]} className="w-36" />
+            </div>
+            <Skeleton widths={[100]} className="w-24" lineClassName="h-9 rounded-[9px]!" />
+          </div>
+          <Skeleton widths={[100]} className="mt-[7px] h-[17px] w-44 justify-center px-0.5" />
+        </div>
+        <div className="px-4 py-3">
+          <Skeleton widths={[100]} className="h-5 w-60 justify-center" />
+        </div>
+      </div>
     </SettingsSection>
   )
 }

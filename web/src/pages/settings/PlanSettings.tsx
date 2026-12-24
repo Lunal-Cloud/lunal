@@ -6,6 +6,7 @@ import Button from '@/components/ui/Button'
 import { Loading } from '@/components/ui/Spinner'
 import { IconCheck } from '@/icons'
 import { useBilling, usePortal } from '@/hooks/useBilling'
+import { useStudent } from '@/hooks/useStudent'
 import { apiErrorMessage } from '@/lib/apiError'
 import { toast } from '@/lib/toast'
 
@@ -16,6 +17,8 @@ const BOUGHT_PERKS = new Set(['Pay once', 'Free lifetime updates'])
 export default function PlanSettings() {
   const billing = useBilling()
   const portal = usePortal()
+  // Asked for along with the plan, not after it, so the student section comes sooner.
+  useStudent()
   const data = billing.data
   const studentUntil = data?.studentUntil
 
@@ -79,7 +82,7 @@ export default function PlanSettings() {
           <SettingsSection title="No plan yet" description="Set everything up for free. Starting tasks needs the Self-host plan.">
             <SelfHostPlan wide />
           </SettingsSection>
-          <StudentPlan />
+          <StudentPlan skeleton />
         </>
       )}
       {/* A free year about to end can be renewed. */}
