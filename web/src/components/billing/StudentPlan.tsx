@@ -95,7 +95,9 @@ function Refusal({ latest }: { latest: Student['latest'] }) {
 
 /** The input with its buttons beside it; they go under it on a phone. */
 const controlRow = 'flex flex-wrap items-center gap-2'
-const controlInput = 'min-w-48 flex-1'
+// 16px on a phone stops iOS from zooming into it.
+const inputClass = fieldClass('sm', 'max-sm:text-base')
+const controlInput = cx(inputClass, 'min-w-48 flex-1')
 
 function EmailForm() {
   const { send, verify } = useSchoolEmail()
@@ -126,13 +128,14 @@ function EmailForm() {
               maxLength={6}
               value={code}
               onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
-              className={fieldClass('md', controlInput)}
+              className={controlInput}
             />
-            <Button type="submit" variant="primary" loading={verify.isPending}>
+            <Button type="submit" variant="primary" size="sm" loading={verify.isPending}>
               Verify
             </Button>
             <Button
               variant="ghost"
+              size="sm"
               disabled={verify.isPending}
               onClick={() => {
                 setSent(false)
@@ -156,9 +159,9 @@ function EmailForm() {
               placeholder="you@university.edu"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className={fieldClass('md', controlInput)}
+              className={controlInput}
             />
-            <Button type="submit" variant="primary" loading={send.isPending}>
+            <Button type="submit" variant="primary" size="sm" loading={send.isPending}>
               Send code
             </Button>
           </div>
@@ -192,7 +195,7 @@ function DocumentForm({ uploadsEnabled }: { uploadsEnabled: boolean }) {
           maxLength={200}
           value={school}
           onChange={(event) => setSchool(event.target.value)}
-          className={fieldClass()}
+          className={inputClass}
         />
       </Field>
       <Field
