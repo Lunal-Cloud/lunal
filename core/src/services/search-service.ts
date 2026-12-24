@@ -160,8 +160,9 @@ const isRegex = process.env.LUNAL_REGEX === '1';
 const replacement = process.env.LUNAL_REPLACE ?? '';
 const maxBytes = Number(process.env.LUNAL_MAX_BYTES || 1048576);
 const maxFiles = Number(process.env.LUNAL_MAX_FILES || 500);
-const rawPaths = process.env.LUNAL_PATHS !== undefined ? process.env.LUNAL_PATHS : fs.readFileSync(0, 'utf8');
-const paths = rawPaths.split('\\n').map((p) => p.trim()).filter(Boolean);
+const paths = process.env.LUNAL_PATHS !== undefined
+  ? JSON.parse(process.env.LUNAL_PATHS)
+  : fs.readFileSync(0, 'utf8').split('\\n').filter(Boolean);
 if (paths.length > maxFiles) {
   console.error('TOO_MANY_FILES');
   process.exit(4);
@@ -257,7 +258,8 @@ export const replaceInFiles = async (userId: string, taskId: string, input: Sear
     LUNAL_REPLACE: input.replace,
     LUNAL_MAX_BYTES: String(MAX_FILE_BYTES),
     LUNAL_MAX_FILES: String(MAX_REPLACE_FILES),
-    ...(explicitPaths ? { LUNAL_PATHS: explicitPaths.join('\n') } : { Q: input.query }),
+    // A confirmed path can itself contain spaces, tabs or a newline.
+    ...(explicitPaths ? { LUNAL_PATHS: JSON.stringify(explicitPaths) } : { Q: input.query }),
   }
   const runJs = `if command -v node >/dev/null 2>&1; then JS=node; elif command -v bun >/dev/null 2>&1; then JS=bun; else exit 127; fi`
   const scriptArg = quote(IN_SANDBOX_REPLACE_SCRIPT)

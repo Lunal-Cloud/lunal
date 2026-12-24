@@ -85,6 +85,21 @@ describe('batched git stageScript and discardScript', () => {
 })
 
 describe('in-sandbox replaceInFiles script', () => {
+  it('keeps whitespace in confirmed paths and leaves similarly named files alone', () => {
+    const dir = makeTemp('lunal-replace-test-')
+    const selected = [' note.txt', 'tail.txt ', 'line\nbreak.txt']
+    const others = ['note.txt', 'tail.txt', 'line', 'break.txt']
+    for (const name of [...selected, ...others]) writeFileSync(join(dir, name), 'cat')
+
+    execFileSync(process.execPath, ['-e', IN_SANDBOX_REPLACE_SCRIPT], {
+      cwd: dir,
+      env: { LUNAL_ROOT: dir, LUNAL_SOURCE: 'cat', LUNAL_REPLACE: 'dog', LUNAL_PATHS: JSON.stringify(selected) },
+    })
+
+    for (const name of selected) expect(readFileSync(join(dir, name), 'utf8')).toBe('dog')
+    for (const name of others) expect(readFileSync(join(dir, name), 'utf8')).toBe('cat')
+  })
+
   it('replaces matches locally, handles regex groups, skips binaries, and blocks escapes', () => {
     const dir = makeTemp('lunal-replace-test-')
     const outside = makeTemp('lunal-outside-')
@@ -104,7 +119,7 @@ describe('in-sandbox replaceInFiles script', () => {
         LUNAL_REPLACE: 'bar_$1',
         LUNAL_MAX_BYTES: '1048576',
         LUNAL_MAX_FILES: '500',
-        LUNAL_PATHS: ['a.ts', 'bin.dat', '../secret.txt'].join('\n'),
+        LUNAL_PATHS: JSON.stringify(['a.ts', 'bin.dat', '../secret.txt']),
       },
     })
     const markerLine = stdout.split('\n').find((line) => line.startsWith('__LUNAL_REPLACE__'))!
