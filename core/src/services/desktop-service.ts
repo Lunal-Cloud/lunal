@@ -10,7 +10,8 @@ import { DESKTOP_PORT, DESKTOP_USER, desktopAuthorization, desktopLinkPrefix, LI
 import { DESKTOP_DIR as DIR, installCommand } from './desktop-install.js'
 import { previewOrigin } from '../lib/preview-url.js'
 import { callDaemon, daemonStatus, notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
-import { callSandbox } from './daemon-service.js'
+import { BINARY, callSandbox, INSTALL_DIR, prepareScreen } from './daemon-service.js'
+import { AUTHORIZATION_VAR, startScreen, STOP_SCREEN } from './windows-screen.js'
 import { endSandboxScreen, getSandboxBrowserUrl, getSandboxScreen, sandboxToucher } from './sandbox-service.js'
 
 export { DESKTOP_PORT }
@@ -40,8 +41,10 @@ export { DESKTOP_PORT }
  * The sandbox image has it installed (off until first opened: a couple of
  * seconds to start); other images install it on first use, about a minute.
  *
- * Windows and macOS sandboxes have a screen of their own, always on: there the
- * provider's viewer is framed instead, and none of the above runs.
+ * Windows and macOS sandboxes have a screen of their own, always on, and none of
+ * the above runs. Windows' is sent as video by a program of ours on the same
+ * port, with its own viewer (windows-screen.ts); macOS' (and Windows' when that
+ * can't run) comes in the provider's viewer, framed instead.
  */
 
 /** The starting size; the viewer resizes the screen to fit its panel. */
@@ -208,7 +211,7 @@ const liveSandbox = async (userId: string, taskId: string) => {
 }
 
 export interface DesktopSession {
-  /** KasmVNC's viewer, on the sandbox's own origin, to frame. Works for 12 hours, reconnects included. */
+  /** KasmVNC's viewer (or on Windows, ours), on the sandbox's own origin, to frame. Works for 12 hours, reconnects included. */
   url: string
   /** The same viewer streaming straight from the sandbox, where that's possible: quicker. `url` is for when it can't connect. */
   directUrl?: string
@@ -358,10 +361,34 @@ export const serveAgentDesktops = () =>
     )
   })
 
-/** Starts the task's desktop if needed and returns the link to its viewer. */
-export const startDesktop = async (userId: string, taskId: string): Promise<DesktopSession> => {
+/** Gets a Windows sandbox's own screen streaming. False when it can't be, for now or at all. */
+const bringUpScreen = async (userId: string, sandboxId: string) => {
+  try {
+    const started = await exec(userId, sandboxId, startScreen(`${INSTALL_DIR}/${BINARY}.exe`), 30_000, {
+      [AUTHORIZATION_VAR]: desktopAuthorization(sandboxId),
+    })
+    if (started.stdout.includes('READY')) return true
+  } catch (error) {
+    console.warn('[desktop] windows screen failed', sandboxId, errorReason(error))
+  }
+  // Still downloading, or a sandbox from before it was: ready for a later start.
+  void prepareScreen(sandboxId).catch(() => {})
+  return false
+}
+
+/**
+ * Starts the task's desktop if needed and returns the link to its viewer.
+ * `video`: the caller can show a Windows screen in our viewer (it takes a
+ * browser that decodes video itself); without it, that comes in the provider's.
+ */
+export const startDesktop = async (userId: string, taskId: string, { video = false } = {}): Promise<DesktopSession> => {
   const sandbox = await liveSandbox(userId, taskId)
-  if (ownScreen(sandbox)) return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true }
+  if (ownScreen(sandbox)) {
+    if (video && sandbox.os === 'windows' && (await bringUpScreen(userId, sandbox.id))) {
+      return { url: `${previewOrigin(sandbox.id, DESKTOP_PORT)}${desktopLinkPrefix(userId, sandbox.id)}/` }
+    }
+    return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true }
+  }
   await bringUp(userId, sandbox.id)
   const prefix = desktopLinkPrefix(userId, sandbox.id)
   const viewer = `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}/vnc.html`
@@ -389,7 +416,10 @@ export const desktopInUse = async (userId: string, taskId: string) => {
  */
 export const stopDesktop = async (userId: string, taskId: string) => {
   const sandbox = await liveSandbox(userId, taskId)
-  if (ownScreen(sandbox)) return endSandboxScreen(userId, sandbox.id)
+  if (ownScreen(sandbox)) {
+    if (sandbox.os === 'windows') await exec(userId, sandbox.id, STOP_SCREEN, 30_000)
+    return endSandboxScreen(userId, sandbox.id)
+  }
   const result = await exec(
     userId,
     sandbox.id,

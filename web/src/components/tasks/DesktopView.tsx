@@ -12,7 +12,7 @@ import { confirm } from '@/components/ui/ConfirmDialog'
 type Status =
   | { state: 'idle' }
   | { state: 'starting' }
-  | { state: 'connecting' | 'connected'; url: string; hosted: boolean; fallback?: string }
+  | { state: 'connecting' | 'connected'; url: string; hosted: boolean; fallback?: string; providers?: boolean }
   | { state: 'closed'; message: string }
 
 /** How long a stream straight from the sandbox gets to connect before going through Lunal instead. */
@@ -31,9 +31,10 @@ type ViewerMessage = { action?: string; value?: unknown }
  * stream comes straight from the sandbox where it can, else through Lunal.
  * Stays mounted while hidden, so switching views keeps the connection.
  *
- * A Windows or macOS sandbox shows the machine's own screen instead, in its
- * provider's viewer ("hosted"): it's always on, so there's nothing to stop,
- * and the viewer has its own tools and says nothing to this page.
+ * A Windows or macOS sandbox shows the machine's own screen instead: it's always
+ * on, so there's nothing to stop. Windows' comes in our own viewer, which talks
+ * to this page like KasmVNC's. Where that doesn't work, and on macOS, it's in
+ * the provider's ("hosted"), which has its own tools and says nothing here.
  */
 export default function DesktopView({
   task,
@@ -59,11 +60,12 @@ export default function DesktopView({
   const ownScreen = os === 'windows' || os === 'macos'
   const origin = url ? new URL(url).origin : null
 
-  const start = async () => {
+  /** `video`: false to have a Windows screen in its provider's viewer. */
+  const start = async (video = 'VideoDecoder' in window) => {
     setStatus({ state: 'starting' })
     try {
       // Starts the desktop the first time (a few seconds); instant after that.
-      const session = (await api.post(`/tasks/${task.id}/desktop`, undefined, { timeout: 330_000 })).data.data as {
+      const session = (await api.post(`/tasks/${task.id}/desktop`, { video }, { timeout: 330_000 })).data.data as {
         url: string
         directUrl?: string
         hosted?: boolean
@@ -74,6 +76,7 @@ export default function DesktopView({
         hosted: !!session.hosted,
         // Straight from the sandbox: this if that doesn't connect, or drops.
         fallback: session.directUrl && session.url,
+        providers: ownScreen && !session.hosted,
       })
       onPower(true)
     } catch (error) {
@@ -116,18 +119,26 @@ export default function DesktopView({
   }
 
   const fallback = shown?.fallback
-  /** Through Lunal instead. False when it already is. */
+  /** Our viewer of a Windows screen, which its provider's can stand in for. */
+  const providers = shown?.providers ?? false
+  const startRef = useRef(start)
+  startRef.current = start
+  /** Through Lunal instead, or in the provider's viewer. False when it already is. */
   const fallBack = useCallback(() => {
+    if (providers) {
+      void startRef.current(false)
+      return true
+    }
     if (!fallback) return false
     setStatus({ state: 'connecting', url: fallback, hosted: false })
     return true
-  }, [fallback])
+  }, [fallback, providers])
   const connecting = status.state === 'connecting'
   useEffect(() => {
-    if (!connecting || !fallback) return
+    if (!connecting || !(fallback || providers)) return
     const timer = setTimeout(fallBack, DIRECT_TIMEOUT_MS)
     return () => clearTimeout(timer)
-  }, [connecting, fallback, fallBack])
+  }, [connecting, fallback, providers, fallBack])
 
   // The viewer reports its connection; anything else posting here is ignored.
   useEffect(() => {

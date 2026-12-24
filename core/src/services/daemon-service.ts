@@ -1,8 +1,10 @@
 import type { DaemonMethod, DaemonMethods } from '@lunal/shared'
 import { LIGHT_DESKTOP } from './windows-desktop.js'
+import { SCREEN_SETUP, SCREEN_SETUP_TIMEOUT_MS } from './windows-screen.js'
 import { env } from '../config/env.js'
 import { daemonToken } from '../lib/crypto.js'
 import { HttpError } from '../lib/http-error.js'
+import { prisma } from '../lib/prisma.js'
 import { daemonManifest } from './daemon-binary.js'
 import { callDaemon, daemonStatus, waitForDaemon } from './daemon-gateway.js'
 import { bumpTokenVersion, currentTokenVersion } from './sandbox-tokens.js'
@@ -21,10 +23,10 @@ import { execOnProvider, withSandboxAwake } from './sandbox-service.js'
  * sandbox or snapshot gets today's daemon.
  */
 
-const BINARY = 'lunal-daemon'
+export const BINARY = 'lunal-daemon'
 const LOG = '/tmp/lunal-daemon.log'
 /** Where a downloaded daemon goes: the image's own user may not write to /usr/local/bin. */
-const INSTALL_DIR = '$HOME/.lunal/bin'
+export const INSTALL_DIR = '$HOME/.lunal/bin'
 /** A daemon already running (a resumed sandbox) gets this long to reconnect on its own. */
 const RECONNECT_GRACE_MS = 8_000
 /** A freshly started daemon gets this long to connect. */
@@ -248,6 +250,18 @@ const connect = async (userId: string, sandboxId: string) => {
   )
 }
 
+/** Gets a Windows sandbox what its screen needs, so it's there when the desktop is opened. Not waited for. */
+export const prepareScreen = async (sandboxId: string) => {
+  const sandbox = await prisma.sandbox.findUnique({ where: { id: sandboxId }, select: { os: true } })
+  if (sandbox?.os !== 'windows') return
+  await callDaemon(
+    sandboxId,
+    'exec',
+    { command: SCREEN_SETUP, timeoutMs: SCREEN_SETUP_TIMEOUT_MS },
+    { timeoutMs: SCREEN_SETUP_TIMEOUT_MS + 10_000 },
+  )
+}
+
 /** Connects in flight, by sandbox: concurrent callers share one. */
 const connecting = new Map<string, Promise<void>>()
 
@@ -257,6 +271,7 @@ export const ensureDaemon = (userId: string, sandboxId: string) => {
   const inflight = connecting.get(sandboxId)
   if (inflight) return inflight
   const job = connect(userId, sandboxId).finally(() => connecting.delete(sandboxId))
+  void job.then(() => prepareScreen(sandboxId)).catch(() => {})
   connecting.set(sandboxId, job)
   return job
 }

@@ -298,7 +298,8 @@ tasksRouter.put('/:id/files/content', async (req, res) => {
 /** Starts the task's desktop and returns the link to its viewer. */
 tasksRouter.post('/:id/desktop', async (req, res) => {
   const { id } = idParam.parse(req.params)
-  const session = await startDesktop(req.user!.id, id)
+  const { video } = z.object({ video: z.boolean().default(false) }).parse(req.body ?? {})
+  const session = await startDesktop(req.user!.id, id, { video })
   const [url, directUrl] = await Promise.all([
     reachablePreview(req, session.url),
     session.directUrl ? reachablePreview(req, session.directUrl) : undefined,
