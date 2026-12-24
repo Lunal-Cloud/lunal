@@ -21,6 +21,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Students have their own page at lunal.cloud/students. Its button takes you through sign-in and on to verifying.
 - The student form sits beside the Self-host plan in Settings → Plan, with a link to it in the sidebar.
 - Santa's gift is now 75% off Furlo.
+- In Replace All, `$1` and `$2` stay as typed when the regular expression has no capture groups. They used to insert the match position or the whole file.
 
 ## web 0.1.0-beta.32 - 2026-12-24
 
