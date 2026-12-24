@@ -19,6 +19,7 @@ process.env.GITHUB_APP_PRIVATE_KEY = generateKeyPairSync('rsa', {
 }).privateKey
 
 const { app } = await import('../src/app.js')
+const { checkSlackClarifications } = await import('./slack-clarifications-fixture.mjs')
 const { syncSlackThreadCard } = await import('../src/services/slack-thread-card.js')
 const { getTask, toTaskDto } = await import('../src/services/task-service.js')
 const { encrypt } = await import('../src/lib/crypto.js')
@@ -182,6 +183,10 @@ try {
         channel: channelId,
         permalink: `https://fixture.slack.com/archives/${channelId}/p${ts.replace('.', '')}`,
       })
+    }
+    if (name === 'conversations.open') {
+      assert.equal(body.users, person)
+      return Response.json({ ok: true, channel: { id: dmId } })
     }
     if (name === 'chat.postMessage') return Response.json({ ok: true, ts: `1771234567.${String(calls.length).padStart(6, '0')}` })
     if (name === 'views.open') return Response.json({ ok: true, view: { id: `V${calls.length}` } })
@@ -655,6 +660,7 @@ try {
   // The start acknowledgement runs independently of sandbox setup and can
   // arrive after a fast fixture failure. Drain it before testing a new event.
   await until(async () => (await readTask(rootTs))?.cardTs)
+  await checkSlackClarifications({ server, binding: replacement, owner, teamId, appId, person, otherPerson, dmId, calls, post, until })
 
   const missingTs = '1771111111.000011'
   const callsBeforeMissing = calls.length
@@ -674,7 +680,7 @@ try {
     async () => (await prisma.slackInstallation.findUniqueOrThrow({ where: { id: installationId } })).status === 'RECONNECT_REQUIRED',
   )
 
-  console.log('PASS: signed Slack task starts, context import, thread controls, follow-up routing, restart confirmation, and revocation')
+  console.log('PASS: signed Slack starts, context, controls, clarifications, exact approval links, and revocation')
 } finally {
   globalThis.fetch = origFetch
   await new Promise((resolve) => server.close(resolve))
