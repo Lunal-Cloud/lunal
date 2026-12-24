@@ -798,8 +798,26 @@ model SlackTaskBinding {
   chatId           String            @unique
   chat             TaskChat          @relation(fields: [chatId, taskId], references: [id, taskId], onDelete: Cascade)
   createdAt        DateTime          @default(now())
+  inputNotices     SlackInputNotice[]
 
   @@unique([installationId, channelId, activeThreadTs])
   @@index([installationId, channelId, threadTs, createdAt], map: "SlackTaskBinding_thread_history_idx")
   @@unique([chatId, taskId])
+}
+
+
+/// A private Slack notification and opaque action reference for one pending request.
+model SlackInputNotice {
+  id                 String           @id @default(uuid())
+  bindingId          String
+  binding            SlackTaskBinding @relation(fields: [bindingId], references: [id], onDelete: Cascade)
+  runId              String
+  requestId          String
+  requestFingerprint String
+  slackUserId        String
+  linkId             String
+  linkVersion        Int
+  createdAt          DateTime         @default(now())
+
+  @@unique([bindingId, runId, requestId, linkId, linkVersion], map: "SlackInputNotice_request_link_key")
 }

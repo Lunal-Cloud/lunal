@@ -208,8 +208,8 @@ export const useRefreshTask = (taskId: string) => {
 /** Answers what the agent is waiting on in a chat. */
 export const useReplyToAgent = (taskId: string) =>
   useMutation({
-    mutationFn: async (input: { chatId: string; requestId: string; reply: RequestReply }) =>
-      api.post(`/tasks/${taskId}/chats/${input.chatId}/reply`, { requestId: input.requestId, reply: input.reply }),
+    mutationFn: async (input: { chatId: string; runId?: string; requestId: string; reply: RequestReply }) =>
+      api.post(`/tasks/${taskId}/chats/${input.chatId}/reply`, { requestId: input.requestId, runId: input.runId, reply: input.reply }),
   })
 
 /*

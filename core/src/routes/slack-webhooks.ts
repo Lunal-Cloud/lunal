@@ -18,6 +18,8 @@ const verified = (req: Request) =>
     signature: req.header('x-slack-signature'),
   })
 
+import { slackClarificationAcknowledgement, submitSlackClarification } from '../services/slack-clarifications.js'
+
 const dispatch = (requestId: string, work: Promise<unknown>) => {
   void work.catch((error: unknown) => logSlackTaskFailure('webhook dispatch', requestId, error))
 }
@@ -157,6 +159,21 @@ slackWebhooksRouter.post('/interactions', express.raw({ type: 'application/x-www
   }
   if (!interaction) {
     res.status(200).end()
+    return
+  }
+  if (interaction.type === 'view_submission' && interaction.view.callback_id === 'lunal_answer_question') {
+    const acknowledgement = slackClarificationAcknowledgement(interaction.view)
+    res.json(acknowledgement)
+    if (acknowledgement.response_action === 'update') {
+      dispatch(
+        interaction.view.private_metadata,
+        submitSlackClarification(interaction.view, {
+          teamId: interaction.team.id,
+          userId: interaction.user.id,
+          appId: interaction.api_app_id,
+        }),
+      )
+    }
     return
   }
   if (interaction.type === 'view_submission') {
