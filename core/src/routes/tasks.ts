@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { requireAuth } from '../middleware/auth.js'
 import { SEARCH_QUERY_MAX, searchTasks } from '../services/task-search.js'
-import { desktopAction, desktopScreenshot, startDesktop, stopDesktop } from '../services/desktop-service.js'
+import { desktopInUse, desktopAction, desktopScreenshot, startDesktop, stopDesktop } from '../services/desktop-service.js'
 import { createEntry, deleteEntries, listFiles, readFile, renameEntry, writeFile } from '../services/file-service.js'
 import { fileIndex, replaceInFiles, searchFiles, searchQuery } from '../services/search-service.js'
 import { discardFiles, getGitState, gitOperation, readGitVersion, runGit, stageFiles } from '../services/git-service.js'
@@ -299,7 +299,18 @@ tasksRouter.put('/:id/files/content', async (req, res) => {
 tasksRouter.post('/:id/desktop', async (req, res) => {
   const { id } = idParam.parse(req.params)
   const session = await startDesktop(req.user!.id, id)
-  res.json({ data: { ...session, url: await reachablePreview(req, session.url) } })
+  const [url, directUrl] = await Promise.all([
+    reachablePreview(req, session.url),
+    session.directUrl ? reachablePreview(req, session.directUrl) : undefined,
+  ])
+  res.json({ data: { ...session, url, ...(directUrl && { directUrl }) } })
+})
+
+/** The page says someone is on the desktop: it counts as use of the sandbox. */
+tasksRouter.post('/:id/desktop/active', async (req, res) => {
+  const { id } = idParam.parse(req.params)
+  await desktopInUse(req.user!.id, id)
+  res.status(204).end()
 })
 
 /** Shuts the task's desktop down, with everything open on it. */

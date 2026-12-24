@@ -297,6 +297,8 @@ export interface DaemonEvents {
   'terminal.direct': { id: string }
   /** Someone is typing in a shell connected straight to the daemon (at most every so often): the sandbox is in use. */
   'terminal.active': { id: string }
+  /** Someone is using the desktop on a stream straight from the daemon (at most every so often): the sandbox is in use. */
+  'desktop.active': Record<string, never>
   /** A piece of an `http.request` response's body, base64. */
   'http.data': { id: string; data: string }
   /** The body is done, or broke off (`error`). */
@@ -552,3 +554,14 @@ export const DAEMON_TERMINAL_PATH = '/terminal'
  * provider has no URL for the port or the browser can't reach it.
  */
 export const DAEMON_DESKTOP_PATH = '/desktop'
+
+/** What a person does, among the messages the desktop's viewer sends: keys (4, 255), the mouse (5, 188) and the clipboard (6). */
+const DESKTOP_INPUT = [4, 5, 6, 188, 255]
+/** How often use of a desktop is passed on, at most. */
+export const DESKTOP_ACTIVE_EVERY_MS = 10_000
+/**
+ * Whether a message from the desktop's viewer is someone using it. The rest
+ * comes with nobody there: the viewer asks for the picture, and says it's
+ * still open every few seconds.
+ */
+export const isDesktopInput = (message: Uint8Array) => DESKTOP_INPUT.includes(message[0]!)

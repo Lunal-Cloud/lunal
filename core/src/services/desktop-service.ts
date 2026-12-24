@@ -11,7 +11,7 @@ import { DESKTOP_DIR as DIR, installCommand } from './desktop-install.js'
 import { previewOrigin } from '../lib/preview-url.js'
 import { callDaemon, daemonStatus, notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
 import { callSandbox } from './daemon-service.js'
-import { endSandboxScreen, getSandboxBrowserUrl, getSandboxScreen } from './sandbox-service.js'
+import { endSandboxScreen, getSandboxBrowserUrl, getSandboxScreen, sandboxToucher } from './sandbox-service.js'
 
 export { DESKTOP_PORT }
 
@@ -358,6 +358,15 @@ export const startDesktop = async (userId: string, taskId: string): Promise<Desk
   if (!direct) return { url }
   for (const [name, value] of Object.entries(direct)) params.set(name, value)
   return { url, directUrl: `${viewer}?${params}` }
+}
+
+/**
+ * Someone is on the task's desktop, says the page showing it: the only word of
+ * it for a Mac, whose screen comes from its provider. Never brings a sandbox back.
+ */
+export const desktopInUse = async (userId: string, taskId: string) => {
+  const task = await prisma.task.findFirst({ where: { id: taskId, userId }, include: { sandbox: true } })
+  if (task?.sandbox?.status === 'RUNNING') (await sandboxToucher(userId, task.sandbox.id))()
 }
 
 /**

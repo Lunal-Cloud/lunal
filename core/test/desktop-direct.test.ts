@@ -20,6 +20,7 @@ vi.mock('../src/services/sandbox-service.ts', () => ({
   endSandboxScreen: vi.fn(),
   getSandboxScreen: vi.fn(),
   getSandboxBrowserUrl: mocks.browserUrl,
+  sandboxToucher: vi.fn(),
 }))
 
 const { startDesktop } = await import('../src/services/desktop-service.ts')

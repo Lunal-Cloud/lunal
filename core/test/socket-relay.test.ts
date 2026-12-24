@@ -7,19 +7,21 @@ import { WebSocket } from 'ws'
 /* A browser's WebSocket through core to a daemon, over real sockets: the desktop's picture and a dev server's hot reload. */
 
 const box = 'relaysandbox1'
+const touch = vi.hoisted(() => vi.fn())
 vi.mock('../src/lib/prisma.ts', () => ({
   prisma: { sandbox: { findUnique: async () => ({ id: 'relaysandbox1', status: 'RUNNING', tokenVersion: 1, userId: 'u' }) } },
 }))
 vi.mock('../src/services/daemon-service.ts', () => ({ ensureDaemon: async () => {} }))
 vi.mock('../src/services/devtools-service.ts', () => ({ DEVTOOLS_UI_VERSION: '1', CHII_TARGET_JS: new URL(import.meta.url) }))
 vi.mock('../src/services/sandbox-service.ts', () => ({
-  sandboxToucher: async () => () => {},
+  sandboxToucher: async () => touch,
   withSandboxAwake: (_user: string, _id: string, _ms: number, fn: () => unknown) => fn(),
 }))
 const { daemonToken } = await import('../src/lib/crypto.ts')
 const { previewOrigin } = await import('../src/lib/preview-url.ts')
 const { handleDaemonUpgrade, waitForDaemon } = await import('../src/services/daemon-gateway.ts')
-const { handlePreviewUpgrade } = await import('../src/services/preview-gateway.ts')
+const { desktopLinkPrefix, DESKTOP_PORT } = await import('../src/services/desktop-access.ts')
+const { handlePreviewUpgrade, serveDesktopActivity } = await import('../src/services/preview-gateway.ts')
 
 const http = createServer()
 http.on(
@@ -91,4 +93,39 @@ test('and in base64 from a daemon that predates them', async () => {
     { data: picture, binary: true },
     { data: Buffer.from('héllo'), binary: false },
   ])
+})
+
+test('using the desktop keeps its sandbox up; a viewer left open doesn’t', async () => {
+  const clock = vi.spyOn(Date, 'now')
+  const later = (ms: number) => clock.mockReturnValue(performance.timeOrigin + performance.now() + ms)
+  const got = vi.fn()
+  daemon.on('message', (raw: Buffer) => raw.includes('"ws.send"') && got())
+  opened = () => {}
+  const browser = new WebSocket(`${base}${desktopLinkPrefix('u', box)}/websockify`, {
+    headers: { host: new URL(previewOrigin(box, DESKTOP_PORT)).host },
+  })
+  await new Promise((done, fail) => browser.on('open', done).on('error', fail))
+  touch.mockClear()
+  const say = async (...bytes: number[]) => {
+    const before = got.mock.calls.length
+    browser.send(Buffer.from(bytes))
+    await vi.waitFor(() => expect(got.mock.calls.length).toBe(before + 1))
+  }
+  later(20_000)
+  await say(185) // still open
+  await say(3, 1) // the picture, please
+  expect(touch).not.toHaveBeenCalled()
+  await say(5, 0) // the mouse
+  await say(4, 1) // a key
+  expect(touch).toHaveBeenCalledTimes(1)
+  later(40_000)
+  await say(4, 1)
+  expect(touch).toHaveBeenCalledTimes(2)
+
+  // On a stream core doesn't see, the daemon says so.
+  serveDesktopActivity()
+  daemon.send(JSON.stringify({ type: 'event', event: 'desktop.active', data: {} }))
+  await vi.waitFor(() => expect(touch).toHaveBeenCalledTimes(3))
+  clock.mockRestore()
+  browser.terminate()
 })

@@ -15,12 +15,13 @@ import { recoverInterruptedRuns } from './services/task-service.js'
 import { createTerminalServer } from './services/terminal-service.js'
 import { servePreviewLinks } from './services/preview-service.js'
 import { createDevtoolsServer } from './services/devtools-service.js'
-import { handlePreviewUpgrade, usePreviewDevtools } from './services/preview-gateway.js'
+import { handlePreviewUpgrade, serveDesktopActivity, usePreviewDevtools } from './services/preview-gateway.js'
 
 await loadLegacyTokenCutoff()
 await recoverInterruptedRuns()
 startSandboxSweeper()
 serveAgentDesktops()
+serveDesktopActivity()
 servePreviewLinks()
 void refreshAcpRegistry()
 void refreshModelList()

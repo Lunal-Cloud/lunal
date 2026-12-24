@@ -2,12 +2,12 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { HeaderList, HttpResponseHead } from '@lunal/shared'
+import { DESKTOP_ACTIVE_EVERY_MS, isDesktopInput, type HeaderList, type HttpResponseHead } from '@lunal/shared'
 import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { devtoolsToken, previewSignature } from '../lib/crypto.js'
 import { previewBase as base } from '../lib/preview-url.js'
 import { prisma } from '../lib/prisma.js'
-import { callDaemon, daemonStatus, followDaemon, notifyDaemon } from './daemon-gateway.js'
+import { callDaemon, daemonStatus, followDaemon, notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
 import { ensureDaemon } from './daemon-service.js'
 import { authorizeDesktopRequest, DESKTOP_PORT } from './desktop-access.js'
 import { CHII_TARGET_JS, type createDevtoolsServer } from './devtools-service.js'
@@ -75,6 +75,9 @@ const reach = async (sandboxId: string) => {
   sandboxes.set(sandboxId, { touch, expires: Date.now() + CACHE_MS })
   return true
 }
+
+/** Using a desktop keeps its sandbox up: these are the streams that don't come through here (see below for the ones that do). */
+export const serveDesktopActivity = () => onDaemonEvent('desktop.active', (sandboxId) => void reach(sandboxId).catch(() => {}))
 
 /*
  * The daemon's events for preview traffic, routed by stream id: one listener
@@ -536,8 +539,14 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
       browser = ws
       for (const { bytes, binary } of pending.splice(0)) ws.send(bytes, { binary })
       if (closed) return ws.close(closed.code, closed.reason)
+      let activeAt = Date.now()
       ws.on('message', (data: RawData, isBinary) => {
         const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)
+        // Opening the socket counted as use; so does working on the desktop through it.
+        if (desktop && isDesktopInput(bytes) && Date.now() - activeAt >= DESKTOP_ACTIVE_EVERY_MS) {
+          activeAt = Date.now()
+          void reach(preview.sandboxId).catch(() => {})
+        }
         notifyDaemon(preview.sandboxId, 'ws.send', { id, data: bytes.toString('base64'), binary: isBinary })
       })
       ws.on('close', (code, reason) => {

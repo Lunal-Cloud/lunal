@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { DAEMON_DESKTOP_PATH } from '@lunal/shared'
+import { DAEMON_DESKTOP_PATH, DESKTOP_ACTIVE_EVERY_MS, isDesktopInput } from '@lunal/shared'
 import type { ServerWebSocket } from 'bun'
 import * as p from './params.ts'
 import type { Rpc } from './rpc.ts'
@@ -19,8 +19,12 @@ const OPEN_TIMEOUT_MS = 10_000
 
 const links = new Map<string, { port: number; authorization: string; until: number }>()
 let streams = 0
+/** The way to core, which doesn't see these streams: told when one is used, so the sandbox doesn't pause under it. */
+let core: Rpc | null = null
+let activeAt = 0
 
-export const registerDesktopLinks = (rpc: Rpc) =>
+export const registerDesktopLinks = (rpc: Rpc) => {
+  core = rpc
   rpc.on('desktop.link', async (raw) => {
     const params = p.object(raw)
     const link = {
@@ -35,6 +39,7 @@ export const registerDesktopLinks = (rpc: Rpc) =>
     links.set(token, link)
     return { path: `${DAEMON_DESKTOP_PATH}/${token}` }
   })
+}
 
 /** One browser's stream, and the desktop's side of it. */
 export interface DesktopStream {
@@ -107,6 +112,9 @@ export const desktopStreamOpened = (ws: ServerWebSocket<DesktopStream>) => {
 
 export const desktopStreamInput = (ws: ServerWebSocket<DesktopStream>, data: string | Buffer) => {
   if (ws.data.upstream.readyState === WebSocket.OPEN) ws.data.upstream.send(data as string)
+  if (typeof data === 'string' || !isDesktopInput(data) || Date.now() - activeAt < DESKTOP_ACTIVE_EVERY_MS) return
+  activeAt = Date.now()
+  core?.emit('desktop.active', {})
 }
 
 export const desktopStreamClosed = (ws: ServerWebSocket<DesktopStream>) => {

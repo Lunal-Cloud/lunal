@@ -16,6 +16,8 @@ import { viewTerminal } from './terminal.ts'
 
 const AUTH_TIMEOUT_MS = 10_000
 const MAX_MESSAGE_BYTES = 128 * 1024
+/** The desktop's messages run to a picture on the clipboard. */
+const MAX_DESKTOP_MESSAGE_BYTES = 16 * 1024 * 1024
 /** Output waiting on a slow browser, at most. The desktop's server watches its own; past this the browser starts over. */
 const MAX_WAITING_BYTES = 32 * 1024 * 1024
 /** Sockets yet to show a ticket, at most: past that, new ones are turned away. */
@@ -124,7 +126,7 @@ export const serveTerminals = (token: string): number | null => {
         return new Response('Expected a WebSocket', { status: 426 })
       },
       websocket: {
-        maxPayloadLength: MAX_MESSAGE_BYTES,
+        maxPayloadLength: MAX_DESKTOP_MESSAGE_BYTES,
         backpressureLimit: MAX_WAITING_BYTES,
         open(ws) {
           if (isDesktop(ws)) return desktopStreamOpened(ws)
@@ -136,6 +138,7 @@ export const serveTerminals = (token: string): number | null => {
           if (isDesktop(ws)) return desktopStreamInput(ws, raw)
           if (!isTerminal(ws)) return
           if (typeof raw !== 'string') return
+          if (raw.length > MAX_MESSAGE_BYTES) return ws.close(1009, 'too big')
           let message: { type?: unknown; ticket?: unknown; flow?: unknown; data?: unknown; bytes?: unknown }
           try {
             message = JSON.parse(raw)

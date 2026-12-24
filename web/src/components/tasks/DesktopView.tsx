@@ -18,6 +18,9 @@ type Status =
 /** How long a stream straight from the sandbox gets to connect before going through Lunal instead. */
 const DIRECT_TIMEOUT_MS = 12_000
 
+/** How often a Mac's screen being used is passed on. */
+const ACTIVE_EVERY_MS = 60_000
+
 /** What KasmVNC's viewer tells the page that frames it. */
 type ViewerMessage = { action?: string; value?: unknown }
 
@@ -146,6 +149,19 @@ export default function DesktopView({
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   }, [origin, hosted, fallBack])
+
+  // A Mac's screen comes from its provider, so only this page can tell that someone is on it: with nothing
+  // said, Lunal takes the Mac for idle, saves its work and removes it. (Windows' provider sees its use itself.)
+  const watched = status.state === 'connected' && os === 'macos' && visible
+  useEffect(() => {
+    if (!watched) return
+    const report = () => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus() || document.activeElement !== frameRef.current) return
+      api.post(`/tasks/${task.id}/desktop/active`).catch(() => {})
+    }
+    const timer = setInterval(report, ACTIVE_EVERY_MS)
+    return () => clearInterval(timer)
+  }, [watched, task.id])
 
   // Back on screen: give the desktop the keyboard.
   useEffect(() => {
