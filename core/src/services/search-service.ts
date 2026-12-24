@@ -183,9 +183,9 @@ const isRegex = process.env.LUNAL_REGEX === '1';
 const replacement = process.env.LUNAL_REPLACE ?? '';
 const maxBytes = Number(process.env.LUNAL_MAX_BYTES || 1048576);
 const maxFiles = Number(process.env.LUNAL_MAX_FILES || 500);
-const paths = process.env.LUNAL_PATHS !== undefined
+const paths = process.env.LUNAL_PATHS
   ? JSON.parse(process.env.LUNAL_PATHS)
-  : fs.readFileSync(0, 'utf8').split('\\n').filter(Boolean);
+  : fs.readFileSync(0, 'utf8').split('\\0').filter(Boolean);
 if (paths.length > maxFiles) {
   console.error('TOO_MANY_FILES');
   process.exit(4);
@@ -204,7 +204,7 @@ for (const rel of paths) {
   if (!st.isFile() || st.size > maxBytes) continue;
   let buf;
   try { buf = fs.readFileSync(full); } catch { continue; }
-  if (buf.subarray(0, 8000).includes(0)) continue;
+  if (buf.length > maxBytes || buf.subarray(0, 8000).includes(0)) continue;
   const text = buf.toString('utf8');
   const { hits, next } = replaceText(text, pattern, replacement, isRegex);
   if (!hits) continue;
@@ -250,16 +250,43 @@ const replaceFallback = async (
   return { files, replaced }
 }
 
+// Collect the whole list before writing anything. rg exits 1 when there are no matches.
+const listMatches = (root: string, input: SearchQuery) => `
+cd ${quote(root)} || exit 2
+set -o pipefail
+{ rg -l --null ${rgFlags(input)} -e "$Q" . || [ "$?" = 1 ]; } | (
+  count=0
+  while IFS= read -r -d '' file; do
+    (( ++count <= ${MAX_REPLACE_FILES} )) || exit 4
+    printf '%s\\0' "$file" || exit 2
+  done
+)`
+
+const replaceResult = z.object({
+  files: z.number().int().min(0).max(MAX_REPLACE_FILES),
+  replaced: z.number().int().min(0),
+})
+
+const readReplaceResult = (stdout: string) => {
+  const line = stdout.split('\n').findLast((entry) => entry.startsWith(REPLACE_MARKER))
+  try {
+    if (line) return replaceResult.parse(JSON.parse(line.slice(REPLACE_MARKER.length)))
+  } catch {
+    // An invalid response doesn't tell us whether any files were already written.
+  }
+  throw new HttpError(502, 'replace_failed', 'Invalid replacement result from the sandbox.')
+}
+
+const tooManyFiles = () => badRequest('too_many_files', `Replace in at most ${MAX_REPLACE_FILES} files at once.`)
+
 /** Replaces every match in the matching files (or just `paths`): Replace All. */
 export const replaceInFiles = async (userId: string, taskId: string, input: SearchQuery & { replace: string; paths?: string[] }) => {
   const { sandboxId, root } = await repoOf(userId, taskId, { forWrite: true })
   const pattern = jsPattern(input)
-  const explicitPaths = input.paths?.map(cleanPath).filter(Boolean)
-  if (explicitPaths && explicitPaths.length > MAX_REPLACE_FILES) {
-    throw badRequest('too_many_files', `Replace in at most ${MAX_REPLACE_FILES} files at once.`)
-  }
+  const explicitPaths = input.paths && [...new Set(input.paths.map(cleanPath).filter(Boolean))]
+  if (explicitPaths && explicitPaths.length > MAX_REPLACE_FILES) throw tooManyFiles()
 
-  const env: Record<string, string> = {
+  const env = {
     LUNAL_ROOT: root,
     LUNAL_SOURCE: pattern.source,
     LUNAL_FLAGS: pattern.flags,
@@ -268,49 +295,43 @@ export const replaceInFiles = async (userId: string, taskId: string, input: Sear
     LUNAL_MAX_BYTES: String(MAX_FILE_BYTES),
     LUNAL_MAX_FILES: String(MAX_REPLACE_FILES),
     // A confirmed path can itself contain spaces, tabs or a newline.
-    ...(explicitPaths ? { LUNAL_PATHS: JSON.stringify(explicitPaths) } : { Q: input.query }),
+    LUNAL_PATHS: explicitPaths ? JSON.stringify(explicitPaths) : '',
+    Q: input.query,
   }
   const runJs = `if command -v node >/dev/null 2>&1; then JS=node; elif command -v bun >/dev/null 2>&1; then JS=bun; else exit 127; fi`
-  const scriptArg = quote(IN_SANDBOX_REPLACE_SCRIPT)
+  const script = `"$JS" -e ${quote(IN_SANDBOX_REPLACE_SCRIPT)}`
   const command = explicitPaths
-    ? `${runJs}\n"$JS" -e ${scriptArg}`
-    : `${runJs}\ncd ${quote(root)} && rg -l ${rgFlags(input)} -e "$Q" 2>/dev/null | head -n ${MAX_REPLACE_FILES + 1} | "$JS" -e ${scriptArg}`
+    ? `${runJs}\n${script}`
+    : `${runJs}
+list=$(mktemp) || exit 2
+trap 'rm -f "$list"' EXIT
+(${listMatches(root, input)}) > "$list" || exit $?
+${script} < "$list"`
 
-  const result = await exec(userId, sandboxId, command, env)
-  if (result.exitCode === 4) {
-    throw badRequest('too_many_files', `Replace in at most ${MAX_REPLACE_FILES} files at once.`)
-  }
-
-  let files = 0
-  let replaced = 0
-  if (result.exitCode === 0) {
-    const line = result.stdout
-      .split('\n')
-      .reverse()
-      .find((entry) => entry.startsWith(REPLACE_MARKER))
-    if (line) {
-      const parsed = JSON.parse(line.slice(REPLACE_MARKER.length)) as { files: number; replaced: number }
-      files = parsed.files
-      replaced = parsed.replaced
-    }
-  } else if (result.exitCode === 127) {
-    // Fallback for minimal images without node or bun.
+  // A single environment variable is limited to 128 KiB on typical Linux sandboxes.
+  const result = Buffer.byteLength(env.LUNAL_PATHS) < 120 * 1024 ? await exec(userId, sandboxId, command, env) : null
+  let counts
+  if (!result || result.exitCode === 127) {
+    // Fallback for long path lists or minimal images without node or bun.
     let paths = explicitPaths
     if (!paths) {
-      const listed = await exec(
-        userId,
-        sandboxId,
-        `cd ${quote(root)} && rg -l ${rgFlags(input)} -e "$Q" 2>/dev/null | head -n ${MAX_REPLACE_FILES + 1}`,
-        { Q: input.query },
-      )
-      paths = listed.stdout.split('\n').filter(Boolean).map(cleanPath)
+      const listed = await exec(userId, sandboxId, listMatches(root, input), { Q: input.query })
+      if (listed.exitCode === 4) throw tooManyFiles()
+      if (listed.exitCode !== 0 || (listed.stdout && !listed.stdout.endsWith('\0'))) {
+        throw new HttpError(502, 'replace_failed', 'Could not list all matching files.')
+      }
+      paths = listed.stdout.split('\0').filter(Boolean).map(cleanPath)
     }
-    if (paths.length > MAX_REPLACE_FILES) throw badRequest('too_many_files', `Replace in at most ${MAX_REPLACE_FILES} files at once.`)
-    ;({ files, replaced } = await replaceFallback(userId, sandboxId, root, paths, pattern, input))
-  } else {
+    if (paths.length > MAX_REPLACE_FILES) throw tooManyFiles()
+    counts = await replaceFallback(userId, sandboxId, root, paths, pattern, input)
+  } else if (result.exitCode === 4) {
+    throw tooManyFiles()
+  } else if (result.exitCode !== 0) {
     throw new HttpError(502, 'replace_failed', tail(result.stderr || result.stdout) || 'Replace failed.')
+  } else {
+    counts = readReplaceResult(result.stdout)
   }
 
-  if (!files && input.paths) throw new HttpError(409, 'nothing_replaced', 'No matches left to replace.')
-  return { files, replaced }
+  if (!counts.files && input.paths) throw new HttpError(409, 'nothing_replaced', 'No matches left to replace.')
+  return counts
 }
