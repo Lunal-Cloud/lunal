@@ -58,6 +58,7 @@ export const presignPut = async (key: string, seconds: number) => {
 export const listKeys = async (prefix: string) => {
   if (!client) throw new Error('R2 is not configured')
   const keys: string[] = []
+  const seen = new Set<string>()
   let token: string | undefined
   do {
     const list = new URL(`https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET}`)
@@ -67,25 +68,50 @@ export const listKeys = async (prefix: string) => {
     const response = await client.fetch(list.toString())
     if (!response.ok) throw new Error(`R2 list failed (${response.status})`)
     const xml = await response.text()
-    for (const match of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) keys.push(unescapeXml(match[1]!))
-    token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? unescapeXml(/<NextContinuationToken>([^<]*)</.exec(xml)?.[1] ?? '') : undefined
+    const truncated = /<IsTruncated>(true|false)<\/IsTruncated>/.exec(xml)?.[1]
+    if (!truncated || !/<\/ListBucketResult>\s*$/.test(xml)) throw new Error('Incomplete R2 listing')
+    const count = /<KeyCount>(\d+)<\/KeyCount>/.exec(xml)?.[1]
+    const start = keys.length
+    for (const match of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
+      const key = unescapeXml(match[1]!)
+      if (!key.startsWith(prefix)) throw new Error('R2 returned a key outside the requested prefix')
+      keys.push(key)
+    }
+    if (count !== undefined && keys.length - start !== Number(count)) throw new Error('Incomplete R2 listing')
+    if (truncated === 'false') break
+    token = unescapeXml(/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml)?.[1] ?? '')
+    if (!token || seen.has(token)) throw new Error('Invalid R2 continuation token')
+    seen.add(token)
   } while (token)
   return keys
 }
 
+// XML normalizes literal line endings. Character references preserve exact keys.
 const escapeXml = (text: string) =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;')
+  text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;')
+    .replaceAll('\r', '&#13;')
+    .replaceAll('\n', '&#10;')
 
+const entities: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }
 const unescapeXml = (text: string) =>
-  text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&apos;', "'").replaceAll('&amp;', '&')
+  text.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[\da-fA-F]+);/g, (_, ref: string) => {
+    if (ref.startsWith('#x')) return String.fromCodePoint(parseInt(ref.slice(2), 16))
+    if (ref.startsWith('#')) return String.fromCodePoint(Number(ref.slice(1)))
+    return entities[ref]!
+  })
 
 const DELETE_BATCH_SIZE = 1000
 
 /** Builds an S3/R2 DeleteObjects XML payload and its required Content-MD5 header. */
 export const buildDeleteObjectsPayload = (keys: readonly string[]) => {
-  const body = `<?xml version="1.0" encoding="UTF-8"?><Delete><Quiet>true</Quiet>${keys
+  const body = `<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${keys
     .map((key) => `<Object><Key>${escapeXml(key)}</Key></Object>`)
-    .join('')}</Delete>`
+    .join('')}<Quiet>true</Quiet></Delete>`
   const contentMd5 = createHash('md5').update(body, 'utf8').digest('base64')
   return { body, contentMd5 }
 }
@@ -107,30 +133,19 @@ export const deleteObjects = async (keys: readonly string[]) => {
     })
     if (!response.ok) throw new Error(`R2 batch delete failed (${response.status})`)
     const xml = await response.text()
-    if (/<Error>/.test(xml)) {
+    if (/<(?:\w+:)?Error\b/.test(xml)) {
       const code = /<Code>([^<]*)<\/Code>/.exec(xml)?.[1] ?? 'unknown'
       throw new Error(`R2 batch delete error (${code})`)
     }
+    if (!/<DeleteResult\b[^>]*\/>\s*$|<\/DeleteResult>\s*$/.test(xml)) throw new Error('Incomplete R2 delete result')
   }
 }
 
 /** Deletes every object under `prefix` in batches of up to 1,000. Nothing to do when R2 isn't configured. */
 export const deletePrefix = async (prefix: string) => {
   if (!client) return
-  let token: string | undefined
-  do {
-    const list = new URL(`https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET}`)
-    list.searchParams.set('list-type', '2')
-    list.searchParams.set('prefix', prefix)
-    if (token) list.searchParams.set('continuation-token', token)
-    const response = await client.fetch(list.toString())
-    if (!response.ok) throw new Error(`R2 list failed (${response.status})`)
-    const xml = await response.text()
-    const keys: string[] = []
-    for (const match of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) keys.push(unescapeXml(match[1]!))
-    if (keys.length) await deleteObjects(keys)
-    token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? unescapeXml(/<NextContinuationToken>([^<]*)</.exec(xml)?.[1] ?? '') : undefined
-  } while (token)
+  // Finish pagination and validate every key before changing the listing.
+  await deleteObjects(await listKeys(prefix))
 }
 
 export const deleteObject = async (key: string) => {
