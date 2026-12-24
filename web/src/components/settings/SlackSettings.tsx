@@ -36,6 +36,7 @@ const quiet = 'bg-wash-strong shadow-none'
 
 const OPTIONAL_SCOPES = [
   { id: 'channels:history', label: 'Public channel history' },
+  { id: 'users:read', label: 'Names in imported Slack quotes' },
   { id: 'groups:history', label: 'Private channel history' },
   { id: 'files:read', label: 'File import' },
 ] as const

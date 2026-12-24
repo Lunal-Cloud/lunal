@@ -42,6 +42,7 @@ Partial credentials fail startup validation. When `SLACK_ENABLED=false` (or cred
 - `channels:history` — read public channel thread history as task context
 - `groups:history` — read private channel thread history as task context
 - `files:read` — download explicitly selected Slack files as task attachments
+- `users:read` — show Slack names in imported quotes. Without it, quotes use distinct member labels.
 
 Slack reauthorization adds permissions to an existing token. To remove a granted scope, revoke the token by disconnecting or uninstalling the app, then reconnect and request only the scopes you need. If Slack does not confirm revocation, uninstall the app in Slack before reconnecting. You can disable context or file import in Lunal policy immediately. Lunal blocks any optional action whose scope is missing after reconnect and warns if the corresponding workspace policy is still enabled.
 
@@ -85,7 +86,7 @@ Install the development app in a test workspace. Invite it to a private test cha
 
 - Enable thread context in Lunal's Slack settings. Public channels require `channels:history`, private channels require `groups:history`, and bot DMs use the existing `im:history` scope. Add optional scopes to the Slack app manifest and reinstall or reconnect the app to grant them. The bot must be invited to the channel.
 - Enable file import with `files:read`. A requester can select up to 10 Slack-hosted files, up to 5 MB each and 10 MB total. The picker only offers files attached to the initiating or selected message and messages in the fetched thread window. File selection starts empty.
-- Lunal fetches one page of up to 15 messages for a thread. It prioritizes the root, the selected message, and up to 10 of the newest replies in that page, with a 12,000-character text limit. If Slack returns another page, the review explains that some replies were left out. This keeps the flow within the limits of Slack installations with lower API quotas.
+- Lunal requests up to 15 thread replies, retains the parent if returned, and can look up a selected reply outside that page. It prioritizes the root, the selected message, and up to 10 of the newest replies in that page, with a 12,000-character text limit. If Slack returns another page, the review explains that some replies were left out. This keeps the flow within the limits of Slack installations with lower API quotas.
 - **Ask Lunal** shows context in the modal. A mention or a DM opens a private review when context is missing or files can be selected. If a download fails, only the requester can retry or confirm the available subset. Thread and file imports apply when starting a task. Attach files to follow-ups from the Lunal task.
 - Copied content is quoted in the authenticated Lunal transcript with timestamps and a Slack thread link. It follows the task's retention and deletion rules. Pending previews expire with their request after 15 minutes. On subsequent Slack traffic for the same installation, expired previews are cleared while their deduplication receipts can remain for 24 hours.
 

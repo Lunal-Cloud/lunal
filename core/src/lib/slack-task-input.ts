@@ -2,7 +2,13 @@ import { z } from 'zod'
 
 const id = z.string().regex(/^[A-Z][A-Z0-9]{1,63}$/)
 const ts = z.string().regex(/^\d{1,16}\.\d{1,16}$/)
+const slackAuthor = z.object({ id: id.optional(), name: z.string().max(200).optional(), bot: z.boolean().optional() })
+
 export const slackMessage = z.object({
+  deleted_ts: ts.optional(),
+  user: id.optional(),
+  username: z.string().max(200).optional(),
+  bot_profile: z.object({ name: z.string().max(200).optional() }).optional(),
   ts,
   thread_ts: ts.optional(),
   text: z.string().max(40_000).default(''),
@@ -43,6 +49,7 @@ export const slackTaskInput = z.object({
   files: z.array(slackFileCandidate).max(50).optional(),
   hasAttachments: z.boolean().optional(),
   unreadableContent: z.boolean().optional(),
+  sourceAuthor: slackAuthor.optional(),
 })
 
 export type SlackTaskInput = z.infer<typeof slackTaskInput>
@@ -300,6 +307,12 @@ export const parseSlackTaskInteraction = (payload: unknown) => {
   return input.user.team_id && input.user.team_id !== input.team.id ? null : input
 }
 
+export const slackMessageAuthor = (message: z.infer<typeof slackMessage>) => ({
+  id: message.user,
+  name: message.bot_profile?.name ?? message.username,
+  bot: Boolean(message.bot_id) || message.subtype === 'bot_message',
+})
+
 export const normalizeSlackShortcut = (
   input: Extract<NonNullable<ReturnType<typeof parseSlackTaskInteraction>>, { type: 'message_action' }>,
 ): SlackTaskInput | null => {
@@ -316,6 +329,7 @@ export const normalizeSlackShortcut = (
     ...(extracted.unreadableContent && { unreadableContent: true }),
     isDm: input.channel.id.startsWith('D'),
     source: 'shortcut',
+    sourceAuthor: slackMessageAuthor(input.message),
     ...(input.message.files?.length && { hasAttachments: true, files: slackFileCandidates(input.message.files) }),
   }
 }
