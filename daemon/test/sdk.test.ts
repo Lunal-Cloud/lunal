@@ -75,8 +75,9 @@ test('shares in-flight npm lookups, retries failures and refreshes on config cha
   expect(readFileSync(calls, 'utf8')).toBe('root\nroot\nroot\n')
 })
 
-test('npmrc interpolation can select different roots for concurrent agents', async () => {
-  writeFileSync(join(dir, '.npmrc'), 'prefix=$' + '{INSTALL_ROOT}\n')
+test.each(['user', 'global'])('the %s npmrc can select different roots for concurrent agents', async (kind) => {
+  const global = kind === 'global' ? join(dir, 'globalrc') : undefined
+  writeFileSync(global ?? join(dir, '.npmrc'), 'prefix=$' + '{INSTALL_ROOT}\n')
   writeFileSync(join(dir, 'npm'), '#!/bin/sh\necho "$INSTALL_ROOT/lib/node_modules"\n', { mode: 0o755 })
   const versions = await Promise.all(
     ['one', 'two'].map(async (name) => {
@@ -84,7 +85,11 @@ test('npmrc interpolation can select different roots for concurrent agents', asy
       const root = join(prefix, 'lib/node_modules/thing')
       mkdirSync(root, { recursive: true })
       writeFileSync(join(root, 'index.mjs'), 'export const version = ' + JSON.stringify(name))
-      const sdk = await loadSdk<{ version: string }>({ HOME: dir, PATH: dir, INSTALL_ROOT: prefix }, 'thing/index.mjs', 'Missing.')
+      const sdk = await loadSdk<{ version: string }>(
+        { HOME: dir, PATH: dir, INSTALL_ROOT: prefix, NPM_CONFIG_GLOBALCONFIG: global },
+        'thing/index.mjs',
+        'Missing.',
+      )
       return sdk.version
     }),
   )

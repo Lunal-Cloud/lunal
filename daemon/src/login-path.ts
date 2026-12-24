@@ -13,7 +13,8 @@ const READ_TIMEOUT_MS = 10_000
 let cached: { key: string; base: string; path: string } | undefined
 let reading: { key: string; promise: Promise<void> } | undefined
 
-const profileKey = (home: string) => {
+const profileKey = (env: NodeJS.ProcessEnv) => {
+  const home = env.HOME
   const files = ['/etc/profile', '/etc/profile.d']
   try {
     for (const file of readdirSync('/etc/profile.d').sort()) {
@@ -22,8 +23,11 @@ const profileKey = (home: string) => {
   } catch {
     // Some images only have /etc/profile.
   }
-  if (home) for (const file of ['.profile', '.bash_profile', '.bash_login', '.bashrc']) files.push(join(home, file))
-  return files.map(fileStamp)
+  if (home) for (const file of ['.profile', '.bash_profile', '.bash_login', '.bashrc', '.nvmrc']) files.push(join(home, file))
+  const nvm = env.NVM_DIR || (home && join(home, '.nvm'))
+  if (nvm) files.push(join(nvm, 'alias/default'), join(nvm, 'versions/node'))
+  if (env.BASH_ENV) files.push(env.BASH_ENV)
+  return [env.BASH_ENV, nvm, ...files.map(fileStamp)]
 }
 
 /** Keep the first occurrence of each directory, in order. */
@@ -35,9 +39,15 @@ const readPath = async (env: NodeJS.ProcessEnv) => {
   const print = WINDOWS ? 'cygpath -wp "$PATH"' : 'printf "%s" "$PATH"'
   const script = `printf '\\0'; ${print}; printf '\\0'; if command -v npm >/dev/null 2>&1; then npm prefix -g 2>/dev/null; fi`
   const proc = Bun.spawn(['bash', '-lc', script], { env, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' })
-  const timer = setTimeout(() => proc.kill('SIGKILL'), READ_TIMEOUT_MS)
+  // A profile can start a background process that keeps stdout open after bash exits.
+  const abort = new AbortController()
+  const timer = setTimeout(() => {
+    abort.abort()
+    proc.kill('SIGKILL')
+  }, READ_TIMEOUT_MS)
   try {
-    const [, path, prefix] = (await new Response(proc.stdout).text()).split('\0')
+    const output = proc.stdout.pipeThrough(new TransformStream(), { signal: abort.signal })
+    const [, path, prefix] = (await new Response(output).text()).split('\0')
     if ((await proc.exited) !== 0 || !path) return
     const npm = prefix?.trim() || (await configuredNpmPrefix(env)).prefix
     return merge(
@@ -57,8 +67,10 @@ export const withLoginPath = async () => {
   const current = process.env.PATH ?? ''
   const base = current === cached?.path ? cached.base : current
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: base }
-  const key = JSON.stringify([profileKey(env.HOME ?? ''), env.PNPM_HOME, npmConfigKey(env)])
-  if (cached?.key === key && current === cached.path) return
+  const key = JSON.stringify([profileKey(env), env.PNPM_HOME, npmConfigKey(env)])
+  // Bash can expand variables and commands in BASH_ENV before it reads the file.
+  const dynamic = env.BASH_ENV && (!isAbsolute(env.BASH_ENV) || /[$`]/.test(env.BASH_ENV))
+  if (!dynamic && cached?.key === key && current === cached.path) return
   if (reading?.key === key) return reading.promise
   const promise = readPath(env)
     .then((path) => {

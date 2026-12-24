@@ -15,11 +15,12 @@ export const fileStamp = (path: string) => {
 }
 
 const userConfig = (env: Env) => env.npm_config_userconfig || env.NPM_CONFIG_USERCONFIG || (env.HOME && join(env.HOME, '.npmrc'))
+const globalConfig = (env: Env) => env.npm_config_globalconfig || env.NPM_CONFIG_GLOBALCONFIG
 
 /** Only inputs that affect npm's global install location belong in the cache key. */
 export const npmConfigKey = (env: Env) => {
   const user = userConfig(env)
-  const global = env.npm_config_globalconfig || env.NPM_CONFIG_GLOBALCONFIG
+  const global = globalConfig(env)
   return JSON.stringify([
     env.HOME,
     env.PATH,
@@ -36,8 +37,10 @@ export const npmConfigKey = (env: Env) => {
 /** Take the shortcut only for a simple, absolute prefix. Let npm evaluate more complex config. */
 export const configuredNpmPrefix = async (env: Env) => {
   let prefix = env.npm_config_prefix || env.NPM_CONFIG_PREFIX
-  const file = userConfig(env)
-  if (!prefix && file) {
+  // A user prefix wins over the global one. Either file can interpolate an agent's environment.
+  for (const file of [userConfig(env), globalConfig(env)]) {
+    if (prefix) break
+    if (!file) continue
     const contents = await readFile(file, 'utf8').catch(() => '')
     for (const line of contents.split(/\r?\n/)) {
       const match = /^\s*prefix\s*=\s*(.*?)\s*$/i.exec(line)
