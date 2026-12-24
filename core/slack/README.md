@@ -73,7 +73,7 @@ Update the Slack app manifest to register **Ask Lunal** and its Interactivity Re
 - Invite Lunal to an internal channel and enable it in Lunal's Slack settings. Each requester links their identity with `/lunal link`, connects an agent and sandbox provider, and grants GitHub access to their environment's repositories.
 - Mention `@Lunal`, choose **Ask Lunal** from a message menu, or DM the bot if workspace policy permits it. The owner can follow up in the linked thread. For an explicit environment override in a mention or DM, put `env="My Environment"` before the prompt.
 - Lunal resolves an explicit environment first, then the channel mapping, then the requester's personal default. It skips saved defaults the requester cannot use and asks when routing is still ambiguous or an explicit override is unavailable. A channel default gives nobody access to another user's environment or agent credential.
-- The first Slack reply links to the Lunal task. Thread controls are described below. Approval handoff, result cards, and durable delivery are covered by #64–#66.
+- The first Slack reply links to the Lunal task. Thread controls are described below. Approval handoff is described below. Result cards and durable delivery are covered by #65 and #66.
 
 `SlackTaskRequest` accepts submissions for 15 minutes and stores the initiating input and opaque menu mapping. An atomic claim protects processing, and the request ID identifies the reserved task before provisioning. Expired receipts and their input are removed on subsequent traffic for the same installation after a 24-hour deduplication window. `SlackTaskBinding` maps the installation, channel and root timestamp to the task, chat and owner. A task and its binding commit together before sandbox setup. Inbound follow-ups require that same owner and current workspace policy. Replay protection covers duplicate interactions and parallel starts. Durable recovery and outbound retries are tracked in #66.
 
@@ -111,3 +111,14 @@ Install the development app in a test workspace. Invite it to a private test cha
 Start a task in an enabled test channel, send a follow-up from Lunal and another from the card, and verify both reach the same chat. Ask another linked user to click **Mute** and confirm the card stays active. Start a second chat in the task and verify it doesn't change the original Slack card. Mute the bound thread, stop its running turn, and confirm unmute restores the stopped state. Disconnect and mention Lunal again. Confirm a new task is only created after accepting the private prompt, while the original task and its backlink stay available.
 
 During a rolling upgrade the database activates new bindings written by older core processes. A disconnected row keeps its original Slack root for history and uses an inert key for the legacy lookup. After a disconnect and restart, the original unique index remains valid. Older binaries only provide their original Slack behavior. Enable the Slack integration after all webhook workers are running the new binaries.
+
+## 9. Answer clarifications and review approvals
+
+When the bound chat asks for input, its Slack card shows **Waiting for input**. The owner gets a generic private notice, in the bot DM when allowed or as a message visible only to them in the originating channel. A muted thread suppresses these updates until the owner unmutes it. Notifications are deduplicated per active request and linked Slack identity.
+
+- **Answer in Slack** opens a private modal for text, single-choice and multiple-choice clarifications. Questions that exceed the modal limits open in Lunal.
+- **Review in Lunal** opens the exact chat and pending request. A tool permission request must be reviewed and answered in Lunal. If the request has closed or the run changed, the link shows that the request is no longer pending.
+- Slack clarification replies require a sandbox daemon that supports the acknowledged reply method introduced here. Existing daemon builds can still take replies from Lunal. If Slack reaches an older daemon, it directs the owner back to Lunal.
+- The daemon consumes a pending request once. If the owner replies from two surfaces at the same time, only the first accepted response reaches the agent.
+
+For a live smoke test, start a task from Slack and ask the agent to request a text clarification, then a multiple-choice clarification. Answer from Slack and check that the prompt clears in the Lunal chat and the Slack card resumes its active status. Trigger a tool approval and open it from Slack while another request is pending. Verify the exact request is focused, complete it in Lunal, then reopen the old link to check the stale state.
