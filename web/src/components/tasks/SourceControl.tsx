@@ -38,6 +38,7 @@ import {
   type Task,
 } from '@/hooks/useTasks'
 import { apiErrorMessage } from '@/lib/apiError'
+import { TOUCH, useMediaQuery } from '@/lib/media'
 import { toast } from '@/lib/toast'
 import { confirm } from '@/components/ui/ConfirmDialog'
 
@@ -158,6 +159,7 @@ function RepoChanges({
 }) {
   const [message, setMessage] = useState('')
   const messageRef = useRef<HTMLTextAreaElement>(null)
+  const touch = useMediaQuery(TOUCH)
   const run = useGitRun(task.id)
   const stage = useGitStage(task.id)
   const discard = useGitDiscard(task.id)
@@ -428,7 +430,7 @@ function RepoChanges({
           }}
           rows={1}
           disabled={locked}
-          placeholder={`Message (⌘Enter to commit on "${repo.branch}")`}
+          placeholder={touch ? 'Message' : `Message (⌘Enter to commit on "${repo.branch}")`}
           className="field-sizing-content max-h-40 min-h-[26px] w-full resize-none overflow-hidden rounded-[4px] placeholder-shown:whitespace-nowrap placeholder:text-ellipsis [&:not(:placeholder-shown)]:overflow-auto border border-border bg-wash px-2 py-[3px] text-[13px] leading-[18px] text-foreground outline-none placeholder:text-fg-faint focus:border-[#0078d4] disabled:opacity-60"
         />
         {changes.size > 0 ? (

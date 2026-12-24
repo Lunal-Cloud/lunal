@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react'
+import { PHONE, useMediaQuery } from '@/lib/media'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
@@ -426,7 +427,15 @@ function Palette({ initialScope, onClose }: { initialScope: Scope; onClose: () =
         ? 'Keep typing to search messages'
         : (threadsStatus ?? 'No results')
   const optionId = (index: number) => `${listId}-${index}`
-  const placeholder = scope === 'threads' ? 'Search threads by title or message' : 'Search commands, pages and threads'
+  const phone = useMediaQuery(PHONE)
+  const placeholder =
+    scope === 'threads'
+      ? phone
+        ? 'Search threads'
+        : 'Search threads by title or message'
+      : phone
+        ? 'Search'
+        : 'Search commands, pages and threads'
 
   return (
     <div

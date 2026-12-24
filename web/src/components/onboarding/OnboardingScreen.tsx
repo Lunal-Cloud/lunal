@@ -168,7 +168,7 @@ export default function OnboardingScreen({
               <IconClose />
             </IconButton>
             {/* One height for every step, so the card never changes size; a longer step scrolls inside it. */}
-            <div className="h-[min(300px,calc(100dvh-200px))] overflow-y-auto">
+            <div className="h-[min(300px,calc(100dvh-200px))] max-sm:h-[min(400px,calc(100dvh-140px))] overflow-y-auto">
               {!current || !copy ? (
                 <Loading className="h-full" />
               ) : (
