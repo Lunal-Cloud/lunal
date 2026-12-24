@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -113,6 +114,14 @@ export default function Menu({
     setOpen(true)
   }
 
+  // Too wide to fit from the trigger to the window's far edge: it moves over, instead of being squeezed.
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    if (!open || !panel) return
+    const room = Math.max(EDGE, window.innerWidth - EDGE - panel.offsetWidth)
+    setPosition((now) => (now.x > room ? { ...now, x: room } : now))
+  }, [open])
+
   useEffect(() => {
     if (!open) return
     // A search field (marked data-autofocus) takes focus first; otherwise the first row. Not on a
@@ -192,7 +201,7 @@ export default function Menu({
                 [align === 'end' ? 'right' : 'left']: position.x,
                 transformOrigin: `${position.side} ${align === 'end' ? 'right' : 'left'}`,
                 // Never wider than the window (a phone). Not clipped: side lists (NestedMenu) sit outside it.
-                maxWidth: `calc(100vw - ${position.x + EDGE}px)`,
+                maxWidth: `calc(100vw - ${EDGE * 2}px)`,
               }}
               className={cx('z-50 bg-surface shadow-popover', dense ? 'rounded-[6px] p-1' : 'rounded-[11px] p-[5px]', width)}
             >
