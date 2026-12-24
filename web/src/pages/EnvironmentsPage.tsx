@@ -104,7 +104,7 @@ export default function EnvironmentsPage() {
                           )}
                         </p>
                       </div>
-                      {more && <span className="shrink-0 text-[12.5px] text-fg-subtle">{more}</span>}
+                      {more && <span className="shrink-0 text-[12.5px] text-fg-subtle max-sm:hidden">{more}</span>}
                       <IconChevronRight className="size-4 shrink-0 text-fg-faint transition-transform group-hover:translate-x-0.5" />
                     </Link>
                   )

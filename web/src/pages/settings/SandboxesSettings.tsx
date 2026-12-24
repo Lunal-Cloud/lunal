@@ -10,6 +10,7 @@ import Segmented from '@/components/ui/Segmented'
 import { Loading } from '@/components/ui/Spinner'
 import { useActiveSandboxes, useCredentials, useProviderCatalog, useSandboxSync, type ProviderInfo } from '@/hooks/useProviders'
 import { useSettings } from '@/hooks/useSettings'
+import PhoneText from '@/components/ui/PhoneText'
 import { useSettingsDraft } from '@/hooks/useSettingsDraft'
 
 export default function SandboxesSettings() {
@@ -30,12 +31,17 @@ export default function SandboxesSettings() {
   return (
     <SettingsFrame
       title="Sandboxes"
-      description="Where agents run. Sandboxes bill to your own provider account."
+      description={
+        <PhoneText phone="Where agents run, billed to your own account.">
+          Where agents run. Sandboxes bill to your own provider account.
+        </PhoneText>
+      }
       bar={<SaveBar {...draft.bar} />}
     >
       <Segmented
         label="Sandboxes"
         role="tablist"
+        fill
         className="mt-8"
         value={tab}
         onChange={(next) => setParams(next === 'settings' ? { tab: 'settings' } : {}, { replace: true })}
@@ -89,9 +95,11 @@ export default function SandboxesSettings() {
               presets={[5, 10, 15, 30, 60]}
               title="Pause when idle"
               description={
-                data.snapshotsEnabled
-                  ? "A task's sandbox pauses after this long with no agent, terminal or file activity. It resumes on its own when you send a message or open the terminal, files or git, with your files where you left them. On providers that can't pause, your work is saved and the sandbox shut down instead, and the same things bring it back."
-                  : "A task's sandbox pauses after this long with no agent, terminal or file activity. It resumes on its own when you send the agent a message or open the terminal, with your files where you left them."
+                <PhoneText phone="After this long with no activity. It resumes when you come back to it.">
+                  {data.snapshotsEnabled
+                    ? "A task's sandbox pauses after this long with no agent, terminal or file activity. It resumes on its own when you send a message or open the terminal, files or git, with your files where you left them. On providers that can't pause, your work is saved and the sandbox shut down instead, and the same things bring it back."
+                    : "A task's sandbox pauses after this long with no agent, terminal or file activity. It resumes on its own when you send the agent a message or open the terminal, with your files where you left them."}
+                </PhoneText>
               }
             />
             <DurationSetting
@@ -103,9 +111,17 @@ export default function SandboxesSettings() {
               presets={[1, 3, 7, 14, 30]}
               title="Delete when unused"
               description={
-                data.snapshotsEnabled
-                  ? "A paused sandbox is deleted after this many days without use. Your files, changes, terminals and the agent's conversation are saved first, and using the task again brings them back in a fresh sandbox. Dependencies are installed again."
-                  : "A paused sandbox is deleted after this many days without use. The task stays: your next message starts a fresh sandbox and clones the repo again. Changes the agent made that weren't pushed are lost."
+                <PhoneText
+                  phone={
+                    data.snapshotsEnabled
+                      ? 'After this many days without use. Your work is saved first, and comes back in a fresh sandbox.'
+                      : 'After this many days without use. Changes that weren’t pushed are lost.'
+                  }
+                >
+                  {data.snapshotsEnabled
+                    ? "A paused sandbox is deleted after this many days without use. Your files, changes, terminals and the agent's conversation are saved first, and using the task again brings them back in a fresh sandbox. Dependencies are installed again."
+                    : "A paused sandbox is deleted after this many days without use. The task stays: your next message starts a fresh sandbox and clones the repo again. Changes the agent made that weren't pushed are lost."}
+                </PhoneText>
               }
             />
           </div>

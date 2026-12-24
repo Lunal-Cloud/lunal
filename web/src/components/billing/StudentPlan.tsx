@@ -7,6 +7,7 @@ import Button, { IconButton } from '@/components/ui/Button'
 import { fieldClass } from '@/components/ui/classes'
 import { cx } from '@/components/ui/cx'
 import Field from '@/components/ui/Field'
+import PhoneText from '@/components/ui/PhoneText'
 import Skeleton from '@/components/ui/Skeleton'
 import { useSchoolEmail, useStudent, useSubmitDocument, type Student } from '@/hooks/useStudent'
 import { IconClose, IconFileText, IconImage, IconUpload } from '@/icons'
@@ -29,7 +30,11 @@ const messageOf = (error: unknown) =>
 const started = () => toast.success('You have Self-host free for a year', { description: 'Start your first task.' })
 
 const TITLE = 'Student?'
-const DESCRIPTION = 'Get Self-host free for a year, and renew it while you’re still studying.'
+const DESCRIPTION = (
+  <PhoneText phone="Free for a year, renewed while you study.">
+    Get Self-host free for a year, and renew it while you’re still studying.
+  </PhoneText>
+)
 
 /**
  * Settings → Plan: the Self-host plan free for students, by school email or by a document we check.

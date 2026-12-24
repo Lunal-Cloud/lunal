@@ -25,6 +25,7 @@ import { EmptyState } from '@/components/ui/Card'
 import { cardClass, rowsClass, SettingRow, SettingsSection } from '@/components/settings/SettingsFrame'
 import Dialog from '@/components/ui/Dialog'
 import Menu, { MenuItem, MenuLabel, MenuSeparator } from '@/components/ui/Menu'
+import PhoneText from '@/components/ui/PhoneText'
 import SaveBar from '@/components/ui/SaveBar'
 import { Loading } from '@/components/ui/Spinner'
 import { buttonClass, fieldClass } from '@/components/ui/classes'
@@ -336,8 +337,14 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
           <IconLayers />
         </span>
         <div className="min-w-0">
-          <h1 className="truncate text-[20px] font-semibold tracking-[-0.02em]">{environment ? environment.name : 'New environment'}</h1>
-          <p className="text-[13px] text-fg-muted">Where tasks run: the repos they clone, and the variables they need.</p>
+          <h1 className="truncate text-[20px] leading-7 font-semibold tracking-[-0.02em]">
+            {environment ? environment.name : 'New environment'}
+          </h1>
+          <p className="text-[13px] text-fg-muted">
+            <PhoneText phone="The repos and variables of its tasks.">
+              Where tasks run: the repos they clone, and the variables they need.
+            </PhoneText>
+          </p>
         </div>
       </header>
 
@@ -374,8 +381,12 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
         {/* Compact rows like the variables: the repo, a "from <branch>" tag only when it isn't the default, a menu. */}
         <div className={cx(cardClass, 'py-1.5')}>
           {repoRows.map((row, i) => (
-            <div key={i} className="flex items-center gap-2 px-4 py-1">
-              <div className="min-w-0 flex-1">
+            // A phone: the repo (and its ×), its branch on a line of its own under it.
+            <div
+              key={i}
+              className="flex items-center gap-2 px-4 py-1 max-sm:flex-wrap max-sm:py-2.5 max-sm:not-first:border-t max-sm:not-first:border-border"
+            >
+              <div className="min-w-0 flex-1 max-sm:basis-2/3">
                 <ChipSelect
                   variant="field"
                   small
@@ -393,7 +404,7 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
                 />
               </div>
               {/* The branch tasks start from: the repo's real branches, its default unless another is picked. */}
-              <div className="w-32 shrink-0 sm:w-44">
+              <div className="w-full shrink-0 max-sm:order-1 sm:w-44">
                 <BranchSelect repo={row.fullName || null} value={row.branch} onChange={(branch) => setRow(i, { branch })} />
               </div>
               {repoRows.length > 1 && (
@@ -423,6 +434,7 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
           >
             <Segmented<'base' | 'own'>
               label="Where tasks work"
+              fill
               size="sm"
               value={newBranchPerTask ? 'own' : 'base'}
               onChange={(value) => setNewBranchPerTask(value === 'own')}
@@ -437,11 +449,15 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
 
       <SettingsSection
         title="Scripts"
-        description="Bash, with your variables, when a task’s sandbox starts: the environment’s first, then each repo’s in its folder."
+        description={
+          <PhoneText phone="Bash, run when a task’s sandbox starts.">
+            Bash, with your variables, when a task’s sandbox starts: the environment’s first, then each repo’s in its folder.
+          </PhoneText>
+        }
       >
         {/* Whose scripts the boxes edit: the environment's, a repo's root (./), or a folder in a repo (core/). */}
         {repoNames.length > 0 && (
-          <div className="mb-3 w-64">
+          <div className="mb-3 sm:w-64">
             <ChipSelect
               label="Scripts for"
               variant="field"
@@ -474,6 +490,7 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
             key={`setup-${scriptTarget}`}
             id="env-setup"
             title="Setup script"
+            phoneLine={scriptTarget ? `In ${scriptWhere(scriptTarget)}. No servers here.` : 'Install dependencies. No servers here.'}
             line={
               scriptTarget
                 ? `Runs in ${scriptWhere(scriptTarget)}. It must finish: no servers (pnpm dev) here.`
@@ -497,6 +514,7 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
             key={`start-${scriptTarget}`}
             id="env-start"
             title="Start script"
+            phoneLine="For dev servers: it can keep running."
             line="Runs in a terminal each time the sandbox starts, after the others. For dev servers: it can keep running."
             value={scriptTarget ? (repoScripts[scriptTarget]?.start ?? '') : startScript}
             onChange={(value) => setScript('start', value)}
@@ -519,7 +537,11 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
 
       <SettingsSection
         title="Environment variables"
-        description="Shared ones apply everywhere; the rest go in a repo's .env files. Encrypted."
+        description={
+          <PhoneText phone="Encrypted. Shared ones apply everywhere.">
+            Shared ones apply everywhere; the rest go in a repo's .env files. Encrypted.
+          </PhoneText>
+        }
         action={
           <div className="flex items-center gap-2">
             <Button size="sm" icon={<LuBraces />} onClick={() => setImporting(true)}>
@@ -533,7 +555,7 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
       >
         {/* One list of every variable, filtered by where it goes; each row says where. Built for hundreds. */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="w-52 shrink-0">
+          <div className="w-full shrink-0 sm:w-52">
             <ChipSelect
               label="Show"
               icon={filter === 'all' ? <IconFolder /> : filter ? <IconFile /> : <IconGlobe />}
@@ -596,7 +618,8 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
                   </header>
                 )}
                 {rows.map(({ row, index }) => (
-                  <div key={row.id} className="flex items-center gap-2 px-4 py-1">
+                  // A phone: the name (and ⋯), its value (and the eye) under it, each wide enough to read.
+                  <div key={row.id} className="flex items-center gap-2 px-4 py-1 max-sm:flex-wrap max-sm:py-2">
                     <input
                       value={row.key}
                       onChange={(event) => setVar(index, { key: event.target.value, saved: false })}
@@ -605,7 +628,10 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
                       aria-label="Variable name"
                       className={fieldClass(
                         'sm',
-                        cx('w-2/5 min-w-0 font-mono text-[12.5px]', row.key.trim() && !VAR_NAME.test(row.key.trim()) && 'text-danger'),
+                        cx(
+                          'w-2/5 min-w-0 font-mono text-[12.5px] max-sm:flex-1 max-sm:basis-2/3',
+                          row.key.trim() && !VAR_NAME.test(row.key.trim()) && 'text-danger',
+                        ),
                       )}
                     />
                     <input
@@ -616,9 +642,13 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
                       type={shown.has(rowId(row)) ? 'text' : 'password'}
                       autoComplete="off"
                       aria-label={`Value of ${row.key || 'variable'}`}
-                      className={fieldClass('sm', 'min-w-0 flex-1 font-mono text-[12.5px]')}
+                      className={fieldClass('sm', 'min-w-0 flex-1 font-mono text-[12.5px] max-sm:order-1 max-sm:basis-2/3')}
                     />
-                    <IconButton label={shown.has(rowId(row)) ? 'Hide value' : 'Show value'} onClick={() => toggleShown(row)}>
+                    <IconButton
+                      label={shown.has(rowId(row)) ? 'Hide value' : 'Show value'}
+                      className="max-sm:order-1"
+                      onClick={() => toggleShown(row)}
+                    >
                       {shown.has(rowId(row)) ? <IconEyeOff /> : <IconEye />}
                     </IconButton>
                     <Menu
@@ -684,9 +714,9 @@ function EnvironmentForm({ environment, onDiscard }: { environment?: Environment
             Delete environment
           </Button>
         )}
-        <span className="flex-1" />
+        <span className="flex-1 max-sm:hidden" />
         {!environment && (
-          <Button variant="primary" size="sm" loading={saving} onClick={save} disabled={!picked.length}>
+          <Button variant="primary" size="sm" className="max-sm:w-full" loading={saving} onClick={save} disabled={!picked.length}>
             Create environment
           </Button>
         )}
@@ -772,15 +802,17 @@ function RawEnvEditor({
       width="lg"
       title={all ? 'Raw Editor · All variables' : `Raw Editor · ${placeLabel(scope)}`}
       description={
-        all
-          ? 'One NAME=value a line. Shared ones at the top; a file’s under its “# furlo/core/.env” line. Remove a line to remove the variable.'
-          : 'One NAME=value a line; paste the whole file. Remove a line to remove the variable.'
+        <PhoneText phone={all ? 'One NAME=value a line, a file’s under its “#\u00a0repo/.env” line.' : 'One NAME=value a line.'}>
+          {all
+            ? 'One NAME=value a line. Shared ones at the top; a file’s under its “# furlo/core/.env” line. Remove a line to remove the variable.'
+            : 'One NAME=value a line; paste the whole file. Remove a line to remove the variable.'}
+        </PhoneText>
       }
       footer={
         <>
           <label className="mr-auto">
             <span className={buttonClass({ size: 'sm', variant: 'ghost', className: 'cursor-pointer' })}>
-              <IconFile /> Add from file
+              <IconFile /> <PhoneText phone="From file">Add from file</PhoneText>
             </span>
             <input
               type="file"
@@ -807,7 +839,7 @@ function RawEnvEditor({
               onClose()
             }}
           >
-            Update variables
+            <PhoneText phone="Update">Update variables</PhoneText>
           </Button>
         </>
       }
@@ -1095,6 +1127,7 @@ function ScriptRow({
   id,
   title,
   line,
+  phoneLine = line,
   value,
   onChange,
   placeholder,
@@ -1103,6 +1136,8 @@ function ScriptRow({
   id: string
   title: string
   line: string
+  /** Shorter, on a phone. */
+  phoneLine?: string
   value: string
   onChange: (value: string) => void
   placeholder: string
@@ -1113,7 +1148,9 @@ function ScriptRow({
       <label htmlFor={id} className="text-sm font-medium tracking-[-0.01em]">
         {title} <span className="font-normal text-fg-subtle">(optional)</span>
       </label>
-      <p className="mt-0.5 text-[13px] leading-5 text-fg-muted">{line}</p>
+      <p className="mt-0.5 text-[13px] leading-5 text-fg-muted">
+        <PhoneText phone={phoneLine}>{line}</PhoneText>
+      </p>
       <textarea
         id={id}
         value={value}

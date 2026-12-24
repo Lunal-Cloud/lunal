@@ -5,6 +5,8 @@ import ChipSelect from '@/components/tasks/ChipSelect'
 import { effortLabel } from '@/components/tasks/options'
 import { rowClass, rowsClass, rowTextClass, SettingsSection } from '@/components/settings/SettingsFrame'
 import Segmented from '@/components/ui/Segmented'
+import { cx } from '@/components/ui/cx'
+import PhoneText from '@/components/ui/PhoneText'
 import { fieldClass } from '@/components/ui/classes'
 import {
   machineLabel,
@@ -37,7 +39,7 @@ interface DurationSettingProps extends SettingsPartProps {
   unit: string
   presets: number[]
   title: string
-  description: string
+  description: React.ReactNode
 }
 
 /** What new tasks start with; the menu in the task box changes it per task. */
@@ -52,12 +54,15 @@ export function BackgroundSettings() {
         <div className={rowTextClass}>
           <h3 className="text-sm font-medium tracking-[-0.01em]">Background</h3>
           <p className="mt-0.5 text-[13px] leading-5 text-fg-muted">
-            Behind the new task box: a field of dots that answers your cursor, snow with a Santa to drop down the chimney,{' '}
-            {uploads ? 'a picture of your own, ' : ''}or nothing.
+            <PhoneText phone="What’s behind the new task box.">
+              Behind the new task box: a field of dots that answers your cursor, snow with a Santa to drop down the chimney,{' '}
+              {uploads ? 'a picture of your own, ' : ''}or nothing.
+            </PhoneText>
           </p>
         </div>
         <Segmented<BackgroundStyle>
           label="Background"
+          fill
           value={background.style}
           onChange={(style) => setBackground({ style })}
           options={[
@@ -196,11 +201,14 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
     change({ size: sandboxKey?.id === wasSandboxKey?.id && next === shown ? was.size : next })
   }
 
-  const row = (title: string, description: string, control: React.ReactNode) => (
-    <div className={rowClass}>
-      <div className={rowTextClass}>
+  /** `phone`: its line in a few words, so on a phone every menu stays on the right of its row. */
+  const row = (title: string, description: string, phone: string, control: React.ReactNode) => (
+    <div className={cx(rowClass, 'max-sm:flex-nowrap')}>
+      <div className={cx(rowTextClass, 'max-sm:min-w-24')}>
         <h3 className="text-sm font-medium tracking-[-0.01em]">{title}</h3>
-        <p className="mt-0.5 text-[13px] leading-5 text-fg-muted">{description}</p>
+        <p className="mt-0.5 text-[13px] leading-5 text-fg-muted">
+          <PhoneText phone={phone}>{description}</PhoneText>
+        </p>
       </div>
       {control}
     </div>
@@ -210,7 +218,11 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
     <SettingsSection
       id="defaults"
       title="New tasks"
-      description="What a task starts with. Change it for one task from the menu in the task box."
+      description={
+        <PhoneText phone="What a task starts with.">
+          What a task starts with. Change it for one task from the menu in the task box.
+        </PhoneText>
+      }
     >
       <div className={rowsClass}>
         {!key || !agent ? (
@@ -220,6 +232,7 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
             {row(
               'Harness',
               'The coding agent, and which of its keys.',
+              'The coding agent.',
               <ChipSelect
                 label="Harness"
                 value={key.id}
@@ -236,6 +249,7 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
               row(
                 'Model',
                 'Bigger models are better at hard problems, smaller ones are faster.',
+                'Smaller ones are faster.',
                 <ChipSelect
                   label="Model"
                   value={model}
@@ -248,6 +262,7 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
               row(
                 'Effort',
                 'How long the agent thinks before it acts. Higher is slower and uses more tokens.',
+                'Higher is slower.',
                 <ChipSelect
                   label="Effort"
                   value={effort}
@@ -263,6 +278,7 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
             {row(
               'Sandbox',
               'The sandbox provider, and which of its keys.',
+              'Where tasks run.',
               <ChipSelect
                 label="Sandbox"
                 value={sandboxKey.id}
@@ -279,6 +295,7 @@ export function TaskDefaults({ settings, saved, onChange }: SettingsPartProps) {
               row(
                 'Machine size',
                 'CPU and memory for each task’s sandbox. Sizes your account can’t run aren’t listed.',
+                'CPU and memory.',
                 <ChipSelect
                   label="Machine size"
                   value={size}
@@ -302,14 +319,22 @@ export function BranchSettings({ settings, onChange }: Omit<SettingsPartProps, '
   const shown = trimmed && !/[/_-]$/.test(trimmed) ? `${trimmed}/` : trimmed
 
   return (
-    <SettingsSection id="branches" title="Branches" description="For environments that use their own branch per task.">
+    <SettingsSection
+      id="branches"
+      title="Branches"
+      description={
+        <PhoneText phone="For environments with a branch per task.">For environments that use their own branch per task.</PhoneText>
+      }
+    >
       <div className={rowsClass}>
         <div className={rowClass}>
           <div className={rowTextClass}>
             <h3 className="text-sm font-medium tracking-[-0.01em]">Branch prefix</h3>
             <p className="mt-0.5 text-[13px] leading-5 text-fg-muted">
-              Before the name, as in <code className="font-mono text-[12.5px] text-foreground">{shown}add-search-a1b2c3</code>. Leave it
-              empty for none.
+              <PhoneText phone="Before each branch’s name.">
+                Before the name, as in <code className="font-mono text-[12.5px] text-foreground">{shown}add-search-a1b2c3</code>. Leave it
+                empty for none.
+              </PhoneText>
             </p>
           </div>
           <input
@@ -319,7 +344,7 @@ export function BranchSettings({ settings, onChange }: Omit<SettingsPartProps, '
             placeholder="No prefix"
             aria-label="Branch prefix"
             onChange={(event) => onChange({ branchPrefix: event.target.value })}
-            className={fieldClass('sm', 'w-36 font-mono text-[12.5px]')}
+            className={fieldClass('sm', 'font-mono text-[12.5px] sm:w-36')}
           />
         </div>
       </div>
@@ -348,6 +373,7 @@ export function DurationSetting({ settings, saved, onChange, setting, unit, pres
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
           label={title}
+          fill
           value={isPreset ? String(current) : ''}
           onChange={(value) => onChange({ [setting]: Number(value) })}
           options={presets.map((preset) => ({ value: String(preset), label: `${preset}${suffix}` }))}

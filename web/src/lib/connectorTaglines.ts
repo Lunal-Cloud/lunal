@@ -1,0 +1,45 @@
+/**
+ * What each agent and sandbox provider is, in a few words, for a phone's rows
+ * (about 28 characters fit). One that isn't here shows its full description, truncated.
+ */
+export const CONNECTOR_TAGLINES: Record<string, string> = {
+  // Agents
+  'claude-code': 'Anthropic’s coding agent',
+  codex: 'OpenAI’s coding agent',
+  cursor: 'Cursor’s coding agent',
+  opencode: 'Open-source, any model',
+  pi: 'Small and open-source',
+  muse: 'Meta’s coding agent',
+  antigravity: 'Google’s coding agent',
+  gemini: 'Google’s coding agent',
+  copilot: 'GitHub’s coding agent',
+  qwen: 'Alibaba’s coding agent',
+  goose: 'Block’s open-source agent',
+  kimi: 'Moonshot’s coding agent',
+  kiro: 'AWS’s coding agent',
+  'acp-registry': 'Any agent that speaks ACP',
+  // Sandbox providers
+  agent37: 'Persistent Linux machines',
+  beam: 'Containers with snapshots',
+  blaxel: 'microVMs, resume in ms',
+  boat: 'Sandboxes for agents',
+  codesandbox: 'microVMs that hibernate',
+  createos: 'Firecracker microVMs',
+  daytona: 'Stateful dev sandboxes',
+  e2b: 'Firecracker microVMs',
+  freestyle: 'Fast-starting Linux VMs',
+  instabox: 'microVMs with Docker',
+  islo: 'Persistent sandboxes',
+  koyeb: 'Scales to zero when idle',
+  langsmith: 'Persistent microVMs',
+  maritime: 'Linux, billed per second',
+  modal: 'Containers, GPUs too',
+  morph: 'VMs that branch quickly',
+  northflank: 'Runs in your own project',
+  sprites: 'Fly.io’s Linux machines',
+  superserve: 'Firecracker microVMs',
+  tensorlake: 'microVMs with snapshots',
+  unikraft: 'microVMs, boot in ms',
+  upstash: 'Billed by active CPU time',
+  vercel: 'Firecracker on Vercel',
+}

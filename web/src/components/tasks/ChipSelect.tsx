@@ -111,6 +111,7 @@ export default function ChipSelect<T extends string>({
       trigger={(props) => (
         <button
           type="button"
+          data-chip={variant === 'chip' ? '' : undefined}
           {...props}
           aria-label={`${label}: ${current?.label ?? 'none'}`}
           title={label}

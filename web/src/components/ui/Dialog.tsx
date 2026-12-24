@@ -97,7 +97,7 @@ function DialogPanel({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cx(
-          'flex max-h-[calc(100dvh-1rem)] w-full flex-col rounded-[16px] bg-tray p-1 shadow-popover outline-none sm:max-h-[calc(100dvh-4rem)]',
+          'roomy flex max-h-[calc(100dvh-1rem)] w-full flex-col rounded-[16px] bg-tray p-1 shadow-popover outline-none sm:max-h-[calc(100dvh-4rem)]',
           width === 'sm' ? 'max-w-[400px]' : width === 'md' ? 'max-w-[480px]' : 'max-w-[720px]',
         )}
         initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}

@@ -7,6 +7,7 @@ import Badge from '@/components/ui/Badge'
 import { IconButton } from '@/components/ui/Button'
 import { cx } from '@/components/ui/cx'
 import Menu, { MenuItem } from '@/components/ui/Menu'
+import PhoneText from '@/components/ui/PhoneText'
 import SearchField from '@/components/ui/SearchField'
 import { Loading } from '@/components/ui/Spinner'
 import { buttonClass } from '@/components/ui/classes'
@@ -94,7 +95,9 @@ export default function GithubSettings() {
         <Avatar className="size-11" />
         <div className="min-w-0">
           <h1 className="text-[20px] font-semibold tracking-[-0.02em]">GitHub</h1>
-          <p className="text-[13px] text-fg-muted">Repositories the agent clones, and where its pull requests go.</p>
+          <p className="text-[13px] text-fg-muted">
+            <PhoneText phone="Repos to clone, and pull requests.">Repositories the agent clones, and where its pull requests go.</PhoneText>
+          </p>
         </div>
       </header>
 
@@ -108,9 +111,12 @@ export default function GithubSettings() {
         <SettingsSection>
           <ul className={rowsClass}>
             <Row>
-              <Text title="Your account" line="Connect GitHub to pick repositories and open pull requests as you." />
+              <Text
+                title="Your account"
+                line={<PhoneText phone="Not connected">Connect GitHub to pick repositories and open pull requests as you.</PhoneText>}
+              />
               <a href={data.connectUrl} onClick={back} className={buttonClass({ variant: 'primary', size: 'sm' })}>
-                <FaGithub /> Connect GitHub
+                <FaGithub /> <PhoneText phone="Connect">Connect GitHub</PhoneText>
               </a>
             </Row>
           </ul>
@@ -125,9 +131,13 @@ export default function GithubSettings() {
                   title="Your account"
                   line={
                     data.needsReconnect ? (
-                      <span className="text-danger">@{data.account.login}: access expired, reconnect to keep pushing.</span>
+                      <span className="text-danger">
+                        <PhoneText phone="Access expired">@{data.account.login}: access expired, reconnect to keep pushing.</PhoneText>
+                      </span>
                     ) : (
-                      <>Connected as @{data.account.login} to clone, push, and open pull requests as you</>
+                      <PhoneText phone={`@${data.account.login}`}>
+                        Connected as @{data.account.login} to clone, push, and open pull requests as you
+                      </PhoneText>
                     )
                   }
                 />
@@ -136,7 +146,9 @@ export default function GithubSettings() {
                     Reconnect
                   </a>
                 ) : (
-                  <GithubState />
+                  <span className="flex max-[359px]:hidden">
+                    <GithubState />
+                  </span>
                 )}
                 <Menu
                   trigger={(props) => (
@@ -153,7 +165,12 @@ export default function GithubSettings() {
             </ul>
           </SettingsSection>
 
-          <SettingsSection title="Connections" description="Accounts and organizations the Lunal app is installed on.">
+          <SettingsSection
+            title="Connections"
+            description={
+              <PhoneText phone="Where the Lunal app is installed.">Accounts and organizations the Lunal app is installed on.</PhoneText>
+            }
+          >
             <ul className={rowsClass}>
               {data.installations.map((installation) => (
                 <InstallationRow key={installation.id} installation={installation} />
@@ -163,11 +180,13 @@ export default function GithubSettings() {
                   <IconAdd className="size-4" />
                 </span>
                 <Text
-                  title="Add an account or organization"
+                  title={<PhoneText phone="Add an account">Add an account or organization</PhoneText>}
                   line={
-                    data.installations.length
-                      ? 'Or change which repositories the app can reach.'
-                      : 'Install the app to give it repositories.'
+                    data.installations.length ? (
+                      <PhoneText phone="Or change its repositories.">Or change which repositories the app can reach.</PhoneText>
+                    ) : (
+                      <PhoneText phone="To give it repositories.">Install the app to give it repositories.</PhoneText>
+                    )
                   }
                 />
                 <a href={data.installUrl} onClick={back} className={buttonClass({ size: 'sm' })}>
@@ -190,9 +209,14 @@ function InstallationRow({ installation }: { installation: GithubInstallation })
       <Avatar src={installation.avatarUrl} />
       <Text
         title={installation.account}
-        line={`${installation.type === 'Organization' ? 'Organization' : 'User'} · ${installation.repositorySelection === 'all' ? 'all repositories' : 'selected repositories'}`}
+        line={
+          <PhoneText phone={installation.repositorySelection === 'all' ? 'All repositories' : 'Selected repositories'}>
+            {installation.type === 'Organization' ? 'Organization' : 'User'} ·{' '}
+            {installation.repositorySelection === 'all' ? 'all repositories' : 'selected repositories'}
+          </PhoneText>
+        }
       />
-      <Badge tone="success" icon={<IconCheckCircle />}>
+      <Badge tone="success" icon={<IconCheckCircle />} className="max-[359px]:hidden">
         Active
       </Badge>
       <a
@@ -224,7 +248,12 @@ function Repositories({ installations }: { installations: GithubInstallation[] }
 
   if (!installations.length) return null
   return (
-    <SettingsSection title="Repositories" description="What the agent can clone, and push to where you have write access.">
+    <SettingsSection
+      title="Repositories"
+      description={
+        <PhoneText phone="What the agent can clone.">What the agent can clone, and push to where you have write access.</PhoneText>
+      }
+    >
       <SearchField
         value={query}
         onChange={(value) => {
@@ -255,8 +284,9 @@ function Repositories({ installations }: { installations: GithubInstallation[] }
                   .filter(Boolean)
                   .join(' · ')}
               />
-              {repo.private && <IconLock className="size-3.5 shrink-0 text-fg-faint" aria-label="Private" />}
-              <Badge className={quiet}>{repo.canPush ? 'Can push' : 'Read only'}</Badge>
+              {/* A phone keeps the name's room: the line says Private already, and only a repo it can't push to is marked. */}
+              {repo.private && <IconLock className="size-3.5 shrink-0 text-fg-faint max-sm:hidden" aria-label="Private" />}
+              <Badge className={cx(quiet, repo.canPush && 'max-sm:hidden')}>{repo.canPush ? 'Can push' : 'Read only'}</Badge>
             </Row>
           ))}
         </ul>

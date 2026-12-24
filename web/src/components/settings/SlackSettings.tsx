@@ -9,6 +9,7 @@ import Button, { IconButton } from '@/components/ui/Button'
 import { confirm } from '@/components/ui/ConfirmDialog'
 import { cx } from '@/components/ui/cx'
 import Segmented from '@/components/ui/Segmented'
+import PhoneText from '@/components/ui/PhoneText'
 import { Loading } from '@/components/ui/Spinner'
 import { useEnvironments } from '@/hooks/useEnvironments'
 import { useCredentials } from '@/hooks/useProviders'
@@ -120,7 +121,7 @@ function Toggle({
   )
 }
 
-const channelFieldClass = 'h-8 min-w-0 rounded-[8px] bg-wash px-2.5 text-[12.5px] text-foreground'
+const channelFieldClass = 'h-8 max-sm:h-10 min-w-0 rounded-[8px] bg-wash px-2.5 text-[12.5px] text-foreground'
 
 function ChannelPolicyFields({
   rule,
@@ -137,7 +138,7 @@ function ChannelPolicyFields({
 }) {
   return (
     <details className="basis-full">
-      <summary className="cursor-pointer text-[12.5px] text-fg-muted">Channel defaults and overrides</summary>
+      <summary className="cursor-pointer text-[12.5px] max-sm:py-2 text-fg-muted">Channel defaults and overrides</summary>
       <form
         key={rule.policyVersion}
         className="mt-3 grid gap-3 sm:grid-cols-2"
@@ -445,7 +446,11 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
       {/* 1. Workspace installation */}
       <SettingsSection
         title="Workspace installation"
-        description="Connection status and Slack permissions granted to Lunal for this workspace."
+        description={
+          <PhoneText phone="Its status, and what Lunal may do in it.">
+            Connection status and Slack permissions granted to Lunal for this workspace.
+          </PhoneText>
+        }
         className="mt-4!"
       >
         <div className={rowsClass}>
@@ -478,14 +483,19 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
           {isAdmin && enabled && (
             <SettingRow
               title="Optional scopes"
-              description="Reauthorization can add Slack permissions. To remove granted permissions, disconnect or uninstall the app and reconnect with fewer scopes."
+              description={
+                <PhoneText phone="Pick some, then reauthorize to add them.">
+                  Reauthorization can add Slack permissions. To remove granted permissions, disconnect or uninstall the app and reconnect
+                  with fewer scopes.
+                </PhoneText>
+              }
               top
             >
-              <div className="flex flex-col items-end gap-2">
+              <div className="flex flex-col items-end gap-2 max-sm:w-full max-sm:items-stretch max-sm:gap-0">
                 {OPTIONAL_SCOPES.map((scope) => {
                   const granted = isActive && installation.grantedScopes.includes(scope.id)
                   return (
-                    <label key={scope.id} className="flex cursor-pointer items-center gap-2 text-[12.5px]">
+                    <label key={scope.id} className="flex cursor-pointer items-center gap-2 text-[12.5px] max-sm:h-10">
                       <input
                         type="checkbox"
                         checked={granted || selectedScopes.includes(scope.id)}
@@ -496,7 +506,7 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
                           )
                         }}
                       />
-                      <span>{scope.label}</span>
+                      <span className="max-sm:flex-1">{scope.label}</span>
                       <Badge tone={granted ? 'success' : 'neutral'}>{granted ? 'Granted' : 'Not granted'}</Badge>
                     </label>
                   )
@@ -518,7 +528,11 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
       {/* 2. Personal link */}
       <SettingsSection
         title="Personal link"
-        description="Your personal Slack identity in this workspace. Linking never shares your private credentials or environments."
+        description={
+          <PhoneText phone="You in this workspace. Your keys stay private.">
+            Your personal Slack identity in this workspace. Linking never shares your private credentials or environments.
+          </PhoneText>
+        }
         className="mt-6!"
       >
         <div className={rowsClass}>
@@ -545,7 +559,11 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
           {link && enabled && (
             <SettingRow
               title="Personal default environment"
-              description="Optional default environment used for your own tasks started from this workspace."
+              description={
+                <PhoneText phone="For tasks you start from this workspace.">
+                  Optional default environment used for your own tasks started from this workspace.
+                </PhoneText>
+              }
             >
               <select
                 aria-label="Personal default environment"
@@ -558,7 +576,7 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
                     .then(() => toast.success('Default environment updated'))
                     .catch((error) => toast.error("Couldn't update default environment", { description: apiErrorMessage(error) }))
                 }}
-                className="h-9 max-w-[240px] rounded-[8px] bg-wash px-3 text-[13px] text-foreground shadow-[inset_0_0_0_var(--hairline)_var(--border)] outline-none"
+                className="h-9 max-w-[240px] max-sm:h-10 max-sm:w-full max-sm:max-w-none rounded-[8px] bg-wash px-3 text-[13px] text-foreground shadow-[inset_0_0_0_var(--hairline)_var(--border)] outline-none"
               >
                 <option value="">None</option>
                 {(envs.data ?? []).map((env) => (
@@ -576,11 +594,22 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
       {isAdmin && (
         <SettingsSection
           title="Workspace policy"
-          description="Control where Lunal can be used, who can invoke it, and what it posts back to Slack."
+          description={
+            <PhoneText phone="Where Lunal works, for whom, and what it posts.">
+              Control where Lunal can be used, who can invoke it, and what it posts back to Slack.
+            </PhoneText>
+          }
           className="mt-6!"
         >
           <div className={rowsClass}>
-            <SettingRow title="Direct messages" description="Allow linked members to start and track tasks in private DMs with Lunal.">
+            <SettingRow
+              title="Direct messages"
+              description={
+                <PhoneText phone="Start and track tasks in DMs.">
+                  Allow linked members to start and track tasks in private DMs with Lunal.
+                </PhoneText>
+              }
+            >
               <Toggle
                 label="Allow direct messages"
                 checked={installation.dmEnabled}
@@ -591,10 +620,15 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
 
             <SettingRow
               title="Output visibility"
-              description="Default content posted back to Slack threads. Status & link keeps details inside Lunal."
+              description={
+                <PhoneText phone="What’s posted back to threads.">
+                  Default content posted back to Slack threads. Status &amp; link keeps details inside Lunal.
+                </PhoneText>
+              }
             >
               <Segmented<SlackOutputMode>
                 label="Output visibility"
+                fill
                 size="sm"
                 value={installation.defaultOutputMode}
                 onChange={(defaultOutputMode) => {
@@ -616,9 +650,15 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
                 </span>
               }
               description={
-                hasHistoryScope
-                  ? 'Allow importing surrounding thread messages as task context.'
-                  : 'Requires channels:history or groups:history. Reauthorize Slack with those scopes to enable.'
+                hasHistoryScope ? (
+                  <PhoneText phone="Use the thread’s messages as context.">
+                    Allow importing surrounding thread messages as task context.
+                  </PhoneText>
+                ) : (
+                  <PhoneText phone="Needs channels:history or groups:history.">
+                    Requires channels:history or groups:history. Reauthorize Slack with those scopes to enable.
+                  </PhoneText>
+                )
               }
             >
               <div className="flex items-center gap-2">
@@ -647,9 +687,13 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
                 </span>
               }
               description={
-                hasFileScope
-                  ? 'Allow importing explicitly selected Slack files as task attachments.'
-                  : 'Requires files:read. Reauthorize Slack with files:read to enable.'
+                hasFileScope ? (
+                  <PhoneText phone="Attach Slack files you pick.">
+                    Allow importing explicitly selected Slack files as task attachments.
+                  </PhoneText>
+                ) : (
+                  <PhoneText phone="Needs files:read.">Requires files:read. Reauthorize Slack with files:read to enable.</PhoneText>
+                )
               }
             >
               <div className="flex items-center gap-2">
@@ -668,11 +712,15 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
             </SettingRow>
 
             <SettingRow
-              title="Restrict to allowlisted Slack users"
-              description="When enabled, only the Slack user IDs listed below may invoke Lunal."
+              title={<PhoneText phone="Only allowed users">Restrict to allowlisted Slack users</PhoneText>}
+              description={
+                <PhoneText phone="Only these Slack user IDs may use Lunal.">
+                  When enabled, only the Slack user IDs listed below may invoke Lunal.
+                </PhoneText>
+              }
               top
             >
-              <div className="flex flex-col items-end gap-2">
+              <div className="flex flex-col items-end gap-2 max-sm:contents">
                 <Toggle
                   label="Restrict to allowlisted Slack users"
                   checked={installation.restrictToAllowedUsers}
@@ -680,13 +728,13 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
                   onChange={(restrictToAllowedUsers) => void onPolicyPatch({ restrictToAllowedUsers })}
                 />
                 {installation.restrictToAllowedUsers && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2 pt-1 max-sm:w-full max-sm:flex-nowrap">
                     <input
                       value={allowlistDraft}
                       onChange={(event) => setAllowlistDraft(event.target.value)}
                       placeholder="U01234567, U09876543"
                       aria-label="Allowed Slack user IDs"
-                      className="h-9 w-56 rounded-[8px] bg-wash px-3 font-mono text-[12.5px] text-foreground shadow-[inset_0_0_0_var(--hairline)_var(--border)] outline-none"
+                      className="h-9 w-56 max-sm:h-10 max-sm:min-w-0 max-sm:flex-1 rounded-[8px] bg-wash px-3 font-mono text-[12.5px] text-foreground shadow-[inset_0_0_0_var(--hairline)_var(--border)] outline-none"
                     />
                     <Button size="sm" onClick={() => void onSaveAllowlist()} disabled={!enabled || updatePolicy.isPending}>
                       Save
@@ -703,15 +751,19 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-medium tracking-[-0.01em]">Channels</h3>
-                  <p className="text-[12.5px] text-fg-muted">Only invited, non-Slack-Connect channels enabled here may trigger Lunal.</p>
+                  <p className="text-[12.5px] text-fg-muted">
+                    <PhoneText phone="Channels Lunal is invited to and may work in.">
+                      Only invited, non-Slack-Connect channels enabled here may trigger Lunal.
+                    </PhoneText>
+                  </p>
                 </div>
                 {enabled && isActive && (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
                     <select
                       aria-label="Select channel to enable"
                       value={unconfiguredChannels.some((channel) => channel.id === newChannelId) ? newChannelId : ''}
                       onChange={(event) => setNewChannelId(event.target.value)}
-                      className="h-8 max-w-[200px] rounded-[8px] bg-wash px-2.5 text-[12.5px] text-foreground shadow-[inset_0_0_0_var(--hairline)_var(--border)] outline-none"
+                      className="h-8 max-w-[200px] max-sm:h-10 max-sm:w-full max-sm:max-w-none rounded-[8px] bg-wash px-2.5 text-[12.5px] text-foreground shadow-[inset_0_0_0_var(--hairline)_var(--border)] outline-none"
                     >
                       <option value="">Choose invited channel…</option>
                       {unconfiguredChannels.map((ch) => (
@@ -725,7 +777,7 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
                       placeholder="Or enter channel ID"
                       value={newChannelId}
                       onChange={(event) => setNewChannelId(event.target.value)}
-                      className="h-8 w-40 rounded-[8px] bg-wash px-2.5 text-[12.5px]"
+                      className="h-8 w-40 max-sm:h-10 max-sm:flex-1 rounded-[8px] bg-wash px-2.5 text-[12.5px]"
                     />
                     <Button
                       size="sm"
@@ -792,16 +844,20 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-medium tracking-[-0.01em]">Integration admins</h3>
-                  <p className="text-[12.5px] text-fg-muted">Only actively linked members can be granted admin ownership.</p>
+                  <p className="text-[12.5px] text-fg-muted">
+                    <PhoneText phone="Only linked members can be admins.">
+                      Only actively linked members can be granted admin ownership.
+                    </PhoneText>
+                  </p>
                 </div>
                 {enabled && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 max-sm:w-full">
                     <input
                       value={newAdminUserId}
                       onChange={(event) => setNewAdminUserId(event.target.value)}
-                      placeholder="Linked Lunal user ID"
+                      placeholder="Lunal user ID"
                       aria-label="Linked Lunal user ID"
-                      className="h-8 w-44 rounded-[8px] bg-wash px-2.5 font-mono text-[12px] text-foreground shadow-[inset_0_0_0_var(--hairline)_var(--border)] outline-none"
+                      className="h-8 w-44 max-sm:h-10 max-sm:min-w-0 max-sm:flex-1 rounded-[8px] bg-wash px-2.5 font-mono text-[12px] text-foreground shadow-[inset_0_0_0_var(--hairline)_var(--border)] outline-none"
                     />
                     <Button
                       size="sm"
@@ -895,12 +951,20 @@ export default function SlackSettings() {
           {data.enabled && (
             <SettingsSection
               title="Install workspace"
-              description="Connect a Slack workspace to let members link their accounts and run tasks with explicit policies."
+              description={
+                <PhoneText phone="Run tasks from your Slack workspace.">
+                  Connect a Slack workspace to let members link their accounts and run tasks with explicit policies.
+                </PhoneText>
+              }
             >
               <div className={rowsClass}>
                 <SettingRow
                   title="Add Lunal to a Slack workspace"
-                  description="Installing registers you as the workspace integration admin and never shares your personal credentials."
+                  description={
+                    <PhoneText phone="You become its admin. Your keys stay private.">
+                      Installing registers you as the workspace integration admin and never shares your personal credentials.
+                    </PhoneText>
+                  }
                 >
                   <Button onClick={() => void onInstall()} loading={startInstall.isPending}>
                     Install to Slack

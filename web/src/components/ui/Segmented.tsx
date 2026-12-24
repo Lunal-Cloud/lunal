@@ -1,10 +1,13 @@
 import { motion, useReducedMotion } from 'framer-motion'
 import { useId, type ReactNode } from 'react'
 import { cx } from './cx'
+import PhoneText from './PhoneText'
 
 export interface SegmentOption<T extends string> {
   value: T
   label: string
+  /** A shorter label, on a phone. */
+  phoneLabel?: string
   icon?: ReactNode
   /** Hide the label below `sm`, keeping the icon. */
   compact?: boolean
@@ -28,6 +31,7 @@ export default function Segmented<T extends string>({
   role = 'radiogroup',
   size = 'md',
   variant = 'track',
+  fill = false,
   className,
 }: {
   value: T
@@ -41,6 +45,8 @@ export default function Segmented<T extends string>({
    * option its own bordered button, the chosen one on a soft wash.
    */
   variant?: 'track' | 'plain'
+  /** On a phone, as wide as its row, the options sharing it evenly (easier to tap). */
+  fill?: boolean
   className?: string
 }) {
   const id = useId()
@@ -56,6 +62,7 @@ export default function Segmented<T extends string>({
         variant === 'plain'
           ? cx('gap-1', size === 'sm' ? 'h-8' : 'h-9')
           : cx('rounded-[9px] bg-wash shadow-[inset_0_0_0_var(--hairline)_var(--border)]', size === 'sm' ? 'h-[30px] p-[3px]' : 'h-9 p-1'),
+        fill && 'max-sm:h-9 max-sm:w-full max-sm:*:flex-1',
         className,
       )}
     >
@@ -133,7 +140,11 @@ export default function Segmented<T extends string>({
                   </span>
                 </span>
               )}
-              {!option.iconOnly && <span className={option.compact ? 'hidden sm:inline' : undefined}>{option.label}</span>}
+              {!option.iconOnly && (
+                <span className={cx('whitespace-nowrap', option.compact && 'hidden sm:inline')}>
+                  {option.phoneLabel ? <PhoneText phone={option.phoneLabel}>{option.label}</PhoneText> : option.label}
+                </span>
+              )}
               {option.extra}
             </span>
           </button>

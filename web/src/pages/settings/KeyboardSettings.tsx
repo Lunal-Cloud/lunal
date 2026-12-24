@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconMore, IconSearch } from '@/icons'
 import { cardClass, SettingsFrame, SettingsSection } from '@/components/settings/SettingsFrame'
 import Button, { IconButton } from '@/components/ui/Button'
@@ -34,6 +34,7 @@ import {
   type KeybindingOverrides,
 } from '@/lib/shortcuts/store'
 import { readContext, usePreviewKeys } from '@/lib/shortcuts/dispatcher'
+import PhoneText from '@/components/ui/PhoneText'
 import { toast } from '@/lib/toast'
 
 /** Which key is being recorded: one of a command's keys, or a new one (index null). */
@@ -190,23 +191,35 @@ export default function KeyboardSettings() {
   )
 
   /** A line under each section's title. */
-  const SECTION_NOTES: Record<Section, string> = {
+  const SECTION_NOTES: Record<Section, ReactNode> = {
     app: 'Work wherever focus is, unless a row says otherwise.',
     chat: 'For the agent chat and the message box.',
-    editor: 'The editor keeps its own keys. Only shortcuts marked Editor or Everywhere work in it.',
+    // A phone doesn't show the marks.
+    editor: (
+      <PhoneText phone="The editor keeps its own keys.">
+        The editor keeps its own keys. Only shortcuts marked Editor or Everywhere work in it.
+      </PhoneText>
+    ),
     terminal: 'The terminal keeps its keys for the shell. Only these shortcuts work while it has focus.',
   }
 
   return (
-    <SettingsFrame title="Keyboard shortcuts" description="Click a shortcut to change it.">
+    <SettingsFrame
+      title="Keyboard shortcuts"
+      description={<PhoneText phone="Tap a shortcut to change it.">Click a shortcut to change it.</PhoneText>}
+    >
       {/* Where shortcuts work, as tabs under the header; then the view controls. */}
       <div className="mt-8">
         <Segmented<Section | 'all'>
           label="Where shortcuts work"
+          fill
           size="sm"
           value={area}
           onChange={setArea}
-          options={[{ value: 'all', label: 'All' }, ...SECTIONS.map((value) => ({ value, label: SECTION_TITLES[value] }))]}
+          options={[
+            { value: 'all', label: 'All' },
+            ...SECTIONS.map((value) => ({ value, label: SECTION_TITLES[value], phoneLabel: value === 'app' ? 'App' : undefined })),
+          ]}
         />
       </div>
 
@@ -315,15 +328,16 @@ function CommandRow({
 
   return (
     <div className="px-4" data-command={id}>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-4">
-        <div className="min-w-0 flex-1 basis-48">
-          {/* The name, then where its keys work as soft chips beside it (no tray); when, in muted words, below. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-4 max-sm:py-3">
+        <div className="min-w-0 flex-1 basis-48 max-sm:basis-28">
+          {/* The name, then where its keys work as soft chips beside it (no tray; not on a phone, where they'd
+            push the keys under the name); when, in muted words, below. */}
           <h3 className="flex flex-wrap items-center gap-1.5 text-sm font-medium tracking-[-0.01em]">
             <span className="mr-0.5">{info.label}</span>
             {areaBadges(id).map((label) => (
               <span
                 key={label}
-                className="inline-flex h-5 items-center rounded-full bg-wash px-2 text-[11px] font-medium tracking-normal text-fg-muted"
+                className="hidden h-5 items-center rounded-full bg-wash px-2 text-[11px] font-medium tracking-normal text-fg-muted sm:inline-flex"
               >
                 {label}
               </span>

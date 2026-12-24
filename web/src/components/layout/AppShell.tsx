@@ -239,7 +239,7 @@ export default function AppShell() {
             </IconButton>
           )}
           <div className="relative flex min-h-0 flex-1 flex-col">
-            <main ref={mainRef} onScroll={measureEdges} className="min-h-0 flex-1 overflow-y-auto">
+            <main ref={mainRef} onScroll={measureEdges} className={cx('min-h-0 flex-1 overflow-y-auto', inSettings && 'roomy')}>
               <Outlet context={{ sidebarCollapsed: collapsed, openMenu } satisfies ShellContext} />
             </main>
             {/* Every page fades at an edge while there's more to scroll that way (none shows on a page that doesn't scroll). */}

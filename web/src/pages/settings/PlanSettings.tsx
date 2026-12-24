@@ -8,6 +8,7 @@ import { IconCheck } from '@/icons'
 import { useBilling, usePortal } from '@/hooks/useBilling'
 import { useStudent } from '@/hooks/useStudent'
 import { apiErrorMessage } from '@/lib/apiError'
+import PhoneText from '@/components/ui/PhoneText'
 import { toast } from '@/lib/toast'
 
 /** Perks of paying for it, not of a student's free year. */
@@ -23,7 +24,10 @@ export default function PlanSettings() {
   const studentUntil = data?.studentUntil
 
   return (
-    <SettingsFrame title="Plan" description="Lunal runs on your own agent subscriptions and sandbox keys.">
+    <SettingsFrame
+      title="Plan"
+      description={<PhoneText phone="Lunal runs on your own keys.">Lunal runs on your own agent subscriptions and sandbox keys.</PhoneText>}
+    >
       {billing.isLoading || !data ? (
         <Loading />
       ) : !data.enabled ? (
@@ -79,7 +83,14 @@ export default function PlanSettings() {
         </SettingsSection>
       ) : (
         <>
-          <SettingsSection title="No plan yet" description="Set everything up for free. Starting tasks needs the Self-host plan.">
+          <SettingsSection
+            title="No plan yet"
+            description={
+              <PhoneText phone="Set up for free. Starting tasks needs a plan.">
+                Set everything up for free. Starting tasks needs the Self-host plan.
+              </PhoneText>
+            }
+          >
             <SelfHostPlan wide />
           </SettingsSection>
           <StudentPlan skeleton />

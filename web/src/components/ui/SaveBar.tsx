@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { useEffect } from 'react'
 import Button from '@/components/ui/Button'
+import PhoneText from '@/components/ui/PhoneText'
 
 /**
  * "Unsaved changes", Discard and Save, floating over the page's bottom edge
@@ -41,7 +42,7 @@ export default function SaveBar({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12, transition: { duration: 0.12 } }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-auto flex w-full items-center gap-6 rounded-[14px] border border-border-strong bg-surface p-1.5 pl-4 shadow-popover sm:w-96"
+            className="pointer-events-auto flex w-full items-center gap-3 rounded-[14px] border border-border-strong bg-surface p-1.5 pl-4 shadow-popover sm:w-96"
           >
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium">Unsaved changes</span>
             <div className="flex shrink-0 items-center gap-1">
@@ -49,7 +50,7 @@ export default function SaveBar({
                 Discard
               </Button>
               <Button variant="brand" size="sm" loading={saving} onClick={onSave} disabled={disabled}>
-                Save changes
+                <PhoneText phone="Save">Save changes</PhoneText>
               </Button>
             </div>
           </motion.div>

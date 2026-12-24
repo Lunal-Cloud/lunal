@@ -571,6 +571,13 @@
     }
   }
 
+  /* Settings pages and dialogs on a phone: controls tall enough for a thumb. */
+  @media (max-width: 639px) and (pointer: coarse) {
+    .roomy .btn-sm { --h: 36px; }
+    .roomy .field-sm { height: 40px; }
+    .roomy [data-chip] { height: 36px; }
+  }
+
   /* A quiet select that looks like text until hovered (composer chips). */
   .chip-select {
     height: 28px;

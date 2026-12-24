@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { IconChevronRight } from '@/icons'
 import { rowsClass, SettingsFrame } from '@/components/settings/SettingsFrame'
 import { GithubState } from '@/components/settings/GithubSettings'
+import PhoneText from '@/components/ui/PhoneText'
 import { SlackState } from '@/components/settings/SlackSettings'
 
 /** Every integration as a row: what it is, whether it's connected, and a way in. */
@@ -21,7 +22,7 @@ export default function IntegrationsSettings() {
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium tracking-[-0.01em]">GitHub</span>
               <span className="block truncate text-[12.5px] leading-[18px] text-fg-subtle">
-                Repositories the agent clones, and where its pull requests go
+                <PhoneText phone="Repos and PRs">Repositories the agent clones, and where its pull requests go</PhoneText>
               </span>
             </span>
             <GithubState />
@@ -39,7 +40,7 @@ export default function IntegrationsSettings() {
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium tracking-[-0.01em]">Slack</span>
               <span className="block truncate text-[12.5px] leading-[18px] text-fg-subtle">
-                Workspace installation, access policy, and personal account linking
+                <PhoneText phone="Tasks from Slack">Workspace installation, access policy, and personal account linking</PhoneText>
               </span>
             </span>
             <SlackState />

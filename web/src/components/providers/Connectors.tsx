@@ -24,6 +24,8 @@ import { apiErrorCode, apiErrorMessage } from '@/lib/apiError'
 import { shortAge } from '@/lib/time'
 import { toast } from '@/lib/toast'
 import AgentLimits, { limitsAge, planName } from '@/components/agents/AgentLimits'
+import PhoneText from '@/components/ui/PhoneText'
+import { CONNECTOR_TAGLINES } from '@/lib/connectorTaglines'
 import { rowsClass, SettingsSection } from '@/components/settings/SettingsFrame'
 import { confirm } from '@/components/ui/ConfirmDialog'
 
@@ -116,12 +118,12 @@ function ConnectorRow({
             </a>
           </div>
           <p className="truncate text-[12.5px] leading-[18px] text-fg-subtle" title={connector.description}>
-            {connector.description}
+            <PhoneText phone={CONNECTOR_TAGLINES[connector.id] ?? connector.description}>{connector.description}</PhoneText>
           </p>
         </div>
         {keys.length > 0 ? (
-          <Button size="sm" variant="ghost" icon={<IconAdd />} onClick={() => onOpen({ kind, connector })}>
-            Add key
+          <Button size="sm" variant="ghost" icon={<IconAdd />} aria-label="Add key" onClick={() => onOpen({ kind, connector })}>
+            <PhoneText phone="Key">Add key</PhoneText>
           </Button>
         ) : (
           <Button size="sm" onClick={() => onOpen({ kind, connector })}>
@@ -229,7 +231,8 @@ function KeyRow({
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 items-center gap-2 text-[13px]">
             <span className="truncate font-medium">{credential.label}</span>
-            <span className="shrink-0 font-mono text-[12px] text-fg-subtle">••••{credential.hint}</span>
+            {/* Not on a phone: the label needs its room. */}
+            <span className="shrink-0 font-mono text-[12px] text-fg-subtle max-sm:hidden">••••{credential.hint}</span>
             {isSandbox && activeSandboxes > 0 && (
               <span className="shrink-0 rounded-[5px] bg-success-soft px-1.5 py-px text-[11.5px] font-medium text-success tabular-nums">
                 {activeSandboxes} running
@@ -369,7 +372,7 @@ export function SandboxList({
   return (
     <SettingsSection
       title="Your sandboxes"
-      description={`${counts}. Ones you delete at the provider leave this list too.`}
+      description={<PhoneText phone={`${counts}.`}>{counts}. Ones you delete at the provider leave this list too.</PhoneText>}
       className={className}
       action={
         <IconButton label="Check with the providers now" onClick={onCheck} loading={checking}>
@@ -397,9 +400,11 @@ export function SandboxList({
                 <p className="flex min-w-0 items-center gap-1.5 text-[12.5px] leading-[18px] text-fg-subtle">
                   <Dot live={sandbox.status === 'STARTING'} className={state.dot} />
                   <span className="shrink-0" title={`Started ${new Date(sandbox.createdAt).toLocaleString()}`}>
-                    {[state.label, name, keyLabel(sandbox), age === 'now' ? 'used just now' : `used ${age} ago`]
-                      .filter(Boolean)
-                      .join(' · ')}
+                    <PhoneText phone={`${state.label} · ${age === 'now' ? 'used just now' : `used ${age} ago`}`}>
+                      {[state.label, name, keyLabel(sandbox), age === 'now' ? 'used just now' : `used ${age} ago`]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </PhoneText>
                   </span>
                   <span className="hidden truncate font-mono text-[11.5px] text-fg-faint sm:inline" title={id}>
                     {id}
@@ -409,10 +414,11 @@ export function SandboxList({
               <Button
                 size="sm"
                 icon={<IconDelete />}
-                className="hover:border-transparent! hover:bg-danger-soft! hover:text-danger!"
+                aria-label="Terminate"
+                className="max-sm:w-9 max-sm:px-0! hover:border-transparent! hover:bg-danger-soft! hover:text-danger!"
                 onClick={() => void onDestroy(sandbox)}
               >
-                Terminate
+                <span className="max-sm:hidden">Terminate</span>
               </Button>
             </li>
           )
