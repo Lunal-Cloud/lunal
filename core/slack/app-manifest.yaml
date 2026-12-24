@@ -9,10 +9,13 @@
 
 display_information:
   name: Lunal
-  description: Connect your Slack workspace and personal Slack identity to Lunal.
+  description: Connect your Slack workspace and start Lunal tasks from Slack.
   background_color: "#111111"
 
 features:
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
   bot_user:
     display_name: Lunal
     always_online: false
@@ -22,6 +25,11 @@ features:
       description: Link your Slack identity to Lunal
       usage_hint: link
       should_escape: false
+  shortcuts:
+    - name: Ask Lunal
+      type: message
+      callback_id: ask_lunal
+      description: Start or continue a Lunal task from this message
 
 oauth_config:
   redirect_urls:
@@ -45,6 +53,9 @@ settings:
       - message.im
       - app_uninstalled
       - tokens_revoked
+  interactivity:
+    is_enabled: true
+    request_url: https://YOUR_API_HOST/api/webhooks/slack/interactions
   # Org-wide enterprise installs are intentionally blocked in v1.
   org_deploy_enabled: false
   socket_mode_enabled: false

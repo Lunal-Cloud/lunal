@@ -58,6 +58,8 @@ export interface SlackChannelInfo {
   isOrgShared: boolean
   isChannel: boolean
   isGroup: boolean
+  isIm?: boolean
+  dmUserId?: string
 }
 
 const parseRetryAfter = (header: string | null): number | undefined => {
@@ -225,6 +227,8 @@ interface RawSlackChannel {
   is_org_shared?: boolean
   is_channel?: boolean
   is_group?: boolean
+  is_im?: boolean
+  user?: string
 }
 
 const mapSlackChannel = (raw: RawSlackChannel): SlackChannelInfo => ({
@@ -238,6 +242,7 @@ const mapSlackChannel = (raw: RawSlackChannel): SlackChannelInfo => ({
   isOrgShared: raw.is_org_shared === true,
   isChannel: raw.is_channel === true,
   isGroup: raw.is_group === true,
+  ...(raw.is_im && { isIm: true, dmUserId: raw.user }),
 })
 
 export const slackConversationsInfo = async (token: string, channelId: string): Promise<SlackChannelInfo> => {

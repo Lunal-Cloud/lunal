@@ -83,23 +83,27 @@ const memoryMb = (size: MachineSize = 'small') => ({ xsmall: 2048, small: 4096, 
 
 /** Room past a hold's own end before Blaxel kills it, should it hang. */
 const HOLD_MARGIN_S = 60
-const HOLD_EVERY_S = 5
 
-/**
- * What keeps the sandbox up for `seconds`. Blaxel drops one to standby about
- * 15 seconds after the last request, whatever runs in it, unless a process
- * marked keepAlive does. This one waits for its end, or for a newer one: the
- * file names the latest, so a call can move the end later or earlier.
+/*
+ * What keeps the sandbox up is a hold: a `sleep` marked keepAlive, as Blaxel
+ * drops a sandbox to standby about 15 seconds after the last request, whatever
+ * else runs in it. `sleep` counts time the machine ran, so the clock jumping
+ * after a standby doesn't move its end. A hold's name says when it was asked
+ * for, and Blaxel's own process list says which holds there are: nothing in
+ * the sandbox's files to lose.
  */
-export const holdCommand = (seconds: number) => {
-  const script = [
-    'hold=/tmp/lunal-awake',
-    'echo $$ > "$hold"',
-    `end=$(( $(date +%s) + ${seconds} ))`,
-    `while [ "$(cat "$hold" 2>/dev/null)" = "$$" ] && [ "$(date +%s)" -lt "$end" ]; do sleep ${HOLD_EVERY_S}; done`,
-  ].join('; ')
-  return `sh -c '${script}'`
+const HOLD_NAME = /^lunal-awake-(\d+)$/
+
+interface BlaxelProcess {
+  name: string
+  status: string
 }
+
+let lastHold = 0
+/** Later calls get higher numbers, even within a millisecond or if the clock goes back. */
+const nextHold = () => (lastHold = Math.max(lastHold + 1, Date.now()))
+
+const holdNumber = (process: BlaxelProcess) => Number(HOLD_NAME.exec(process.name)?.[1] ?? 0)
 
 const toState = (sandbox: BlaxelSandbox): SandboxState => {
   switch (sandbox.status) {
@@ -236,14 +240,34 @@ export const blaxelProvider: SandboxProvider = {
   exec: (credentials, externalId, input) => call(() => runProcess(credentials, externalId, input)),
 
   // The request wakes it if it's in standby; the process it starts keeps it up.
-  keepAwake: (credentials, externalId, timeoutMs) =>
-    call(async () => {
+  keepAwake: (credentials, externalId, timeoutMs) => {
+    // Taken before anything is awaited: the latest call wins, however its requests land.
+    const hold = nextHold()
+    return call(async () => {
       const run = await sandboxApi(credentials, externalId)
       const seconds = Math.ceil(timeoutMs / 1000)
       await run('POST', '/process', {
-        body: { command: holdCommand(seconds), keepAlive: true, timeout: seconds + HOLD_MARGIN_S, waitForCompletion: false },
+        body: {
+          name: `lunal-awake-${hold}`,
+          command: `sleep ${seconds}`,
+          keepAlive: true,
+          timeout: seconds + HOLD_MARGIN_S,
+          waitForCompletion: false,
+        },
       })
-    }),
+      // Only once the new one runs, so there's no gap. Of overlapping calls, the last to get here
+      // sees every hold, ended ones too, and leaves the newest. A failure here only leaves the
+      // sandbox up until the older hold ends, or the next call clears it.
+      try {
+        const processes = await run<BlaxelProcess[]>('GET', '/process')
+        const newest = Math.max(...processes.map(holdNumber))
+        const older = processes.filter((process) => process.status === 'running' && holdNumber(process) > 0 && holdNumber(process) < newest)
+        await Promise.all(older.map((process) => run('DELETE', `/process/${process.name}/kill`)))
+      } catch (error) {
+        console.warn('[blaxel] older holds', externalId, error instanceof Error ? error.message : error)
+      }
+    })
+  },
 
   destroy: (credentials, externalId) =>
     call(async () => {

@@ -1,6 +1,6 @@
 # Lunal Slack Integration Setup & Architecture
 
-This directory holds the Slack app manifest (`app-manifest.yaml`) and setup reference for Lunal issue #60 (workspace installation, access policy, account linking, revocation, and settings UI).
+This directory holds the Slack app manifest (`app-manifest.yaml`) and setup reference for Lunal issue #60 (workspace installation, access policy, account linking, revocation, and settings UI) and #61 (task starts and routing).
 
 ## 1. Create the Slack App
 
@@ -12,6 +12,7 @@ This directory holds the Slack app manifest (`app-manifest.yaml`) and setup refe
    - **OAuth Redirect URL:** `https://YOUR_WEB_HOST/slack/callback`
    - **Slash Command URL (`/lunal`):** `https://YOUR_API_HOST/api/webhooks/slack/commands`
    - **Events Request URL:** `https://YOUR_API_HOST/api/webhooks/slack/events`
+   - **Interactivity Request URL:** `https://YOUR_API_HOST/api/webhooks/slack/interactions`
 4. Org-wide Enterprise Grid installs are intentionally disabled (`org_deploy_enabled: false`) and rejected server-side in v1.
 
 ## 2. Environment Variables (`core`)
@@ -62,3 +63,19 @@ Future Slack task triggers, queues, and outbound delivery workers should reuse `
 - `requireSlackTaskOwner(input)` — composes `authorizeSlackAction` with `lunalUserId === taskOwnerUserId`.
 - `SlackAuthorizationVersions` — snapshot of `{ installationId, installationVersion, policyVersion, channelPolicyVersion, identityLinkId, identityLinkVersion }` carried across queued work and outbound delivery so any disconnect, revocation, reinstall, policy edit, channel edit, unlink, or relink invalidates stale operations.
 - `markSlackInstallationReconnectRequired({ installationId, expectedVersion, reason })` — compare-and-swap transition on Slack API revoked-token errors so late failures never clobber a freshly reinstalled token.
+
+
+## 6. Start and route tasks from Slack
+
+Update the Slack app manifest to register **Ask Lunal** and its Interactivity Request URL. Keep the Events Request URL and the `app_mention` and `message.im` subscriptions enabled. The manifest enables the App Home Messages tab and allows users to send DMs from it. This change uses the existing bot scopes.
+
+- Invite Lunal to an internal channel and enable it in Lunal's Slack settings. Each requester links their identity with `/lunal link`, connects an agent and sandbox provider, and grants GitHub access to their environment's repositories.
+- Mention `@Lunal`, choose **Ask Lunal** from a message menu, or DM the bot if workspace policy permits it. The owner can follow up in the linked thread. For an explicit environment override in a mention or DM, put `env="My Environment"` before the prompt.
+- Lunal resolves an explicit environment first, then the channel mapping, then the requester's personal default. It skips saved defaults the requester cannot use and asks when routing is still ambiguous or an explicit override is unavailable. A channel default gives nobody access to another user's environment or agent credential.
+- A shortcut includes the selected message as quoted context. Attachments and broader thread history arrive in #62. The initial Slack reply links to the Lunal task. Run controls and subsequent delivery features are covered by #63–#66.
+
+`SlackTaskRequest` accepts submissions for 15 minutes and stores the initiating input and opaque menu mapping. An atomic claim protects processing, and the request ID identifies the reserved task before provisioning. Expired receipts and their input are removed on subsequent traffic for the same installation after a 24-hour deduplication window. `SlackTaskBinding` maps the installation, channel and root timestamp to the task, chat and owner. A task and its binding commit together before sandbox setup. Inbound follow-ups require that same owner and current workspace policy. Replay protection covers duplicate interactions and parallel starts. Durable recovery and outbound retries are tracked in #66.
+
+### Smoke test
+
+Install the development app in a test workspace. Invite it to a private test channel, enable DMs if desired, and link two Lunal users who have separate environments and credentials. Start one task through each entry point. Verify the selected repository and agent in Lunal, that the reply lands under the original thread, and that a second user cannot steer the owner's task. Try an unavailable channel default with a personal default set and verify it falls back to the personal default; clear the personal default too and verify the picker appears before provisioning. Repeat with GitHub disconnected and verify no sandbox starts.

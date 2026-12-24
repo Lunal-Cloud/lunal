@@ -79,6 +79,7 @@ model User {
   slackGrantedAdmins       SlackIntegrationAdmin[] @relation("SlackAdminGrantedBy")
   slackAuditActions        SlackAdminAuditEvent[]  @relation("SlackAuditActor")
   slackAuditTargets        SlackAdminAuditEvent[]  @relation("SlackAuditTarget")
+  slackTaskBindings       SlackTaskBinding[]
 
   @@index([email])
 }
@@ -285,6 +286,7 @@ model Task {
   chats    TaskChat[]
   messages TaskMessage[]
   layout   TaskLayout?
+  slackBinding SlackTaskBinding?
 
   @@index([userId, archivedAt, updatedAt])
 }
@@ -331,8 +333,10 @@ model TaskChat {
   createdAt         DateTime   @default(now())
 
   messages TaskMessage[]
+  slackBinding SlackTaskBinding?
 
   @@unique([taskId, number])
+  @@unique([id, taskId])
 }
 
 model TaskMessage {
@@ -592,6 +596,8 @@ model SlackInstallation {
   channelRules    SlackChannelRule[]
   oauthChallenges SlackOAuthChallenge[]
   linkChallenges  SlackAccountLinkChallenge[]
+  taskRequests    SlackTaskRequest[]
+  taskBindings    SlackTaskBinding[]
 
   /// Supports composite foreign keys that guarantee child rows match this workspace ID.
   @@unique([id, slackTeamId])
@@ -746,4 +752,41 @@ model SlackAdminAuditEvent {
   createdAt      DateTime              @default(now())
 
   @@index([installationId, createdAt])
+}
+
+/// Short-lived Slack input and its single-use routing choices. The unique
+/// request key also deduplicates delivery of Slack messages.
+model SlackTaskRequest {
+  id             String            @id @default(uuid())
+  installationId String
+  installation   SlackInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  requestKey     String
+  input          Json
+  versions       Json?
+  choices        Json?
+  expiresAt      DateTime
+  claimedAt      DateTime?
+
+  @@unique([installationId, requestKey])
+  @@index([installationId, expiresAt])
+}
+
+/// One Lunal task per Slack conversation thread. The task ID is reserved before
+/// provisioning so concurrent starts cannot start separate sandboxes.
+model SlackTaskBinding {
+  id               String            @id @default(cuid())
+  installationId   String
+  installation     SlackInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  channelId        String
+  threadTs         String
+  ownerId          String
+  owner            User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  taskId           String            @unique
+  task             Task              @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  chatId           String            @unique
+  chat             TaskChat          @relation(fields: [chatId, taskId], references: [id, taskId], onDelete: Cascade)
+  createdAt        DateTime          @default(now())
+
+  @@unique([installationId, channelId, threadTs])
+  @@unique([chatId, taskId])
 }
