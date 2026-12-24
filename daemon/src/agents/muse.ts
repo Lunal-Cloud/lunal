@@ -13,6 +13,7 @@ import {
 } from './driver.ts'
 import { describeLunalTool, goesAhead, lunalStep, SERVER } from './lunal-tools.ts'
 import { ToolBridge } from './tool-bridge.ts'
+import { findCommand } from '../windows.ts'
 
 /*
  * Muse Code (Meta) through its SDK, on `muse serve` in the sandbox (the Muse
@@ -219,7 +220,7 @@ export const museDriver: DriverFactory = (setup) => {
       : (message ?? 'the turn failed.')
 
   const open = async (model: string | undefined) => {
-    const museBin = Bun.which('muse', { PATH: setup.env.PATH ?? process.env.PATH })
+    const museBin = findCommand('muse', setup.env.PATH)
     if (!museBin) throw new Error('Muse Code isn’t installed in the sandbox.')
     client = await MuseClient.spawn({
       museBin,

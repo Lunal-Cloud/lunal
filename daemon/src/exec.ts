@@ -59,7 +59,7 @@ export const registerExec = (rpc: Rpc) =>
     const params = p.object(raw)
     return runCommand({
       command: p.string(params, 'command', 100_000),
-      cwd: p.optionalString(params, 'cwd'),
+      cwd: p.optionalPath(params, 'cwd'),
       env: p.env(params),
       timeoutMs: p.int(params, 'timeoutMs', 1000, MAX_TIMEOUT_MS),
     })

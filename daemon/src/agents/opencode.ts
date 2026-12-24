@@ -14,6 +14,7 @@ import {
 } from './driver.ts'
 import { describeLunalTool, goesAhead, LOOKING_TOOLS, lunalStep, lunalToolName, SERVER } from './lunal-tools.ts'
 import { ToolBridge, type BridgeCommand } from './tool-bridge.ts'
+import { commandLine } from '../windows.ts'
 
 /*
  * OpenCode, through its SDK's client to its own server: `opencode serve` on
@@ -323,7 +324,7 @@ export const opencodeDriver: DriverFactory = (setup) => {
   const start = async () => launch(await customProvider(setup.env), await tools.command())
 
   const launch = (provider: Json | null, bridge: BridgeCommand | null) => {
-    const child = Bun.spawn(['opencode', 'serve', '--port', '0', '--hostname', '127.0.0.1'], {
+    const child = Bun.spawn(commandLine(['opencode', 'serve', '--port', '0', '--hostname', '127.0.0.1'], setup.env.PATH), {
       cwd: setup.cwd,
       // It asks before edits, commands and fetches; in full access the driver says yes to each by itself.
       env: {

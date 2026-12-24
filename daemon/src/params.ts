@@ -1,4 +1,5 @@
 import { MethodError } from './rpc.ts'
+import { nativePath } from './windows.ts'
 
 /*
  * Checks for params from core. The daemon trusts core, but a malformed call
@@ -29,11 +30,16 @@ export const int = (params: Record<string, unknown>, key: string, min: number, m
   return value
 }
 
-/** An absolute path. */
+/** An absolute path, as this system writes it. */
 export const path = (params: Record<string, unknown>, key = 'path') => {
   const value = string(params, key)
   if (!value.startsWith('/')) throw invalid(key, 'an absolute path')
-  return value
+  return nativePath(value)
+}
+
+export const optionalPath = (params: Record<string, unknown>, key: string) => {
+  const value = optionalString(params, key)
+  return value === undefined ? undefined : nativePath(value)
 }
 
 export const env = (params: Record<string, unknown>, key = 'env'): Record<string, string> | undefined => {

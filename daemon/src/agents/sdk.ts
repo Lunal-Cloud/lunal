@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { npmRoot } from '../windows.ts'
 
 /*
  * Agents that run from an SDK installed in the sandbox with npm (Cursor, Pi).
@@ -12,7 +14,7 @@ import { join } from 'node:path'
 const loaded = new Map<string, Promise<unknown>>()
 
 export const loadSdk = async <Sdk>(env: Record<string, string | undefined>, path: string, missing: string): Promise<Sdk> => {
-  const updated = env.LUNAL_SDK_ROOT && join(env.LUNAL_SDK_ROOT, path)
+  const updated = env.LUNAL_SDK_ROOT && join(npmRoot(env.LUNAL_SDK_ROOT), path)
   let entry = updated && existsSync(updated) ? updated : ''
   if (!entry) {
     const root = (spawnSync('npm', ['root', '-g'], { env, encoding: 'utf8' }).stdout ?? '').trim()
@@ -21,7 +23,7 @@ export const loadSdk = async <Sdk>(env: Record<string, string | undefined>, path
   }
   let sdk = loaded.get(entry)
   if (!sdk) {
-    sdk = import(entry)
+    sdk = import(pathToFileURL(entry).href)
     loaded.set(entry, sdk)
     // Tried again next time.
     sdk.catch(() => loaded.delete(entry))

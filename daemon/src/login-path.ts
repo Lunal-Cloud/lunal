@@ -10,6 +10,9 @@
  * a command has run since (an install may have added to it).
  */
 
+import { delimiter, isAbsolute, join } from 'node:path'
+import { npmBinOf, WINDOWS } from './windows.ts'
+
 const READ_TIMEOUT_MS = 10_000
 
 let stale = true
@@ -26,12 +29,12 @@ export const markPathStale = () => {
 const merge = (...paths: (string | undefined)[]) => {
   const seen = new Set<string>()
   const entries: string[] = []
-  for (const entry of paths.flatMap((path) => path?.split(':') ?? [])) {
+  for (const entry of paths.flatMap((path) => path?.split(delimiter) ?? [])) {
     if (!entry || seen.has(entry)) continue
     seen.add(entry)
     entries.push(entry)
   }
-  return entries.join(':')
+  return entries.join(delimiter)
 }
 
 /** The login shell's PATH, then where global installs go, then the daemon's own. */
@@ -39,17 +42,17 @@ export const withLoginPath = async () => {
   if (!stale) return
   reading ??= (async () => {
     stale = false
-    const script = npmBin
-      ? 'printf "%s\\n" "$PATH"'
-      : 'printf "%s\\n" "$PATH"; if command -v npm >/dev/null 2>&1; then npm prefix -g 2>/dev/null; fi'
+    // As Windows writes it there: Git Bash's own form means nothing to the programs we start.
+    const print = WINDOWS ? 'cygpath -wp "$PATH"' : 'printf "%s\\n" "$PATH"'
+    const script = npmBin ? print : `${print}; if command -v npm >/dev/null 2>&1; then npm prefix -g 2>/dev/null; fi`
     const proc = Bun.spawn(['bash', '-lc', script], { env: process.env, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' })
     const timer = setTimeout(() => proc.kill('SIGKILL'), READ_TIMEOUT_MS)
     try {
       const [path, prefix] = (await new Response(proc.stdout).text()).split('\n').map((line) => line.trim())
       if ((await proc.exited) !== 0 || !path) return
-      if (prefix?.startsWith('/')) npmBin = `${prefix.replace(/\/+$/, '')}/bin`
+      if (prefix && isAbsolute(prefix)) npmBin = npmBinOf(prefix)
       const home = process.env.HOME
-      process.env.PATH = merge(path, npmBin ?? undefined, process.env.PNPM_HOME, home && `${home}/.local/bin`, process.env.PATH)
+      process.env.PATH = merge(path, npmBin ?? undefined, process.env.PNPM_HOME, home && join(home, '.local/bin'), process.env.PATH)
     } finally {
       clearTimeout(timer)
     }

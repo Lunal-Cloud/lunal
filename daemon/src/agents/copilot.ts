@@ -19,6 +19,7 @@ import {
 } from './driver.ts'
 import { describeLunalTool, goesAhead, lunalStep, SERVER } from './lunal-tools.ts'
 import { ToolBridge } from './tool-bridge.ts'
+import { findCommand } from '../windows.ts'
 
 /*
  * GitHub Copilot through its SDK, on the `copilot` CLI installed in the
@@ -282,7 +283,7 @@ export const copilotDriver: DriverFactory = (setup) => {
 
   /** Starts the CLI and opens (or picks up) the chat's session. */
   const open = async (request: RunRequest) => {
-    const executable = Bun.which('copilot', { PATH: setup.env.PATH ?? process.env.PATH })
+    const executable = findCommand('copilot', setup.env.PATH)
     if (!executable) throw new Error('Copilot isn’t installed in the sandbox.')
     const token = setup.env.COPILOT_GITHUB_TOKEN || setup.env.GH_TOKEN || setup.env.GITHUB_TOKEN
     client = new CopilotClient({

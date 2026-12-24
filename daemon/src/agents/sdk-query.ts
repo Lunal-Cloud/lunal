@@ -21,6 +21,7 @@ import {
   type RunOutcome,
   type RunRequest,
 } from './driver.ts'
+import { findCommand } from '../windows.ts'
 
 /*
  * Agents whose SDK works like Claude’s Agent SDK (Claude Code):
@@ -435,7 +436,7 @@ export const queryDriver =
         prompt: inbox,
         cwd: setup.cwd,
         env: { ...process.env, ...setup.env } as Record<string, string>,
-        executable: Bun.which(agent.command, { PATH: setup.env.PATH ?? process.env.PATH }) ?? undefined,
+        executable: findCommand(agent.command, setup.env.PATH) ?? undefined,
         permissionMode: mode,
         access: () => access,
         canUseTool,

@@ -1,4 +1,5 @@
 import type { Subprocess } from 'bun'
+import { commandLine } from '../windows.ts'
 import { StderrTail } from './driver.ts'
 
 /*
@@ -143,7 +144,7 @@ export class LineRpc {
 
 /** Starts an agent's process for a LineRpc: pipes on all three streams. */
 export const spawnAgent = (command: string[], cwd: string, env: Record<string, string>) =>
-  Bun.spawn(command, {
+  Bun.spawn(commandLine(command, env.PATH), {
     cwd,
     env: { ...process.env, ...env },
     stdin: 'pipe',

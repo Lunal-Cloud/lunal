@@ -5,6 +5,7 @@ import type { Subprocess } from 'bun'
 import { Terminal as Screen } from '@xterm/headless'
 import * as p from './params.ts'
 import { MethodError, type Rpc } from './rpc.ts'
+import { WINDOWS } from './windows.ts'
 
 /*
  * Interactive shells, each in its own PTY (Bun's built-in, no native add-on).
@@ -190,7 +191,8 @@ const close = (id: string) => {
   sessions.delete(id)
   dropOutput(id)
   session.viewer?.close('ended')
-  session.proc.kill('SIGHUP')
+  // Windows has no hang-up signal.
+  session.proc.kill(WINDOWS ? 'SIGTERM' : 'SIGHUP')
   session.terminal.close()
 }
 
@@ -313,14 +315,14 @@ export const registerTerminal = (rpc: Rpc) => {
     const id = p.string(params, 'id', 64)
     const cols = p.int(params, 'cols', 10, 500)
     const rows = p.int(params, 'rows', 5, 200)
-    const cwd = p.optionalString(params, 'cwd')
+    const cwd = p.optionalPath(params, 'cwd')
     const env = p.env(params)
     const kind = p.optionalString(params, 'kind', 32) ?? null
     // Output shown above the new shell's (a terminal brought back from a saved sandbox).
     const history = p.optionalString(params, 'history', 256 * 1024)
     const run = p.optionalString(params, 'run', 16 * 1024)
     const enter = params.enter !== false
-    const waitFor = p.optionalString(params, 'waitFor')
+    const waitFor = p.optionalPath(params, 'waitFor')
     // Opened by core on its own (a start script): only the first time since the daemon started.
     if (params.once === true && opened.has(id)) return { pid: null, skipped: true }
     if (sessions.has(id)) throw new MethodError('exists', 'A terminal with that id is already open.')
