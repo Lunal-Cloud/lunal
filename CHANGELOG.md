@@ -9,6 +9,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 ## web 0.1.0-beta.34 - 2026-12-25
 
 - On sandboxes without curl, a snapshot file that’s too large to transfer now gives a size error instead of dropping the sandbox connection.
+- In Replace All, `$1` and `$2` stay as typed when the regular expression has no capture groups. They used to insert the match position or the whole file.
 - Windows sandboxes on Instabox work: they start, and Claude Code runs in them.
 - The Desktop view shows a Windows or Mac sandbox's own screen, to watch and use. Windows starts with a plain background and no effects, so it lags less.
 - Previews and the Desktop view use less bandwidth between the sandbox and server. A large WebSocket message only closes the affected preview.
