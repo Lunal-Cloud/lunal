@@ -537,6 +537,8 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
       )
     } catch {
       unsubscribe()
+      // The daemon may still be handshaking after core's request timed out.
+      notifyDaemon(preview.sandboxId, 'ws.close', { id, code: 1000 })
       return reject(socket, '502 Bad Gateway')
     }
     if (opened.protocol) chosenProtocol.set(req, opened.protocol)
@@ -546,7 +548,9 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
       if (closed) return ws.close(closed.code, closed.reason)
       ws.on('message', (data: RawData, isBinary) => {
         const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)
-        sendDaemonWsMessage(preview.sandboxId, id, bytes, isBinary)
+        const result = sendDaemonWsMessage(preview.sandboxId, id, bytes, isBinary)
+        if (result === 'too_large') ws.close(1009, 'Preview message too large')
+        if (result === 'disconnected') ws.close(1011, 'The sandbox disconnected')
       })
       ws.on('close', (code, reason) => {
         unsubscribe()

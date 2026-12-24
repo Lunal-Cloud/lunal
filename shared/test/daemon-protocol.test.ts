@@ -5,6 +5,8 @@ import {
   encodeHttpData,
   encodeTerminalData,
   encodeWsMessage,
+  MAX_MESSAGE_BYTES,
+  maxPreviewMessageBytes,
   parseCoreMessage,
   parseDaemonMessage,
 } from '../src/daemon-protocol.js'
@@ -50,4 +52,45 @@ describe('daemon binary preview & terminal frames', () => {
     )
     expect(welcome).toMatchObject({ type: 'welcome', binaryTerminal: true, binaryPreview: true })
   })
+})
+
+it('rejects invalid preview identifiers and unknown WebSocket flags', () => {
+  const empty = new Uint8Array()
+  expect(decodeDaemonFrame(new Uint8Array([3, 2, 1, 65]))).toBeNull()
+  expect(decodeDaemonFrame(new Uint8Array([2, 1, 255]))).toBeNull()
+  for (const id of ['', 'x'.repeat(65), 'é']) {
+    expect(() => encodeWsMessage(id, empty, true)).toThrow()
+    expect(() => encodeHttpData(id, empty)).toThrow()
+  }
+})
+
+it('accepts an empty payload and preserves only the visible bytes of a subarray', () => {
+  const id = 'x'.repeat(64)
+  const part = new Uint8Array([8, 9, 10]).subarray(1, 2)
+  expect(decodeDaemonFrame(encodeWsMessage(id, part, false))?.data).toEqual(new Uint8Array([9]))
+  expect(decodeDaemonFrame(encodeWsMessage(id, new Uint8Array(), true))?.data.byteLength).toBe(0)
+})
+
+it('reserves space for the frame header or legacy base64 envelope at the limit', () => {
+  const id = '"'.repeat(64)
+  const limit = maxPreviewMessageBytes(true)
+  expect(encodeWsMessage(id, new Uint8Array(limit), true).length).toBe(MAX_MESSAGE_BYTES)
+  expect(() => encodeWsMessage(id, new Uint8Array(limit + 1), true)).toThrow()
+  const size = 4 * Math.ceil(maxPreviewMessageBytes(false) / 3)
+  const params = { id, data: '', binary: false }
+  for (const message of [
+    { type: 'notify', method: 'ws.send', params },
+    { type: 'event', event: 'ws.message', data: params },
+  ]) {
+    expect(size + JSON.stringify(message).length).toBeLessThanOrEqual(MAX_MESSAGE_BYTES)
+  }
+})
+
+it('does not negotiate binary previews for older peers or non-boolean capabilities', () => {
+  for (const binaryPreview of [undefined, false, 1, 'true']) {
+    const hello = parseDaemonMessage(JSON.stringify({ type: 'hello', token: 't', protocol: 1, version: '1', binaryPreview }))
+    const welcome = parseCoreMessage(JSON.stringify({ type: 'welcome', sandboxId: 'sbx', heartbeatMs: 1000, binaryPreview }))
+    expect(hello?.type === 'hello' && hello.binaryPreview).toBeUndefined()
+    expect(welcome?.type === 'welcome' && welcome.binaryPreview).toBe(false)
+  }
 })

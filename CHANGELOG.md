@@ -8,9 +8,9 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## web 0.1.0-beta.34 - 2026-12-25
 
-- Previews and the Desktop view stream raw binary frames between the sandbox and server instead of base64 JSON, with per-port host caching and backpressure.
 - Windows sandboxes on Instabox work: they start, and Claude Code runs in them.
 - The Desktop view shows a Windows or Mac sandbox's own screen, to watch and use. Windows starts with a plain background and no effects, so it lags less.
+- Previews and the Desktop view use less bandwidth between the sandbox and server. A large WebSocket message only closes the affected preview.
 - Lunal is easier to use on a phone: every settings page fits, with shorter text, full-width fields and bigger buttons, and the new task page fills the screen.
 - Settings → Plan is tidier, and the student form is easier to fill in.
 - Signing out, or deleting your account, takes you to the website.

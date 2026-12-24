@@ -2,6 +2,7 @@ import {
   encodeHttpData,
   encodeTerminalData,
   encodeWsMessage,
+  maxPreviewMessageBytes,
   type DaemonError,
   type DaemonEvent,
   type DaemonEvents,
@@ -79,6 +80,7 @@ export class Rpc {
 
   /** Dispatches a binary `ws.send` frame from core. */
   notifyWsBinary(id: string, data: Uint8Array, binary: boolean) {
+    if (!this.previewBinarySender) return
     try {
       this.wsSendBinaryHandler?.(id, data, binary)
     } catch {
@@ -100,6 +102,11 @@ export class Rpc {
 
   /** A preview/desktop WebSocket message: raw binary frame when core supports it, else base64 JSON. */
   emitWsMessage(id: string, data: Uint8Array, binary: boolean) {
+    // An oversized frame would disconnect every preview, agent and terminal on this link.
+    if (data.byteLength > maxPreviewMessageBytes(!!this.previewBinarySender)) {
+      this.emit('ws.close', { id, code: 1009, reason: 'Preview message too large' })
+      return false
+    }
     if (this.previewBinarySender) return this.previewBinarySender(encodeWsMessage(id, data, binary))
     return this.emit('ws.message', {
       id,

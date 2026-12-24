@@ -7,6 +7,7 @@ import {
   DAEMON_PATH,
   decodeDaemonFrame,
   encodeWsMessage,
+  maxPreviewMessageBytes,
   HEARTBEAT_MS,
   HELLO_TIMEOUT_MS,
   MAX_MESSAGE_BYTES,
@@ -94,7 +95,8 @@ const accept = (socket: WebSocket) => {
       if (!connection) return
       connection.lastSeenAt = Date.now()
       const frame = decodeDaemonFrame(Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data)]))
-      if (frame) bus.emit(`event:${connection.sandboxId}`, frame.kind, frame)
+      if (frame && (frame.kind === 'terminal.data' || connection.binaryPreview))
+        bus.emit(`event:${connection.sandboxId}`, frame.kind, frame)
       return
     }
     const message = parseDaemonMessage(data.toString())
@@ -209,7 +211,7 @@ const greet = async (
     sandboxId,
     heartbeatMs: HEARTBEAT_MS,
     binaryTerminal: true,
-    binaryPreview: true,
+    binaryPreview: connection.binaryPreview,
     desktopStart: true,
     previewLinks: true,
   })
@@ -268,14 +270,15 @@ export const notifyDaemon = <N extends DaemonNotification>(sandboxId: string, me
 /** Sends a preview/desktop WebSocket message: raw binary frame when the daemon supports it, else base64 JSON. */
 export const sendDaemonWsMessage = (sandboxId: string, id: string, bytes: Uint8Array, binary: boolean) => {
   const connection = connections.get(sandboxId)
-  if (!connection) return false
+  if (!connection || connection.socket.readyState !== connection.socket.OPEN) return 'disconnected'
+  if (bytes.byteLength > maxPreviewMessageBytes(connection.binaryPreview)) return 'too_large'
   if (connection.binaryPreview) {
     connection.socket.send(encodeWsMessage(id, bytes, binary))
-    return true
+  } else {
+    const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    send(connection.socket, { type: 'notify', method: 'ws.send', params: { id, data: buf.toString('base64'), binary } })
   }
-  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  send(connection.socket, { type: 'notify', method: 'ws.send', params: { id, data: buf.toString('base64'), binary } })
-  return true
+  return 'sent'
 }
 
 /** Resolves once the sandbox's daemon is connected; false if it doesn't connect within `timeoutMs`. */

@@ -1,0 +1,172 @@
+import { decodeDaemonFrame, MAX_MESSAGE_BYTES } from '@lunal/shared'
+import { afterEach, expect, test, vi } from 'vitest'
+import { registerPorts } from '../src/ports.ts'
+import { Rpc } from '../src/rpc.ts'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+test.each([true, false])('oversized WebSocket messages close only the preview (binary transport %s)', (binary) => {
+  const rpc = new Rpc()
+  const events = vi.fn().mockReturnValue(true)
+  const frames = vi.fn().mockReturnValue(true)
+  rpc.attach(events, null, binary ? frames : null)
+  const data = new Uint8Array(binary ? MAX_MESSAGE_BYTES : (MAX_MESSAGE_BYTES / 4) * 3)
+  expect(rpc.emitWsMessage('socket', data, true)).toBe(false)
+  expect(frames).not.toHaveBeenCalled()
+  expect(events).toHaveBeenCalledWith('ws.close', expect.objectContaining({ id: 'socket', code: 1009 }))
+  expect(rpc.emitWsMessage('other', new Uint8Array([1, 2]), true)).toBe(true)
+  if (binary) expect(decodeDaemonFrame(frames.mock.calls[0]![0])).toMatchObject({ id: 'other', binary: true })
+  else expect(events).toHaveBeenCalledWith('ws.message', { id: 'other', data: 'AQI=', binary: true })
+})
+
+test('binary preview notifications require negotiation on the current connection', () => {
+  const rpc = new Rpc()
+  const handler = vi.fn()
+  const data = new Uint8Array([0, 1, 255])
+  rpc.onWsBinary(handler)
+  rpc.attach(
+    () => true,
+    () => true,
+  )
+  rpc.notifyWsBinary('ws', data, false)
+  expect(handler).not.toHaveBeenCalled()
+  rpc.attach(
+    () => true,
+    null,
+    () => true,
+  )
+  rpc.notifyWsBinary('ws', data, false)
+  expect(handler).toHaveBeenCalledWith('ws', data, false)
+  rpc.attach(null)
+  rpc.notifyWsBinary('ws', data, true)
+  expect(handler).toHaveBeenCalledTimes(1)
+})
+
+test('a cancelled HTTP stream cannot finish on a replacement connection', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('fetch', async () => new Response('queued body'))
+  const rpc = new Rpc()
+  registerPorts(rpc)
+  const first = vi.fn().mockReturnValue(true)
+  const second = vi.fn().mockReturnValue(true)
+  rpc.attach(first, null, first, () => 3 * 1024 * 1024)
+  const result = await rpc.call('http.request', { id: 'one', port: 10101, method: 'GET', path: '/', headers: [] })
+  expect(result.ok).toBe(true)
+  await vi.advanceTimersByTimeAsync(20)
+  expect(first).not.toHaveBeenCalled()
+  rpc.attach(null)
+  rpc.attach(second, null, second)
+  await vi.advanceTimersByTimeAsync(20)
+  expect(second).not.toHaveBeenCalled()
+})
+
+test('a paused HTTP response resumes in bounded, ordered chunks', async () => {
+  vi.useFakeTimers()
+  const bytes = new Uint8Array(600_000)
+  bytes[262144] = 7
+  bytes[599999] = 8
+  vi.stubGlobal('fetch', async () => new Response(bytes))
+  const rpc = new Rpc()
+  registerPorts(rpc)
+  const chunks: Uint8Array[] = []
+  let queued = 3 * 1024 * 1024
+  const events = vi.fn().mockReturnValue(true)
+  rpc.attach(
+    events,
+    null,
+    (frame) => {
+      chunks.push(decodeDaemonFrame(frame)!.data)
+      return true
+    },
+    () => queued,
+  )
+  const result = await rpc.call('http.request', { id: 'two', port: 10102, method: 'GET', path: '/', headers: [] })
+  expect(result.ok).toBe(true)
+  await vi.advanceTimersByTimeAsync(20)
+  expect(chunks).toHaveLength(0)
+  queued = 0
+  await vi.advanceTimersByTimeAsync(20)
+  expect(chunks.every((chunk) => chunk.length <= 256 * 1024)).toBe(true)
+  expect(Buffer.concat(chunks).equals(bytes)).toBe(true)
+  expect(events).toHaveBeenCalledWith('http.end', { id: 'two' })
+})
+
+test('a pending WebSocket cannot join the next daemon connection', async () => {
+  const close = vi.fn()
+  let finish!: () => void
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      onopen!: () => void
+      close = close
+      constructor() {
+        finish = () => this.onopen()
+      }
+    },
+  )
+  const rpc = new Rpc()
+  registerPorts(rpc)
+  rpc.attach(() => true)
+  const opening = rpc.call('ws.open', { id: 'loading', port: 10103, path: '/', headers: [] })
+  rpc.attach(null)
+  rpc.attach(() => true)
+  finish()
+  expect((await opening).ok).toBe(false)
+  expect(close).toHaveBeenCalled()
+  rpc.attach(null)
+})
+
+test('HTTP and WebSocket host preferences survive refusals independently', async () => {
+  vi.useFakeTimers()
+  const http: string[] = []
+  const ws: string[] = []
+  let reachable = 'localhost'
+  vi.stubGlobal('fetch', async (url: string) => {
+    const host = new URL(url).hostname
+    http.push(host)
+    if (host !== reachable) throw new Error('ECONNREFUSED')
+    return new Response(null)
+  })
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      onopen!: () => void
+      onerror!: () => void
+      close() {}
+      constructor(url: string) {
+        const host = new URL(url).hostname
+        ws.push(host)
+        queueMicrotask(() => (host === '127.0.0.1' ? this.onopen() : this.onerror()))
+      }
+    },
+  )
+  const rpc = new Rpc()
+  registerPorts(rpc)
+  rpc.attach(() => true)
+  const params = { port: 10104, path: '/', headers: [] }
+  const request = async () => {
+    expect((await rpc.call('http.request', { ...params, id: 'http', method: 'GET' })).ok).toBe(true)
+    await vi.runAllTimersAsync()
+  }
+  await request()
+  expect((await rpc.call('ws.open', { ...params, id: 'ws1' })).ok).toBe(true)
+  await request()
+  expect((await rpc.call('ws.open', { ...params, id: 'ws2' })).ok).toBe(true)
+  expect(http).toEqual(['localhost', 'localhost'])
+  expect(ws).toEqual(['localhost', '127.0.0.1', '127.0.0.1'])
+  reachable = '127.0.0.1'
+  await request()
+  await request()
+  expect(http.slice(2)).toEqual(['localhost', '127.0.0.1', '127.0.0.1'])
+  rpc.attach(null)
+})
+
+test.each(['http.request', 'ws.open'] as const)('%s validates the ID before any binary callbacks', async (method) => {
+  const rpc = new Rpc()
+  registerPorts(rpc)
+  const result = await rpc.call(method, { id: 'é', port: 10105, method: 'GET', path: '/', headers: [] })
+  expect(result).toMatchObject({ ok: false, error: { code: 'invalid_params' } })
+})
