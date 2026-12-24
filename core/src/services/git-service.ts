@@ -325,44 +325,54 @@ const repoPaths = (repo: SandboxRepo, root: string, paths: string[]) => {
   })
 }
 
-/** Runs `perPath` for each path, given to it as "$p". */
-const forEachPath = async (userId: string, taskId: string, input: { repo: string; paths: string[] }, perPath: string) => {
+/** Runs a batched git script with validated repo-relative paths passed in `$LUNAL_PATHS` (one per line). */
+const runForPaths = async (userId: string, taskId: string, input: { repo: string; paths: string[] }, scriptLines: string[]) => {
   const { sandboxId, root, repos } = await taskRepos(userId, taskId, { forWrite: true })
   const repo = findRepo(repos, input.repo)
   const paths = repoPaths(repo, root, input.paths)
-  const result = await run(
-    userId,
-    sandboxId,
-    [
-      `cd ${quote(repo.path)} || exit 1`,
-      'while IFS= read -r p; do',
-      '  [ -n "$p" ] || continue',
-      `  ${perPath}`,
-      'done <<<"$LUNAL_PATHS"',
-    ].join('\n'),
-    { LUNAL_PATHS: paths.join('\n') },
-  )
+  if (!paths.length) return { ok: true }
+  const result = await run(userId, sandboxId, [`cd ${quote(repo.path)} || exit 1`, ...scriptLines].join('\n'), {
+    LUNAL_PATHS: paths.join('\n'),
+  })
   if (result.exitCode !== 0) throw new HttpError(422, 'git_failed', tail(result.stderr || result.stdout))
   return { ok: true }
 }
 
+/** Shell script to stage or unstage all paths in `$LUNAL_PATHS` in a single git invocation. */
+export const stageScript = (stage: boolean) =>
+  stage
+    ? ["printf '%s\\n' \"$LUNAL_PATHS\" | tr '\\n' '\\0' | git add -A --pathspec-from-file=- --pathspec-file-nul"]
+    : [
+        'if git rev-parse -q --verify HEAD >/dev/null 2>&1; then',
+        "  printf '%s\\n' \"$LUNAL_PATHS\" | tr '\\n' '\\0' | git restore --staged --pathspec-from-file=- --pathspec-file-nul",
+        'else',
+        "  printf '%s\\n' \"$LUNAL_PATHS\" | tr '\\n' '\\0' | xargs -0 -r git rm --cached -rq --ignore-unmatch --",
+        'fi',
+      ]
+
+/**
+ * Shell script to discard unstaged changes for all paths in `$LUNAL_PATHS` in
+ * O(1) git invocations: partition tracked vs. untracked once, then restore / clean in bulk.
+ */
+export const discardScript = () => [
+  'set -e',
+  'D=$(mktemp -d)',
+  'trap \'rm -rf "$D"\' EXIT',
+  'printf \'%s\\n\' "$LUNAL_PATHS" > "$D/all"',
+  "tr '\\n' '\\0' < \"$D/all\" | xargs -0 -r git ls-files -z -- | tr '\\0' '\\n' > \"$D/tracked\"",
+  // Partition requested paths into tracked (including folders holding tracked files) vs. untracked in one pass.
+  'awk \'FILENAME == tracked { seen[$0]=1; p=$0; while (sub(/\\/[^\\/]+$/, "", p)) seen[p]=1; next } $0 == "" { next } $0 in seen { print > t; next } { print > u }\' tracked="$D/tracked" t="$D/t" u="$D/u" "$D/tracked" "$D/all"',
+  'if [ -s "$D/t" ]; then tr \'\\n\' \'\\0\' < "$D/t" | git restore --worktree --pathspec-from-file=- --pathspec-file-nul; fi',
+  'if [ -s "$D/u" ]; then tr \'\\n\' \'\\0\' < "$D/u" | xargs -0 -r git clean -fdq --; fi',
+]
+
 /** Stages or unstages files (the + and − on a row). */
 export const stageFiles = (userId: string, taskId: string, input: { repo: string; paths: string[]; stage: boolean }) =>
-  forEachPath(
-    userId,
-    taskId,
-    input,
-    input.stage ? 'git add -A -- "$p" || exit 1' : 'git restore --staged -- "$p" 2>/dev/null || git rm --cached -rq -- "$p" || exit 1',
-  )
+  runForPaths(userId, taskId, input, stageScript(input.stage))
 
 /** Throws away unstaged changes: tracked files go back to their staged or committed state, new files are deleted. */
 export const discardFiles = (userId: string, taskId: string, input: { repo: string; paths: string[] }) =>
-  forEachPath(
-    userId,
-    taskId,
-    input,
-    'if git ls-files --error-unmatch -- "$p" >/dev/null 2>&1; then git restore --worktree -- "$p" || exit 1; else git clean -fdq -- "$p" || exit 1; fi',
-  )
+  runForPaths(userId, taskId, input, discardScript())
 
 const MAX_VERSION_BYTES = 1024 * 1024
 

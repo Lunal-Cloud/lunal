@@ -143,49 +143,163 @@ const jsPattern = (query: SearchQuery) => {
   }
 }
 
+const REPLACE_MARKER = '__LUNAL_REPLACE__'
+
+/**
+ * Runs inside the sandbox (node or bun) so Replace All touches disk locally
+ * instead of round-tripping up to 500 files over the daemon WebSocket.
+ * Inputs arrive via env vars and stdin (never interpolated into code).
+ */
+export const IN_SANDBOX_REPLACE_SCRIPT = `
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(process.env.LUNAL_ROOT || '.');
+const source = process.env.LUNAL_SOURCE || '';
+const flags = process.env.LUNAL_FLAGS || 'gm';
+const isRegex = process.env.LUNAL_REGEX === '1';
+const replacement = process.env.LUNAL_REPLACE ?? '';
+const maxBytes = Number(process.env.LUNAL_MAX_BYTES || 1048576);
+const maxFiles = Number(process.env.LUNAL_MAX_FILES || 500);
+const rawPaths = process.env.LUNAL_PATHS !== undefined ? process.env.LUNAL_PATHS : fs.readFileSync(0, 'utf8');
+const paths = rawPaths.split('\\n').map((p) => p.trim()).filter(Boolean);
+if (paths.length > maxFiles) {
+  console.error('TOO_MANY_FILES');
+  process.exit(4);
+}
+const pattern = new RegExp(source, flags);
+let files = 0;
+let replaced = 0;
+for (const rel of paths) {
+  const clean = path.posix.normalize('/' + rel).replace(/^\\/+|\\/+$/g, '');
+  if (!clean) continue;
+  const full = path.resolve(root, clean);
+  if (full !== root && !full.startsWith(root + path.sep)) continue;
+  let st;
+  try { st = fs.statSync(full); } catch { continue; }
+  if (!st.isFile() || st.size > maxBytes) continue;
+  let buf;
+  try { buf = fs.readFileSync(full); } catch { continue; }
+  if (buf.subarray(0, 8000).includes(0)) continue;
+  const text = buf.toString('utf8');
+  let hits = 0;
+  pattern.lastIndex = 0;
+  const next = text.replace(pattern, (...args) => {
+    hits++;
+    if (!isRegex) return replacement;
+    return replacement.replace(/\\$(\\d+|&)/g, (whole, group) =>
+      group === '&' ? args[0] : (args[Number(group)] ?? whole)
+    );
+  });
+  if (!hits) continue;
+  fs.writeFileSync(full, next, 'utf8');
+  files++;
+  replaced += hits;
+}
+process.stdout.write('${REPLACE_MARKER}' + JSON.stringify({ files, replaced }) + '\\n');
+`
+
+const replaceFallback = async (
+  userId: string,
+  sandboxId: string,
+  root: string,
+  paths: string[],
+  pattern: RegExp,
+  input: { regex: boolean; replace: string },
+) => {
+  let files = 0
+  let replaced = 0
+  const CONCURRENCY = 16
+  for (let i = 0; i < paths.length; i += CONCURRENCY) {
+    const batch = paths.slice(i, i + CONCURRENCY)
+    await Promise.all(
+      batch.map(async (path) => {
+        const read = (await callSandbox(userId, sandboxId, 'fs.read', { path: absolute(root, path), maxBytes: MAX_FILE_BYTES })) as {
+          type: string
+          base64?: string | null
+        }
+        if (read.type !== 'file' || !read.base64) return
+        const buffer = Buffer.from(read.base64, 'base64')
+        if (buffer.subarray(0, 8000).includes(0)) return
+        const text = buffer.toString('utf8')
+        let hits = 0
+        const filePattern = new RegExp(pattern.source, pattern.flags)
+        const next = text.replace(filePattern, (...args) => {
+          hits++
+          if (!input.regex) return input.replace
+          return input.replace.replace(/\$(\d+|&)/g, (whole, group: string) =>
+            group === '&' ? (args[0] as string) : ((args[Number(group)] as string | undefined) ?? whole),
+          )
+        })
+        if (!hits) return
+        await callSandbox(userId, sandboxId, 'fs.write', { path: absolute(root, path), base64: Buffer.from(next).toString('base64') })
+        files++
+        replaced += hits
+      }),
+    )
+  }
+  return { files, replaced }
+}
+
 /** Replaces every match in the matching files (or just `paths`): Replace All. */
 export const replaceInFiles = async (userId: string, taskId: string, input: SearchQuery & { replace: string; paths?: string[] }) => {
   const { sandboxId, root } = await repoOf(userId, taskId, { forWrite: true })
   const pattern = jsPattern(input)
-  let paths = input.paths?.map(cleanPath).filter(Boolean)
-  if (!paths) {
-    const listed = await exec(
-      userId,
-      sandboxId,
-      `cd ${quote(root)} && rg -l ${rgFlags(input)} -e "$Q" 2>/dev/null | head -n ${MAX_REPLACE_FILES}`,
-      {
-        Q: input.query,
-      },
-    )
-    paths = listed.stdout.split('\n').filter(Boolean).map(cleanPath)
+  const explicitPaths = input.paths?.map(cleanPath).filter(Boolean)
+  if (explicitPaths && explicitPaths.length > MAX_REPLACE_FILES) {
+    throw badRequest('too_many_files', `Replace in at most ${MAX_REPLACE_FILES} files at once.`)
   }
-  if (paths.length > MAX_REPLACE_FILES) throw badRequest('too_many_files', `Replace in at most ${MAX_REPLACE_FILES} files at once.`)
+
+  const env: Record<string, string> = {
+    LUNAL_ROOT: root,
+    LUNAL_SOURCE: pattern.source,
+    LUNAL_FLAGS: pattern.flags,
+    LUNAL_REGEX: input.regex ? '1' : '0',
+    LUNAL_REPLACE: input.replace,
+    LUNAL_MAX_BYTES: String(MAX_FILE_BYTES),
+    LUNAL_MAX_FILES: String(MAX_REPLACE_FILES),
+    ...(explicitPaths ? { LUNAL_PATHS: explicitPaths.join('\n') } : { Q: input.query }),
+  }
+  const runJs = `if command -v node >/dev/null 2>&1; then JS=node; elif command -v bun >/dev/null 2>&1; then JS=bun; else exit 127; fi`
+  const scriptArg = quote(IN_SANDBOX_REPLACE_SCRIPT)
+  const command = explicitPaths
+    ? `${runJs}\n"$JS" -e ${scriptArg}`
+    : `${runJs}\ncd ${quote(root)} && rg -l ${rgFlags(input)} -e "$Q" 2>/dev/null | head -n ${MAX_REPLACE_FILES + 1} | "$JS" -e ${scriptArg}`
+
+  const result = await exec(userId, sandboxId, command, env)
+  if (result.exitCode === 4) {
+    throw badRequest('too_many_files', `Replace in at most ${MAX_REPLACE_FILES} files at once.`)
+  }
 
   let files = 0
   let replaced = 0
-  for (const path of paths) {
-    const read = (await callSandbox(userId, sandboxId, 'fs.read', { path: absolute(root, path), maxBytes: MAX_FILE_BYTES })) as {
-      type: string
-      base64?: string | null
+  if (result.exitCode === 0) {
+    const line = result.stdout
+      .split('\n')
+      .reverse()
+      .find((entry) => entry.startsWith(REPLACE_MARKER))
+    if (line) {
+      const parsed = JSON.parse(line.slice(REPLACE_MARKER.length)) as { files: number; replaced: number }
+      files = parsed.files
+      replaced = parsed.replaced
     }
-    if (read.type !== 'file' || !read.base64) continue
-    const buffer = Buffer.from(read.base64, 'base64')
-    if (buffer.subarray(0, 8000).includes(0)) continue
-    const text = buffer.toString('utf8')
-    let hits = 0
-    // The replace string: $1, $& and so on in regex mode, literal otherwise.
-    const next = text.replace(pattern, (...args) => {
-      hits++
-      if (!input.regex) return input.replace
-      return input.replace.replace(/\$(\d+|&)/g, (whole, group: string) =>
-        group === '&' ? (args[0] as string) : ((args[Number(group)] as string | undefined) ?? whole),
+  } else if (result.exitCode === 127) {
+    // Fallback for minimal images without node or bun.
+    let paths = explicitPaths
+    if (!paths) {
+      const listed = await exec(
+        userId,
+        sandboxId,
+        `cd ${quote(root)} && rg -l ${rgFlags(input)} -e "$Q" 2>/dev/null | head -n ${MAX_REPLACE_FILES + 1}`,
+        { Q: input.query },
       )
-    })
-    if (!hits) continue
-    await callSandbox(userId, sandboxId, 'fs.write', { path: absolute(root, path), base64: Buffer.from(next).toString('base64') })
-    files++
-    replaced += hits
+      paths = listed.stdout.split('\n').filter(Boolean).map(cleanPath)
+    }
+    if (paths.length > MAX_REPLACE_FILES) throw badRequest('too_many_files', `Replace in at most ${MAX_REPLACE_FILES} files at once.`)
+    ;({ files, replaced } = await replaceFallback(userId, sandboxId, root, paths, pattern, input))
+  } else {
+    throw new HttpError(502, 'replace_failed', tail(result.stderr || result.stdout) || 'Replace failed.')
   }
+
   if (!files && input.paths) throw new HttpError(409, 'nothing_replaced', 'No matches left to replace.')
   return { files, replaced }
 }
