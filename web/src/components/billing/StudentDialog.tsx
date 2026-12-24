@@ -41,16 +41,16 @@ export default function StudentDialog() {
       }
       title="Get Self-host free for a year"
       description="One step left: show us you’re a student, with your school email or a student ID."
-      footer={
-        <>
-          <Button variant="ghost" size="sm" onClick={close}>
-            Not now
-          </Button>
-          <Button variant="primary" size="sm" onClick={() => navigate('/settings/plan#student', { replace: true })}>
-            Verify I’m a student
-          </Button>
-        </>
-      }
-    />
+    >
+      {/* Not `footer`: no line above the buttons. */}
+      <div className="flex items-center justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={close}>
+          Not now
+        </Button>
+        <Button variant="primary" size="sm" onClick={() => navigate('/settings/plan#student', { replace: true })}>
+          Verify I’m a student
+        </Button>
+      </div>
+    </Dialog>
   )
 }
