@@ -11,8 +11,8 @@ import type { AgentCommand, AgentEvent, AgentInput, AgentModel } from './agent-s
  *   daemon ◀── notify ── core      a call that needs no answer (keystrokes)
  *   daemon ── event ──▶ core       something that happened (terminal output)
  *
- * Every message is one JSON text frame. Anything that doesn't parse as one
- * of these is dropped.
+ * Control messages use JSON. After negotiation, terminal output and
+ * preview data can use binary frames on the same WebSocket.
  */
 
 /** Bumped on breaking changes. Core accepts this version and, once there is one, the one before. */
@@ -334,6 +334,8 @@ export interface HelloMessage {
   version: string
   /** The port it serves terminals on for browsers to connect to straight (DAEMON_TERMINAL_PORT). Older daemons leave it out. */
   terminalPort?: number
+  /** Daemon takes preview WebSocket messages (`ws.send`) as binary frames (see encodeWsMessage). Older daemons leave it out. */
+  binaryPreview?: boolean
 }
 
 export interface PingMessage {
@@ -362,6 +364,8 @@ export interface WelcomeMessage {
   heartbeatMs: number
   /** Core takes terminal output as binary frames (see encodeTerminalData). Older cores leave it out. */
   binaryTerminal?: boolean
+  /** Core takes preview HTTP response chunks and WebSocket frames as binary frames (see encodeHttpData / encodeWsMessage). */
+  binaryPreview?: boolean
   /** Core starts the desktop when an agent asks (`desktop.start`). Older cores leave it out. */
   desktopStart?: boolean
   /** Core gives an agent links to its sandbox's ports (`preview.link`). Older cores leave it out. */
@@ -423,6 +427,7 @@ export const parseDaemonMessage = (raw: string): DaemonMessage | null => {
             protocol: message.protocol,
             version: message.version,
             ...(isNumber(message.terminalPort) && { terminalPort: message.terminalPort }),
+            ...(message.binaryPreview === true && { binaryPreview: true }),
           }
         : null
     case 'ping':
@@ -452,6 +457,7 @@ export const parseCoreMessage = (raw: string): CoreMessage | null => {
             sandboxId: message.sandboxId,
             heartbeatMs: message.heartbeatMs,
             binaryTerminal: message.binaryTerminal === true,
+            binaryPreview: message.binaryPreview === true,
             desktopStart: message.desktopStart === true,
             previewLinks: message.previewLinks === true,
           }
@@ -469,29 +475,81 @@ export const parseCoreMessage = (raw: string): CoreMessage | null => {
   }
 }
 
-// Terminal output, the busiest stream, as binary frames: no base64, no JSON.
+/** A WebSocket close frame has 125 bytes, two of them for the status code. */
+export const previewClose = (code: unknown, reason: unknown, fallback: 1000 | 1011) => {
+  const valid =
+    typeof code === 'number' &&
+    Number.isInteger(code) &&
+    ((code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code)) || (code >= 3000 && code < 5000))
+  const text = typeof reason === 'string' ? reason : ''
+  // encodeInto stops before splitting a UTF-8 character.
+  const { read } = new TextEncoder().encodeInto(text, new Uint8Array(123))
+  return { code: valid ? code : fallback, reason: text.slice(0, read) }
+}
+
+// Busiest streams (terminal output, preview HTTP bodies, and preview/desktop
+// WebSocket frames) as raw binary frames: no base64, no JSON.
 
 /** A binary frame's first byte: what it carries. */
 const TERMINAL_DATA_FRAME = 1
+const HTTP_DATA_FRAME = 2
+const WS_MESSAGE_FRAME = 3
 
-/** Terminal output as a binary frame: the kind, the terminal id's length and id (ASCII), then the bytes. */
-export const encodeTerminalData = (id: string, data: Uint8Array): Uint8Array<ArrayBuffer> => {
-  const frame = new Uint8Array(2 + id.length + data.length)
-  frame[0] = TERMINAL_DATA_FRAME
-  frame[1] = id.length
-  for (let index = 0; index < id.length; index++) frame[2 + index] = id.charCodeAt(index) & 0x7f
-  frame.set(data, 2 + id.length)
+const MAX_FRAME_ID = 64
+export const isDaemonFrameId = (id: string) => id.length <= MAX_FRAME_ID && /^[\x20-\x7e]+$/.test(id)
+
+/** Reserve the header and ID, or the JSON envelope and base64 expansion on older links. */
+export const maxPreviewMessageBytes = (binaryPreview: boolean) =>
+  binaryPreview ? MAX_MESSAGE_BYTES - 3 - MAX_FRAME_ID : Math.floor((MAX_MESSAGE_BYTES - 256) / 4) * 3
+
+const encodeIdFrame = (kind: number, id: string, data: Uint8Array, binary = false): Uint8Array<ArrayBuffer> => {
+  if (!isDaemonFrameId(id)) throw new RangeError('Invalid daemon frame ID')
+  const offset = kind === WS_MESSAGE_FRAME ? 3 : 2
+  const size = offset + id.length + data.length
+  if (size > MAX_MESSAGE_BYTES) throw new RangeError('Daemon frame is too large')
+  const frame = new Uint8Array(size)
+  frame[0] = kind
+  if (kind === WS_MESSAGE_FRAME) frame[1] = binary ? 1 : 0
+  frame[offset - 1] = id.length
+  for (let index = 0; index < id.length; index++) frame[offset + index] = id.charCodeAt(index)
+  frame.set(data, offset + id.length)
   return frame
 }
 
-/** A binary frame from the daemon, or null if it isn't one we know. */
-export const decodeTerminalData = (frame: Uint8Array): { id: string; data: Uint8Array } | null => {
-  if (frame.length < 2 || frame[0] !== TERMINAL_DATA_FRAME) return null
-  const length = frame[1]!
-  if (!length || length > 64 || frame.length < 2 + length) return null
+/** Terminal output: kind, ASCII ID length, ID and bytes. */
+export const encodeTerminalData = (id: string, data: Uint8Array) => encodeIdFrame(TERMINAL_DATA_FRAME, id, data)
+
+/** Preview HTTP body chunk, with the same layout as terminal output. */
+export const encodeHttpData = (id: string, data: Uint8Array) => encodeIdFrame(HTTP_DATA_FRAME, id, data)
+
+/** Preview or desktop socket message, with a binary flag immediately after the kind. */
+export const encodeWsMessage = (id: string, data: Uint8Array, binary: boolean) => encodeIdFrame(WS_MESSAGE_FRAME, id, data, binary)
+
+export type DecodedDaemonFrame =
+  | { kind: 'terminal.data'; id: string; data: Uint8Array }
+  | { kind: 'http.data'; id: string; data: Uint8Array }
+  | { kind: 'ws.message'; id: string; data: Uint8Array; binary: boolean }
+
+/** Decodes any binary frame sent over the daemon WebSocket, or null if unrecognized. */
+export const decodeDaemonFrame = (frame: Uint8Array): DecodedDaemonFrame | null => {
+  const kind = frame[0]
+  if (kind !== TERMINAL_DATA_FRAME && kind !== HTTP_DATA_FRAME && kind !== WS_MESSAGE_FRAME) return null
+  const offset = kind === WS_MESSAGE_FRAME ? 3 : 2
+  if (frame.length < offset || frame.length > MAX_MESSAGE_BYTES || (kind === WS_MESSAGE_FRAME && frame[1]! > 1)) return null
+  const length = frame[offset - 1]!
+  if (!length || length > MAX_FRAME_ID || frame.length < offset + length) return null
   let id = ''
-  for (let index = 0; index < length; index++) id += String.fromCharCode(frame[2 + index]!)
-  return { id, data: frame.subarray(2 + length) }
+  for (let index = 0; index < length; index++) id += String.fromCharCode(frame[offset + index]!)
+  if (!isDaemonFrameId(id)) return null
+  const data = frame.subarray(offset + length)
+  if (kind === WS_MESSAGE_FRAME) return { kind: 'ws.message', id, data, binary: frame[1] === 1 }
+  return { kind: kind === HTTP_DATA_FRAME ? 'http.data' : 'terminal.data', id, data }
+}
+
+/** A terminal binary frame from the daemon, or null if it isn't one. */
+export const decodeTerminalData = (frame: Uint8Array): { id: string; data: Uint8Array } | null => {
+  const decoded = decodeDaemonFrame(frame)
+  return decoded?.kind === 'terminal.data' ? { id: decoded.id, data: decoded.data } : null
 }
 
 /*
