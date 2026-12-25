@@ -1,4 +1,5 @@
-import { previewClose } from '@lunal/shared'
+import { DAEMON_PATH, DAEMON_SOCKET_PATH, previewClose } from '@lunal/shared'
+import { holdBack } from './hold-back.ts'
 import * as p from './params.ts'
 import { MethodError, type Rpc } from './rpc.ts'
 
@@ -20,6 +21,9 @@ const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'tra
 
 const streams = new Map<string, AbortController>()
 const sockets = new Map<string, WebSocket>()
+/** Sockets with a connection to core of their own: they live and end with it, not with the link. */
+let linkedSockets = 0
+const LINK_TIMEOUT_MS = 5000
 /** Last localhost address that accepted a connection on each port, avoiding repeated failed ::1/127.0.0.1 probes. */
 const httpHosts = new Map<number, string>()
 const wsHosts = new Map<number, string>()
@@ -76,6 +80,47 @@ const fetchLocal = async (port: number, path: string, init: RequestInit) => {
   throw new MethodError('refused', `Nothing is listening on port ${port}.`)
 }
 
+/** A connection to core for one socket, or null when it can't be had: its messages go over the link then. */
+const openLink = (coreUrl: string, token: string) =>
+  new Promise<WebSocket | null>((resolve) => {
+    const url = new URL(coreUrl)
+    url.pathname = url.pathname.slice(0, -DAEMON_PATH.length) + DAEMON_SOCKET_PATH
+    const link = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[])
+    link.binaryType = 'arraybuffer'
+    const timer = setTimeout(() => {
+      link.close()
+      resolve(null)
+    }, LINK_TIMEOUT_MS)
+    const settle = (result: WebSocket | null) => {
+      clearTimeout(timer)
+      resolve(result)
+    }
+    link.onopen = () => settle(link)
+    link.onerror = () => settle(null)
+    link.onclose = () => settle(null)
+  })
+
+/** Joins a socket in the sandbox to its connection to core: each message as it is, and one's end is the other's. */
+const join = (socket: WebSocket, link: WebSocket, early: (string | ArrayBuffer)[]) => {
+  linkedSockets++
+  const sent = holdBack(socket, () => (link.readyState === WebSocket.OPEN ? link.bufferedAmount : 0))
+  const send = (data: string | ArrayBuffer) => {
+    if (link.readyState !== WebSocket.OPEN) return
+    link.send(data)
+    sent()
+  }
+  for (const data of early.splice(0)) send(data)
+  socket.onmessage = (event) => send(event.data as string | ArrayBuffer)
+  link.onmessage = (event) => socket.readyState === WebSocket.OPEN && socket.send(event.data as string | ArrayBuffer)
+  link.onclose = () => socket.close()
+  socket.onclose = (event) => {
+    linkedSockets--
+    const { code, reason } = previewClose(event.code, event.reason, 1000)
+    link.close(code, reason)
+  }
+  if (link.readyState !== WebSocket.OPEN) socket.close()
+}
+
 const forwardSocket = (rpc: Rpc, id: string, socket: WebSocket) => {
   socket.onmessage = (event) => {
     if (sockets.get(id) !== socket) return
@@ -93,7 +138,8 @@ const forwardSocket = (rpc: Rpc, id: string, socket: WebSocket) => {
   }
 }
 
-export const registerPorts = (rpc: Rpc) => {
+/** `coreUrl`: where a busy socket gets a connection of its own; without it, all go over the link. */
+export const registerPorts = (rpc: Rpc, coreUrl?: string) => {
   rpc.on('http.request', async (raw) => {
     const params = p.object(raw)
     const id = p.frameId(params)
@@ -167,7 +213,14 @@ export const registerPorts = (rpc: Rpc) => {
       ? params.protocols.filter((item): item is string => typeof item === 'string').slice(0, 10)
       : []
     if (sockets.has(id)) throw new MethodError('exists', 'A socket with that id is already open.')
-    if (sockets.size >= MAX_SOCKETS) throw new MethodError('too_many', 'Too many sockets at once.')
+    if (sockets.size + linkedSockets >= MAX_SOCKETS) throw new MethodError('too_many', 'Too many sockets at once.')
+
+    const token = p.optionalString(params, 'link', 256)
+    const linking = token && coreUrl ? openLink(coreUrl, token) : null
+    const unlink = () => void linking?.then((link) => link?.close())
+    // What the server says, and whether it leaves, before it's known which way its messages go.
+    const early: (string | ArrayBuffer)[] = []
+    let ended: CloseEvent | null = null
 
     for (const host of hostsFor(wsHosts.get(port))) {
       // Count pending handshakes too, so a disconnect closes them before a new link takes over.
@@ -178,17 +231,36 @@ export const registerPorts = (rpc: Rpc) => {
         socket.onopen = () => {
           if (sockets.get(id) !== socket) return resolve(false)
           // A server can send its greeting and close before the await resumes.
-          forwardSocket(rpc, id, socket)
+          if (linking) {
+            socket.onmessage = (event) => early.push(event.data as string | ArrayBuffer)
+            socket.onclose = (event) => (ended = event)
+          } else forwardSocket(rpc, id, socket)
           wsHosts.set(port, host)
           resolve(true)
         }
         socket.onerror = socket.onclose = () => resolve(false)
       })
-      if (opened) return { protocol: socket.protocol }
-      if (sockets.get(id) !== socket) throw new MethodError('cancelled', 'WebSocket opening cancelled.')
+      if (opened && !linking) return { protocol: socket.protocol }
+      const link = opened ? await linking : null
+      if (sockets.get(id) !== socket) {
+        unlink()
+        throw new MethodError('cancelled', 'WebSocket opening cancelled.')
+      }
+      if (opened) {
+        if (link) {
+          sockets.delete(id)
+          join(socket, link, early)
+        } else {
+          forwardSocket(rpc, id, socket)
+          for (const data of early) socket.onmessage?.({ data } as MessageEvent)
+        }
+        if (ended) socket.onclose?.(ended)
+        return { protocol: socket.protocol, ...(link && { linked: true }) }
+      }
       sockets.delete(id)
       if (wsHosts.get(port) === host) wsHosts.delete(port)
     }
+    unlink()
     throw new MethodError('refused', `Couldn't open a WebSocket on port ${port}.`)
   })
 

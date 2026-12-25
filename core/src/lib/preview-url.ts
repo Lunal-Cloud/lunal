@@ -10,3 +10,19 @@ export const previewOrigin = (sandboxId: string, port: number) =>
 
 /** Whether previews open anywhere, such as on a phone: not when they're on this computer's own localhost. */
 export const previewsArePublic = !/(^|\.)localhost$|^127\.|^\[/.test(previewBase.hostname)
+
+/** Redirects to localhost stay on the preview origin. */
+export const localLocation = (location: string, port: number) => {
+  try {
+    // A non-local base leaves relative redirects for the browser to resolve against the current page.
+    const target = new URL(location, 'http://preview')
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return location
+    const targetPort = Number(target.port || (target.protocol === 'https:' ? 443 : 80))
+    if (targetPort !== port || !['localhost', '127.0.0.1', '[::1]', '0.0.0.0'].includes(target.hostname)) return location
+    // An initial // would turn the first path segment into a hostname.
+    const prefix = target.pathname.startsWith('//') ? '/.' : ''
+    return `${prefix}${target.pathname}${target.search}${target.hash}`
+  } catch {
+    return location
+  }
+}

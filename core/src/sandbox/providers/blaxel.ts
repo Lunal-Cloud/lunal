@@ -59,6 +59,12 @@ wait $managers_job || { tail -c 400 /tmp/lunal-managers.log >&2; failed=1; }
 exit $failed
 `
 
+/** The public URL for the daemon's port. */
+const PREVIEW_NAME = 'lunal'
+interface BlaxelPreview {
+  spec: { port?: number; url?: string }
+}
+
 interface BlaxelSandbox {
   metadata: { name: string; url?: string }
   status?: string
@@ -267,6 +273,18 @@ export const blaxelProvider: SandboxProvider = {
     }),
 
   exec: (credentials, externalId, input) => call(() => runProcess(credentials, externalId, input)),
+
+  // Blaxel ends a connection after 15 minutes: what was on it goes on through core.
+  getBrowserUrl: (credentials, externalId, port) =>
+    call(async () => {
+      const request = api(credentials)
+      const previews = `/sandboxes/${externalId}/previews`
+      const preview = await request<BlaxelPreview>('GET', `${previews}/${PREVIEW_NAME}`).catch((error: unknown) => {
+        if (!isGone(error)) throw error
+        return request<BlaxelPreview>('POST', previews, { body: { metadata: { name: PREVIEW_NAME }, spec: { port, public: true } } })
+      })
+      return preview.spec.url && preview.spec.port === port ? { url: preview.spec.url } : null
+    }),
 
   // The request wakes it if it's in standby; the process it starts keeps it up.
   keepAwake: (credentials, externalId, timeoutMs) =>

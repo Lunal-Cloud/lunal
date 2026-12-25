@@ -20,6 +20,13 @@ export const PROTOCOL_VERSION = 1
 
 /** The WebSocket path on core that daemons connect to. */
 export const DAEMON_PATH = '/api/daemon'
+/**
+ * Where the daemon opens a connection of its own for one busy socket (the
+ * desktop's stream), so it doesn't share the link with everything else. The
+ * token core gave for it (`ws.open`'s `link`) goes in the Authorization
+ * header; from there on the socket's messages pass as they are, both ways.
+ */
+export const DAEMON_SOCKET_PATH = `${DAEMON_PATH}/socket`
 
 /** Largest message either side accepts. */
 export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024
@@ -154,8 +161,19 @@ export interface DaemonMethods {
    * `http.data` events and an `http.end`.
    */
   'http.request': { params: HttpRequestParams; result: HttpResponseHead }
-  /** A WebSocket to localhost (a dev server's hot reload). Frames come back as `ws.message` events. */
-  'ws.open': { params: WsOpenParams; result: { protocol: string } }
+  /**
+   * A WebSocket to localhost (a dev server's hot reload). Frames come back as
+   * `ws.message` events, unless it's `linked`: then they pass over the
+   * connection the daemon opened for it (DAEMON_SOCKET_PATH), and none of the
+   * `ws.` messages are used.
+   */
+  'ws.open': { params: WsOpenParams; result: { protocol: string; linked?: boolean } }
+  /**
+   * A way to the desktop's stream straight from the daemon (DAEMON_DESKTOP_PATH):
+   * the path to open on its port, for `ttlMs`. The daemon adds `authorization`
+   * itself. Daemons older than this fail with `unknown_method`.
+   */
+  'desktop.link': { params: { port: number; authorization: string; ttlMs: number }; result: { path: string } }
   /** Starts a run of a coding agent. Its events come as `agent.event`. */
   'agent.start': { params: AgentStartParams; result: { started: true } }
   /** A run's events after `after` (its seq), for catching up after a reconnect. */
@@ -259,6 +277,8 @@ export interface WsOpenParams {
   path: string
   headers: HeaderList
   protocols: string[]
+  /** A token to give the socket a connection of its own with. Older daemons don't look at it. */
+  link?: string
 }
 
 export type DaemonMethod = keyof DaemonMethods
@@ -294,11 +314,17 @@ export interface DaemonEvents {
   'terminal.direct': { id: string }
   /** Someone is typing in a shell connected straight to the daemon (at most every so often): the sandbox is in use. */
   'terminal.active': { id: string }
+  /** Someone is using the desktop on a stream straight from the daemon (at most every so often): the sandbox is in use. */
+  'desktop.active': Record<string, never>
   /** A piece of an `http.request` response's body, base64. */
   'http.data': { id: string; data: string }
   /** The body is done, or broke off (`error`). */
   'http.end': { id: string; error?: string }
-  /** A frame from a WebSocket opened with `ws.open`; text frames as UTF-8, base64 either way. */
+  /**
+   * A frame from a WebSocket opened with `ws.open`; text frames as UTF-8, base64
+   * either way. A core whose `welcome` says `binaryPreview` gets it as a binary
+   * frame instead (see encodeWsMessage).
+   */
   'ws.message': { id: string; data: string; binary: boolean }
   'ws.close': { id: string; code: number; reason: string }
   'agent.event': AgentEventEnvelope
@@ -575,3 +601,22 @@ export const decodeTerminalData = (frame: Uint8Array): { id: string; data: Uint8
 export const DAEMON_TERMINAL_PORT = 47680
 /** The path the daemon serves terminals at. */
 export const DAEMON_TERMINAL_PATH = '/terminal'
+/**
+ * Where the daemon serves the desktop's stream straight to the browser, on the
+ * same port: `/desktop/<token>`, a WebSocket whose bytes are the desktop
+ * server's own. Core asks for the token (`desktop.link`); the viewer page and
+ * everything else still come through core, as does the stream where the
+ * provider has no URL for the port or the browser can't reach it.
+ */
+export const DAEMON_DESKTOP_PATH = '/desktop'
+
+/** What a person does, among the messages the desktop's viewer sends: keys (4, 255), the mouse (5, 188) and the clipboard (6). */
+const DESKTOP_INPUT = [4, 5, 6, 188, 255]
+/** How often use of a desktop is passed on, at most. */
+export const DESKTOP_ACTIVE_EVERY_MS = 10_000
+/**
+ * Whether a message from the desktop's viewer is someone using it. The rest
+ * comes with nobody there: the viewer asks for the picture, and says it's
+ * still open every few seconds.
+ */
+export const isDesktopInput = (message: Uint8Array) => DESKTOP_INPUT.includes(message[0]!)
