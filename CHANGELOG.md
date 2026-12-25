@@ -19,6 +19,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Large file transfers no longer drop the sandbox's connection.
 - Previews follow relative redirects to the right page.
 - Replace All keeps a reference to a missing capture group as it was typed.
+- Replace All and bulk Git actions finish faster on large projects. Replace All only edits confirmed files and shows which ones it couldn't save.
 - Attachments with an invalid file type are refused instead of failing later.
 - Instabox snapshots are ready to use as soon as they're saved, and Blaxel sandboxes are kept awake more reliably.
 
@@ -32,7 +33,6 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - The Desktop view shows a Windows or Mac sandbox's own screen, to watch and use. Windows starts with a plain background and no effects, so it lags less.
 - Previews and the Desktop view use less bandwidth between the sandbox and server. A large WebSocket message only closes the affected preview.
 - Lunal is easier to use on a phone: every settings page fits, with shorter text, full-width fields and bigger buttons, and the new task page fills the screen.
-- Replace All and bulk Git actions finish faster on large projects. Replace All only edits the files you confirm.
 - Settings → Plan is tidier, and the student form is easier to fill in.
 - Long chats on web and mobile redraw less often while an agent types.
 - Signing out, or deleting your account, takes you to the website.
