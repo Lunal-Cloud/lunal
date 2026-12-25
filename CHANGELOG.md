@@ -21,6 +21,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Signing out, or deleting your account, takes you to the website.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
 - Previews preserve the original size of cached pages and return exactly the bytes requested for part of a page.
+- Git in a sandbox without `curl` can log in to GitHub repos whose path has a space or other special character.
 
 ## web 0.1.0-beta.33 - 2026-12-24
 
