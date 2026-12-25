@@ -66,6 +66,7 @@ import {
   useStopRun,
   useTask,
   taskFilesKey,
+  taskGitKey,
   fileIndexQuery,
   type Task,
   type TaskChat,
@@ -80,6 +81,9 @@ import { useAccessMode } from '@/lib/accessMode'
 import { accessPicker, agentPicker } from '@/lib/commandPickers'
 import { apiErrorMessage, apiErrorCode } from '@/lib/apiError'
 import { type LiveStream, useLivePart, useOpenLiveRun } from '@/lib/liveRun'
+import { desktop } from '@/lib/desktop'
+import api from '@/lib/api'
+import { parseAddress } from '@/lib/localAddress'
 import { duration } from '@/lib/time'
 import { readSidebarWidth } from '@/lib/sidebarWidth'
 import { matches, PHONE } from '@/lib/media'
@@ -162,14 +166,16 @@ const DesktopView = lazy(() => import('@/components/tasks/DesktopView'))
 type BrowserTab = SavedPage
 const SIDEBAR_KEY = 'task-sidebar'
 const WIDE = '(min-width: 1024px)'
+/** The desktop app has only changes and terminals: files and search are the user's own editor's. */
+const sidebarTab = (tab: SidebarTab): SidebarTab => (desktop && tab !== 'terminal' ? 'changes' : tab)
 // A task opened for the first time gets the sidebar as it was in the last one, on Files, Search or
 // Changes (never a terminal). Below lg it starts shut: there it would cover the chat.
 const readSidebar = (): { open: boolean; tab: SidebarTab } => {
   try {
     const saved = localStorage.getItem(SIDEBAR_KEY)
-    return { open: !!saved && matches(WIDE), tab: saved === 'changes' || saved === 'search' ? saved : 'files' }
+    return { open: !!saved && matches(WIDE), tab: sidebarTab(saved === 'changes' || saved === 'search' ? saved : 'files') }
   } catch {
-    return { open: false, tab: 'files' }
+    return { open: false, tab: sidebarTab('files') }
   }
 }
 
@@ -178,8 +184,9 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   const queryClient = useQueryClient()
   const location = useLocation()
   const find = (location.state as FindState | null)?.find
-  // A search result is in the chat, whatever was open.
-  const [view, setView] = useState<View>(find ? 'chat' : (saved?.view ?? 'chat'))
+  // A search result is in the chat, whatever was open. The desktop app has no editor or browser to come back to.
+  const elsewhere = desktop && (saved?.view === 'editor' || saved?.view === 'browser')
+  const [view, setView] = useState<View>(find || elsewhere ? 'chat' : (saved?.view ?? 'chat'))
   /** The editor stays mounted once opened, so switching to chat never drops unsaved edits. */
   const [editorOpened, setEditorOpened] = useState(view === 'editor')
   /**
@@ -213,6 +220,20 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   const [desktopOn, setDesktopOn] = useState(saved?.desktop ?? false)
   /** A local link clicked in the chat, for a browser tab to open. */
   const [browserRequest, setBrowserRequest] = useState<{ address: string; nonce: number; tab: string } | null>(null)
+  /** The desktop app: a server in the sandbox opens in the user's own browser, through its preview link. */
+  const openOutside = useCallback(
+    async (address: string) => {
+      const target = parseAddress(address)
+      if (!target) return void toast.error('Enter a local address, like localhost:3000 or just 3000.')
+      try {
+        const { url } = (await api.post(`/tasks/${task.id}/preview`, { port: target.port })).data.data as { url: string }
+        window.open(`${url.replace(/\/$/, '')}${target.path}`, '_blank', 'noopener,noreferrer')
+      } catch (error) {
+        toast.error('Couldn’t open that port', { description: apiErrorMessage(error) })
+      }
+    },
+    [task.id],
+  )
   const showView = useCallback(
     (next: View) => {
       setView(next)
@@ -225,12 +246,13 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
 
   const openInBrowser = useCallback(
     (address: string) => {
+      if (desktop) return void openOutside(address)
       const { tabs: list, active } = browserRef.current
       const tab = active && list.some((item) => item.id === active) ? active : newBrowserTab()
       setBrowserRequest((last) => ({ address, nonce: (last?.nonce ?? 0) + 1, tab }))
       setView('browser')
     },
-    [newBrowserTab],
+    [newBrowserTab, openOutside],
   )
 
   const tabs = useEditorTabs(saved ? { tabs: saved.files, active: saved.activeFile } : undefined)
@@ -244,7 +266,7 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   )
 
   const [sidebar, setSidebarState] = useState(() =>
-    saved ? { ...saved.sidebar, open: saved.sidebar.open && matches(WIDE) } : readSidebar(),
+    saved ? { tab: sidebarTab(saved.sidebar.tab), open: saved.sidebar.open && matches(WIDE) } : readSidebar(),
   )
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
   /** Mounts the terminal panel once opened. The shells keep running on the server, even after the page is left. */
@@ -301,6 +323,7 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
     setLastStatus(task.status)
     if (lastStatus === 'RUNNING') {
       void queryClient.invalidateQueries({ queryKey: taskFilesKey(task.id) })
+      void queryClient.invalidateQueries({ queryKey: taskGitKey(task.id) })
       void queryClient.invalidateQueries({ queryKey: ['provider-credentials'] })
     }
   }
@@ -473,20 +496,22 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   const showPanel = (tab: SidebarTab) =>
     setSidebar({ open: !(sidebar.open && sidebar.tab === tab), tab: sidebar.open && sidebar.tab === tab ? sidebar.tab : tab })
   useCommands({
-    'file.quickOpen': () => void quickOpen(),
-    'panel.search': searchFiles,
-    'editor.commandPalette': () => {
-      const editor = getActiveEditor()
-      if (!editor) return false
-      editor.focus()
-      editor.trigger('keyboard', 'editor.action.quickCommand', null)
-    },
+    ...(!desktop && {
+      'file.quickOpen': () => void quickOpen(),
+      'panel.search': searchFiles,
+      'editor.commandPalette': () => {
+        const editor = getActiveEditor()
+        if (!editor) return false
+        editor.focus()
+        editor.trigger('keyboard', 'editor.action.quickCommand', null)
+      },
+      'view.editor': () => showView('editor'),
+      'view.browser': () => showView('browser'),
+      'panel.files': () => showPanel('files'),
+    }),
     'view.chat': () => showView('chat'),
-    'view.editor': () => showView('editor'),
-    'view.browser': () => showView('browser'),
     'view.desktop': () => showView('desktop'),
     'panel.toggle': () => setSidebar({ ...sidebar, open: !sidebar.open }),
-    'panel.files': () => showPanel('files'),
     'panel.changes': () => showPanel('changes'),
     'terminal.toggle': () => showPanel('terminal'),
     'chat.stop': () => {
@@ -894,7 +919,7 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
                   onTerminalKill={() => {
                     setTerminals(null)
                     setTerminalStarted(false)
-                    setSidebar({ open: sidebar.open, tab: 'files' })
+                    setSidebar({ open: sidebar.open, tab: sidebarTab('files') })
                   }}
                   onClose={() => setSidebar({ ...sidebar, open: false })}
                 />
@@ -1018,8 +1043,13 @@ function TaskHeader({
       onChange={onViewChange}
       options={[
         { value: 'chat', label: 'Chat', icon: <IconChat />, iconOnly: true, shortcut: viewHints.chat },
-        { value: 'editor', label: 'Editor', icon: <IconCode />, iconOnly: true, shortcut: viewHints.editor },
-        { value: 'browser', label: 'Browser', icon: <IconGlobe />, iconOnly: true, shortcut: viewHints.browser },
+        // The desktop app leaves these to the user's own.
+        ...(desktop
+          ? []
+          : [
+              { value: 'editor' as const, label: 'Editor', icon: <IconCode />, iconOnly: true, shortcut: viewHints.editor },
+              { value: 'browser' as const, label: 'Browser', icon: <IconGlobe />, iconOnly: true, shortcut: viewHints.browser },
+            ]),
         { value: 'desktop', label: 'Desktop', icon: <IconDesktop />, iconOnly: true, shortcut: viewHints.desktop },
       ]}
     />
@@ -1075,7 +1105,7 @@ function TaskHeader({
 
   const sidebarButton = (
     <IconButton
-      label={sidebarOpen ? 'Close sidebar (terminals keep running)' : 'Files, changes and terminals'}
+      label={sidebarOpen ? 'Close sidebar (terminals keep running)' : desktop ? 'Diff and terminals' : 'Files, changes and terminals'}
       size={compact ? 'md' : 'sm'}
       onClick={onToggleSidebar}
       aria-expanded={sidebarOpen}
@@ -1090,7 +1120,15 @@ function TaskHeader({
   // Compact: two rows. The menu button (phones), the title (and its repo) and the panel button;
   // then the views beside the open view's tabs, which scroll sideways.
   return (
-    <header ref={headerRef} className={cx('shrink-0', compact ? 'px-2' : 'flex h-12 items-center gap-3 pr-2 pl-4', indent && 'md:pl-12')}>
+    <header
+      ref={headerRef}
+      data-titlebar
+      className={cx(
+        'shrink-0',
+        compact ? 'px-2 max-md:window-buttons:pl-[var(--window-buttons)]' : 'flex h-12 items-center gap-3 pr-2 pl-4',
+        indent && 'md:pl-12 md:window-buttons:pl-[calc(var(--window-buttons)+32px)]',
+      )}
+    >
       {compact ? (
         <>
           <div className="flex h-12 items-center gap-1">

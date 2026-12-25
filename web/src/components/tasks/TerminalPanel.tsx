@@ -389,21 +389,6 @@ function TerminalSession({
       }),
     )
     term.open(container)
-    // Drawn on the GPU, as VS Code does: heavy output and full-screen apps stay smooth. Without WebGL,
-    // or if the GPU drops it, xterm's own renderer takes over.
-    let stopRedraw = () => {}
-    try {
-      const addon = new WebglAddon()
-      addon.onContextLoss(() => {
-        stopRedraw()
-        addon.dispose()
-      })
-      term.loadAddon(addon)
-      // The web font may arrive after the terminal opened: its letters are drawn again once it's in.
-      stopRedraw = redrawWithFont(addon, () => document.fonts.load('13px "JetBrains Mono"'))
-    } catch {
-      // No WebGL2 here.
-    }
     term.attachCustomKeyEventHandler((event) => {
       const data = shortcutFor(event)
       if (data === null) return true
@@ -670,7 +655,6 @@ function TerminalSession({
       direct = null
       ws?.close()
       socket.close()
-      stopRedraw()
       term.dispose()
       termRef.current = null
       fitRef.current = null
@@ -682,6 +666,31 @@ function TerminalSession({
   useEffect(() => {
     if (termRef.current) termRef.current.options.theme = THEMES[theme]
   }, [theme])
+
+  // Drawn on the GPU, as VS Code does: heavy output and full-screen apps stay smooth. Only while it's
+  // on screen: a hidden terminal gives back its canvas and letters. Without WebGL, or if the GPU
+  // drops it, xterm's own renderer takes over.
+  useEffect(() => {
+    const term = termRef.current
+    if (!active || !term) return
+    let stopRedraw = () => {}
+    let addon: WebglAddon | null = null
+    const drop = () => {
+      stopRedraw()
+      addon?.dispose()
+      addon = null
+    }
+    try {
+      addon = new WebglAddon()
+      addon.onContextLoss(drop)
+      term.loadAddon(addon)
+      // The web font may arrive after the terminal opened: its letters are drawn again once it's in.
+      stopRedraw = redrawWithFont(addon, () => document.fonts.load('13px "JetBrains Mono"'))
+    } catch {
+      // No WebGL2 here.
+    }
+    return drop
+  }, [active, taskId, sid, attempt])
 
   // Shown again: refit (the size may have changed while hidden) and focus.
   useEffect(() => {

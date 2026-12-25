@@ -36,6 +36,7 @@ Setup is free, and you pay once to run unlimited tasks ([pricing](https://lunal.
 | --- | --- |
 | [`web`](web) | The web app |
 | [`mobile`](mobile) | The iOS and Android app |
+| [`desktop`](desktop) | The macOS app |
 | [`core`](core) | The API server |
 | [`daemon`](daemon) | Runs inside each sandbox and drives the agents |
 | [`cli`](cli) | `lunal-cli`, signs agents in with your own plans |

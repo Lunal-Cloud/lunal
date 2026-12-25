@@ -79,11 +79,11 @@ export default function Sidebar({ onCollapse, onNavigate }: { onCollapse?: () =>
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-3.5 md:mt-2">
+      <div data-titlebar className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-3.5 md:mt-2">
         <Link
           to="/tasks/new"
           onClick={onNavigate}
-          className="flex h-8 items-center gap-2 rounded-lg px-0.5 text-[15px] font-semibold tracking-[-0.015em]"
+          className="flex h-8 items-center gap-2 rounded-lg px-0.5 text-[15px] font-semibold tracking-[-0.015em] window-buttons:hidden"
         >
           <img
             src="/logo-48.webp"
@@ -98,7 +98,7 @@ export default function Sidebar({ onCollapse, onNavigate }: { onCollapse?: () =>
         </Link>
         <span className="flex-1" />
         {onCollapse && (
-          <IconButton label="Hide sidebar" shortcut={sidebarHint} onClick={onCollapse}>
+          <IconButton label="Hide sidebar" shortcut={sidebarHint} onClick={onCollapse} className="md:window-buttons:hidden">
             <IconPanelLeftClose />
           </IconButton>
         )}

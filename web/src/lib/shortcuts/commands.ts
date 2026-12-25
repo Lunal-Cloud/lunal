@@ -1,10 +1,13 @@
+import { desktop } from '@/lib/desktop'
+
 /**
  * The part of the app that has focus. A shortcut works in the areas its
  * command lists, so one key can do one thing in the editor and another in
  * the chat: each area's own keys come first, then ones that work everywhere.
  */
-export const AREAS = ['chat', 'editor', 'terminal', 'app'] as const
-export type Area = (typeof AREAS)[number]
+export type Area = 'chat' | 'editor' | 'terminal' | 'app'
+/** The desktop app has no editor: files open in the user's own. */
+export const AREAS: readonly Area[] = desktop ? ['chat', 'terminal', 'app'] : ['chat', 'editor', 'terminal', 'app']
 
 export const AREA_LABELS: Record<Area, string> = {
   chat: 'Chat',
@@ -44,7 +47,7 @@ const EVERYWHERE: readonly Area[] = AREAS
 /** Not the editor or terminal, whose own keys (⌘K chords, Go to Symbol, Ctrl+P history …) these would take. */
 const CHAT_AND_APP: readonly Area[] = ['chat', 'app']
 /** Not the terminal, where Ctrl+letter keys belong to the shell. */
-const NOT_TERMINAL: readonly Area[] = ['chat', 'editor', 'app']
+const NOT_TERMINAL: readonly Area[] = AREAS.filter((area) => area !== 'terminal')
 
 /**
  * Every command a key can start, with its default keys and where they work.
@@ -81,7 +84,13 @@ export const COMMANDS = {
 
   'view.chat': { label: 'Show chat', group: 'Task', keys: ['g c'], areas: EVERYWHERE, note: 'In a task' },
   'view.editor': { label: 'Show editor', group: 'Task', keys: ['g e'], areas: EVERYWHERE, note: 'In a task' },
-  'view.browser': { label: 'Show browser', group: 'Task', keys: ['g b'], areas: EVERYWHERE, note: 'In a task' },
+  'view.browser': {
+    label: 'Show browser',
+    group: 'Task',
+    keys: ['g b'],
+    areas: EVERYWHERE,
+    note: 'In a task',
+  },
   'view.desktop': { label: 'Show desktop', group: 'Task', keys: ['g d'], areas: EVERYWHERE, note: 'In a task' },
   'file.quickOpen': { label: 'Go to file', group: 'Task', keys: ['mod+p', 't'], areas: NOT_TERMINAL, note: 'In a task' },
 
@@ -89,7 +98,13 @@ export const COMMANDS = {
   'panel.files': { label: 'Show files', group: 'Panels', keys: ['mod+shift+e'], areas: NOT_TERMINAL, note: 'In a task' },
   'panel.search': { label: 'Search files', group: 'Panels', keys: ['mod+shift+f'], areas: NOT_TERMINAL, note: 'In a task' },
   // ⌃⇧G on a Mac too, as VS Code has it: ⌘⇧G is Find Previous (the browser's, the editor's).
-  'panel.changes': { label: 'Show changes', group: 'Panels', keys: ['ctrl+shift+g'], areas: NOT_TERMINAL, note: 'In a task' },
+  'panel.changes': {
+    label: desktop ? 'Show diff' : 'Show changes',
+    group: 'Panels',
+    keys: ['ctrl+shift+g'],
+    areas: NOT_TERMINAL,
+    note: 'In a task',
+  },
   'terminal.toggle': { label: 'Toggle terminal', group: 'Panels', keys: ['ctrl+`'], areas: EVERYWHERE, note: 'In a task' },
 
   // ⇧Esc as ChatGPT and Gemini have it; / as GitHub's search. The terminal keeps Esc keys.
@@ -115,7 +130,17 @@ export const COMMANDS = {
 
 export type CommandId = keyof typeof COMMANDS
 
-export const COMMAND_IDS = Object.keys(COMMANDS) as CommandId[]
+/** The built-in editor's, file tree's and browser's, which the desktop app doesn't have. */
+const NOT_IN_APP: readonly string[] = [
+  'view.editor',
+  'view.browser',
+  'file.quickOpen',
+  'panel.files',
+  'panel.search',
+  'editor.commandPalette',
+] satisfies CommandId[]
+
+export const COMMAND_IDS = (Object.keys(COMMANDS) as CommandId[]).filter((id) => !desktop || !NOT_IN_APP.includes(id))
 
 export const commandInfo = (id: CommandId): CommandInfo => COMMANDS[id]
 

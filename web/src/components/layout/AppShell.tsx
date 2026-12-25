@@ -1,7 +1,9 @@
+import FileSync from '@/components/shared/FileSync'
+import { desktop } from '@/lib/desktop'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Outlet, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
-import { IconMenu, IconPanelLeftOpen } from '@/icons'
+import { IconMenu, IconPanelLeftClose, IconPanelLeftOpen } from '@/icons'
 import StudentDialog from '@/components/billing/StudentDialog'
 import Sidebar from '@/components/layout/Sidebar'
 import CommandPaletteHost, { openCommandPalette, openThreadSearch } from '@/components/layout/CommandPalette'
@@ -222,7 +224,13 @@ export default function AppShell() {
       >
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:shadow-card">
           {!ownMenuButton && (
-            <div className={cx('flex h-12 shrink-0 items-center px-2 md:hidden', floatingMenuButton && 'absolute top-0 left-0 z-30')}>
+            <div
+              data-titlebar
+              className={cx(
+                'flex h-12 shrink-0 items-center px-2 window-buttons:pl-[var(--window-buttons)] md:hidden',
+                floatingMenuButton && 'absolute top-0 left-0 z-30',
+              )}
+            >
               <IconButton label="Open menu" size="md" onClick={openMenu} className={MENU_ICON_CLASS}>
                 <IconMenu />
               </IconButton>
@@ -233,7 +241,7 @@ export default function AppShell() {
               label="Show sidebar"
               shortcut={sidebarHint}
               onClick={() => setCollapsed(false)}
-              className="absolute top-2 left-2 z-30 hidden md:inline-flex"
+              className="absolute top-2 left-2 z-30 hidden md:inline-flex window-buttons:hidden"
             >
               <IconPanelLeftOpen />
             </IconButton>
@@ -260,8 +268,20 @@ export default function AppShell() {
           </div>
         </div>
       </div>
+      {/* The desktop app: one button beside the window's own, in the same place open or shut. After the
+          page, so no title bar row under it takes its clicks. */}
+      <div data-titlebar-cover className="fixed top-4 left-[var(--window-buttons)] z-30 hidden md:window-buttons:block">
+        <IconButton
+          label={collapsed ? 'Show sidebar' : 'Hide sidebar'}
+          shortcut={sidebarHint}
+          onClick={() => setCollapsed((value) => !value)}
+        >
+          {collapsed ? <IconPanelLeftOpen /> : <IconPanelLeftClose />}
+        </IconButton>
+      </div>
       <StudentDialog />
       <QuickInputHost />
+      {desktop && <FileSync desktop={desktop} />}
       <CommandPaletteHost onOpen={closeDrawer} />
     </div>
   )

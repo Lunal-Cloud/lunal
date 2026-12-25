@@ -1,0 +1,110 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
+import { useEffect } from 'react'
+import { confirm } from '@/components/ui/ConfirmDialog'
+import { taskFilesKey, type FileContent } from '@/hooks/useTasks'
+import api from '@/lib/api'
+import { apiErrorCode, apiErrorMessage } from '@/lib/apiError'
+import type { Desktop, SavedFile } from '@/lib/desktop'
+import { toast } from '@/lib/toast'
+import { isWaking } from '@/lib/waking'
+
+const RETRY_MS = 5000
+
+const hashOf = async (text: string) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+
+/** Worth another try by itself: the agent is working, the sandbox is waking, or core can't be reached. */
+const passes = (error: unknown) =>
+  apiErrorCode(error) === 'task_running' || isWaking(error) || (isAxiosError(error) && (error.response?.status ?? 500) >= 500)
+
+/**
+ * Puts what the user's editor saves into the task (the desktop app: see
+ * desktop/src/files.ts). If the file changed in the task meanwhile, usually by
+ * the agent, it asks before replacing it.
+ */
+export default function FileSync({ desktop }: { desktop: Desktop }) {
+  const queryClient = useQueryClient()
+
+  useEffect(() => {
+    /** Copies being saved. One saved again meanwhile is handed over again once it's settled. */
+    const busy = new Set<string>()
+    /** Copies the user has been told are waiting. */
+    const waiting = new Set<string>()
+    const timers = new Map<string, ReturnType<typeof setTimeout>>()
+
+    const save = async ({ key, taskId, path, content, base }: SavedFile) => {
+      const name = path.split('/').pop()!
+      const current = await api.get(`/tasks/${taskId}/files/content`, { params: { path } }).then(
+        // Not text any more: changed, whatever it is now.
+        ({ data }) => (data.data as FileContent).content ?? '',
+        async (error: unknown) => {
+          if (!isAxiosError(error) || error.response?.status !== 404) throw error
+          // The file is gone, or the whole task: this throws for the task.
+          await api.get(`/tasks/${taskId}`)
+          return null
+        },
+      )
+      if (current !== content) {
+        if (current === null || (await hashOf(current)) !== base) {
+          const replace = await confirm({
+            title: current === null ? `${name} was deleted in the task` : `${name} also changed in the task`,
+            description:
+              current === null
+                ? 'You saved it in your editor since. Put it back with your changes?'
+                : 'You saved it in your editor since. Replacing it drops the changes made in the task, such as the agent’s.',
+            confirmLabel: current === null ? 'Put it back' : 'Replace with mine',
+            danger: current !== null,
+          })
+          if (!replace) {
+            desktop.settleFile(key, content, 'kept')
+            toast.info(`Kept the task’s ${name}`, { description: 'Your version is still open in your editor.' })
+            return
+          }
+        }
+        await api.put(`/tasks/${taskId}/files/content`, { path, content }, { timeout: 60_000 })
+      }
+      desktop.settleFile(key, content, 'saved')
+      void queryClient.invalidateQueries({ queryKey: taskFilesKey(taskId) })
+      toast.success('Saved to the task', { description: path })
+    }
+
+    const stop = desktop.onFileSaved(async (file) => {
+      const { key, path } = file
+      if (busy.has(key)) return
+      clearTimeout(timers.get(key))
+      busy.add(key)
+      try {
+        await save(file)
+        waiting.delete(key)
+      } catch (error) {
+        const name = path.split('/').pop()
+        if (passes(error)) {
+          timers.set(
+            key,
+            setTimeout(() => desktop.recheckFile(key), RETRY_MS),
+          )
+          if (!waiting.has(key))
+            toast.info(`${name} will be saved soon`, {
+              description: apiErrorCode(error) === 'task_running' ? 'Once the agent is done.' : 'Once the task can be reached.',
+            })
+          waiting.add(key)
+        } else {
+          // The task was deleted: nowhere to save to. Anything else is tried again at the next save or launch.
+          if (isAxiosError(error) && error.response?.status === 404) desktop.settleFile(key, file.content, 'kept')
+          toast.error(`Couldn’t save ${name} to the task`, { description: apiErrorMessage(error) })
+        }
+      } finally {
+        busy.delete(key)
+      }
+    })
+    return () => {
+      stop()
+      for (const timer of timers.values()) clearTimeout(timer)
+    }
+  }, [desktop, queryClient])
+
+  return null
+}

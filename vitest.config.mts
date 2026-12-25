@@ -30,6 +30,7 @@ export default defineConfig({
         },
       },
       { resolve: { alias }, test: { name: 'web', root: here('./web'), environment: 'node' } },
+      { test: { name: 'desktop', root: here('./desktop'), environment: 'node' } },
       // The contributor scripts in scripts/ (pnpm dev:setup, pnpm dev:doctor).
       { test: { name: 'scripts', root: here('./scripts'), environment: 'node' } },
       // The daemon runs on Bun. Its tests run here under Node, so they cover

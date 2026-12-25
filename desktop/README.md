@@ -1,0 +1,39 @@
+# Lunal for Mac
+
+The web app (`web/`) in a small Electron shell. It has no UI of its own: what you change in `web/` changes here.
+
+```sh
+pnpm dev                          # web and core, then in another terminal:
+pnpm dev:desktop                  # the app on the dev server (sign in with email: Google, Apple and GitHub need the packaged app)
+pnpm --filter desktop run app     # the packaged app, in release/
+pnpm --filter desktop dist        # a .dmg and .zip for arm64 and x64
+pnpm --filter desktop measure     # its memory and startup time
+```
+
+## Before sign-in works
+
+Clerk refuses requests from origins it doesn't know. Once per Clerk instance:
+
+1. Turn on the Native API (Clerk dashboard → Native applications). The mobile app needs it too.
+2. Add `lunal-desktop://app` to the instance's `allowed_origins` ([how](https://clerk.com/docs/guides/configure/auth-strategies/oauth-deep-links)). The call replaces the whole list, so include what's already there.
+
+Core allows the app's origin by itself (`core/src/lib/origins.ts`); it only has to be deployed. For your own server, set its address and Clerk key in `web/.env.desktop` before building, and its preview domain in `src/previews.ts`.
+
+## How it stays small and quick
+
+- The page, its code and its fonts come with the app, served from `lunal-desktop://app`: nothing waits on the network to paint, and V8 keeps the compiled code.
+- One window. Closing it ends its process, and the app waits in the Dock. Opening it goes back to the same page.
+- Main and the preload script are one small file each, with no `node_modules`.
+- No translucency, tray or background windows. Chromium flags were measured and made no difference, so there are none.
+
+Run `measure` before and after a change that could affect this.
+
+## Security
+
+Files and pages open in the user's own editor and browser, so the build has no editor, file tree, file search, git tools or browser view (`*.desktop.tsx` in web, swapped in by `web/vite.config.ts`). A task's side panel has what changed since the last commit, as diffs to read, and terminals. A task's files are in its sandbox: one opened in an editor is a copy in the app's data folder (`src/files.ts`), and each save goes back to the task through the page (`web/src/components/shared/FileSync.tsx`), which asks first if the task's version changed. A `localhost` link opens through its preview link.
+
+The window holds the session, so only the app itself loads in it: other addresses open in the browser, a content security policy keeps other sites' scripts out, and pages get a short list of permissions. The session is encrypted with a key in the keychain. `lunal-desktop://` links open tasks and GitHub's answer, nothing else.
+
+## Releasing
+
+Distribution needs a Developer ID certificate and notarization, which electron-builder picks up from [its environment variables](https://www.electron.build/code-signing). There's no automatic update yet.
