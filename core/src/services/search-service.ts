@@ -146,7 +146,8 @@ const jsPattern = (query: SearchQuery) => {
 /** Keep this self-contained. The sandbox and the fallback run the same replacement code. */
 const replaceText = (text: string, pattern: RegExp, replacement: string, regex: boolean) => {
   let hits = 0
-  // The replace string: $1, $& and so on in regex mode, literal otherwise.
+  // Regex mode expands $$, $& and numbered captures ($1–$99). Other tokens stay literal.
+  // Plain text mode inserts the entire replacement as typed.
   const next = text.replace(pattern, (match, ...args) => {
     hits++
     if (!regex) return replacement

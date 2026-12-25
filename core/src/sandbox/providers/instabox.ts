@@ -32,6 +32,8 @@ const LEASE = 'lunal'
 const READY_TIMEOUT_MS = 5 * 60_000
 /** A Mac takes longer to come up than a microVM. */
 const MAC_READY_TIMEOUT_MS = 15 * 60_000
+/** Saving a snapshot waits its turn in Instabox's queue, then uploads the disks. */
+const SNAPSHOT_TIMEOUT_MS = 10 * 60_000
 const MAX_EXEC_S = 600
 
 /** The template each operating system starts from. */
@@ -80,6 +82,12 @@ interface Operation {
   type: string
   state: 'queued' | 'running' | 'succeeded' | 'failed'
   error?: { code?: string; message?: string } | null
+}
+
+interface Snapshot {
+  id: string
+  status: 'pending' | 'ready' | 'failed'
+  error?: string | null
 }
 
 /** Codes Instabox answers with 403 that are about the plan, not the key. */
@@ -179,6 +187,26 @@ const whenFree = async <T>(fn: () => Promise<T>, timeoutMs = 2 * 60_000): Promis
 }
 
 const getMachine = (credentials: Credentials, id: string) => api(credentials)<Machine>('GET', machinePath(id))
+
+const removeSnapshot = async (credentials: Credentials, snapshotId: string) => {
+  try {
+    await lifecycle(credentials, { 'X-Confirm-Delete': snapshotId })('DELETE', `/snapshots/${encodeURIComponent(snapshotId)}`)
+  } catch (error) {
+    if (!isGone(error)) throw error
+  }
+}
+
+/** Waits until a snapshot is saved: before that, a create from it is refused. */
+const snapshotReady = async (credentials: Credentials, snapshot: Snapshot) => {
+  const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS
+  let current = snapshot
+  while (current.status !== 'ready') {
+    if (current.status === 'failed') throw new Error(current.error || "Instabox couldn't save the snapshot.")
+    if (Date.now() > deadline) throw Object.assign(new Error('Instabox took too long to save the snapshot.'), { name: 'TimeoutError' })
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    current = await api(credentials)<Snapshot>('GET', `/snapshots/${encodeURIComponent(snapshot.id)}`)
+  }
+}
 
 /** Runs a start, resume or stop and waits for it. */
 const transition = async (credentials: Credentials, id: string, action: 'start' | 'resume' | 'stop', body?: unknown) =>
@@ -369,21 +397,21 @@ export const instaboxProvider: SandboxProvider = {
           .replace(/[^A-Za-z0-9._-]+/g, '-')
           .replace(/^[^A-Za-z0-9]+/, '')
           .slice(0, 110) || 'lunal'
-      const snapshot = await lifecycle(credentials)<{ id: string }>('POST', `${machinePath(externalId)}/snapshots`, {
+      const snapshot = await lifecycle(credentials)<Snapshot>('POST', `${machinePath(externalId)}/snapshots`, {
         body: { name: `${base}-${Date.now().toString(36)}` },
         timeoutMs: 10 * 60_000,
       })
+      try {
+        await snapshotReady(credentials, snapshot)
+      } catch (error) {
+        // The caller never learns its id, so it would be left behind.
+        await removeSnapshot(credentials, snapshot.id).catch(() => {})
+        throw error
+      }
       return snapshot.id
     }),
 
-  deleteSnapshot: (credentials, snapshotId) =>
-    call(async () => {
-      try {
-        await lifecycle(credentials, { 'X-Confirm-Delete': snapshotId })('DELETE', `/snapshots/${encodeURIComponent(snapshotId)}`)
-      } catch (error) {
-        if (!isGone(error)) throw error
-      }
-    }),
+  deleteSnapshot: (credentials, snapshotId) => call(() => removeSnapshot(credentials, snapshotId)),
 
   destroy: (credentials, externalId) =>
     call(async () => {

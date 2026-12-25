@@ -8,20 +8,24 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## web 0.1.0-beta.34 - 2026-12-25
 
+- On sandboxes without curl, a snapshot file that’s too large to transfer now gives a size error instead of dropping the sandbox connection.
+- In Replace All, `$1` and `$2` stay as typed when the regular expression has no capture groups. They used to insert the match position or the whole file.
 - Windows sandboxes on Instabox work: they start, and Claude Code runs in them.
 - The Desktop view shows a Windows or Mac sandbox's own screen, to watch and use. Windows starts with a plain background and no effects, so it lags less.
+- Previews and the Desktop view use less bandwidth between the sandbox and server. A large WebSocket message only closes the affected preview.
 - Lunal is easier to use on a phone: every settings page fits, with shorter text, full-width fields and bigger buttons, and the new task page fills the screen.
 - Replace All and bulk Git actions finish faster on large projects. Replace All only edits the files you confirm.
 - Settings → Plan is tidier, and the student form is easier to fill in.
+- Long chats on web and mobile redraw less often while an agent types.
 - Signing out, or deleting your account, takes you to the website.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
+- Previews preserve the original size of cached pages and return exactly the bytes requested for part of a page.
 
 ## web 0.1.0-beta.33 - 2026-12-24
 
 - Students have their own page at lunal.cloud/students. Its button takes you through sign-in and on to verifying.
 - The student form sits beside the Self-host plan in Settings → Plan, with a link to it in the sidebar.
 - Santa's gift is now 75% off Furlo.
-- In Replace All, `$1` and `$2` stay as typed when the regular expression has no capture groups. They used to insert the match position or the whole file.
 
 ## web 0.1.0-beta.32 - 2026-12-24
 

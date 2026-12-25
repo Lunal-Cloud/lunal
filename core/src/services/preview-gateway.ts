@@ -2,12 +2,12 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { HeaderList, HttpResponseHead } from '@lunal/shared'
+import { previewClose, type HeaderList, type HttpResponseHead } from '@lunal/shared'
 import { WebSocketServer, type RawData, type WebSocket } from 'ws'
 import { devtoolsToken, previewSignature } from '../lib/crypto.js'
 import { previewBase as base } from '../lib/preview-url.js'
 import { prisma } from '../lib/prisma.js'
-import { callDaemon, daemonStatus, followDaemon, notifyDaemon } from './daemon-gateway.js'
+import { callDaemon, daemonStatus, followDaemon, notifyDaemon, sendDaemonWsMessage } from './daemon-gateway.js'
 import { ensureDaemon } from './daemon-service.js'
 import { authorizeDesktopRequest, DESKTOP_PORT } from './desktop-access.js'
 import { CHII_TARGET_JS, type createDevtoolsServer } from './devtools-service.js'
@@ -158,6 +158,12 @@ const readBody = (req: IncomingMessage) =>
     req.on('error', reject)
   })
 
+/** Raw bytes from a binary daemon frame, or base64 from an older daemon. */
+const payloadBytes = (value: unknown): Buffer | null => {
+  if (value instanceof Uint8Array) return Buffer.isBuffer(value) ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+  return typeof value === 'string' ? Buffer.from(value, 'base64') : null
+}
+
 /**
  * An HTTP request to localhost:<port> in the sandbox. Calls back with the
  * response's head, then its body in pieces, then the end (with an error, if
@@ -182,8 +188,10 @@ const requestLocal = (
   const handle: StreamHandler = (event, data) => {
     if (finished) return
     if (!started) return void early.push([event, data])
-    if (event === 'http.data' && typeof data?.data === 'string') on.data(Buffer.from(data.data, 'base64'))
-    else if (event === 'http.end') finish(typeof data?.error === 'string' ? data.error : undefined)
+    if (event === 'http.data') {
+      const bytes = payloadBytes(data?.data)
+      if (bytes) on.data(bytes)
+    } else if (event === 'http.end') finish(typeof data?.error === 'string' ? data.error : undefined)
     else if (event === 'disconnect') finish('The sandbox disconnected.')
   }
   const unsubscribe = subscribe(preview.sandboxId, id, handle)
@@ -394,8 +402,11 @@ export const handlePreviewRequest = (req: IncomingMessage, res: ServerResponse) 
           outHeaders = outgoingHeaders(head, preview.port)
           const type = String(outHeaders['content-type'] ?? '').toLowerCase()
           const encoding = String(outHeaders['content-encoding'] ?? 'identity').toLowerCase()
+          // Keep the original length for bodyless responses and the exact byte range for partial pages.
+          const canInject = status >= 200 && ![204, 205, 206, 304].includes(status)
           inject =
             document &&
+            canInject &&
             type.startsWith('text/html') &&
             encoding === 'identity' &&
             Number(outHeaders['content-length'] ?? 0) <= MAX_INJECT_BYTES
@@ -481,27 +492,30 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
     return true
   }
 
+  // Until the upgrade succeeds, ws has no listeners on the browser connection.
+  const abandon = () => socket.destroy()
+  socket.once('end', abandon).once('error', abandon)
   void (async () => {
     try {
       if (!(await reach(preview.sandboxId))) return reject(socket, '404 Not Found')
     } catch {
       return reject(socket, '502 Bad Gateway')
     }
+    if (socket.destroyed) return
     const id = randomUUID()
     let browser: WebSocket | null = null
     let closed: { code: number; reason?: string } | null = null
     const pending: { bytes: Buffer; binary: boolean }[] = []
     const unsubscribe = subscribe(preview.sandboxId, id, (event, data) => {
-      if (event === 'ws.message' && typeof data?.data === 'string') {
-        const bytes = Buffer.from(data.data, 'base64')
-        const binary = data.binary === true
+      if (event === 'ws.message') {
+        const bytes = payloadBytes(data?.data)
+        if (!bytes) return
+        const binary = data?.binary === true
         if (!browser) return void pending.push({ bytes, binary })
         if (browser.readyState === browser.OPEN) browser.send(binary ? bytes : bytes.toString('utf8'))
       } else if (event === 'ws.close' || event === 'disconnect') {
         unsubscribe()
-        const raw = typeof data?.code === 'number' ? data.code : 1011
-        const code = raw >= 1000 && raw < 5000 && ![1005, 1006, 1015].includes(raw) ? raw : 1011
-        closed = { code, reason: typeof data?.reason === 'string' ? data.reason.slice(0, 120) : undefined }
+        closed = previewClose(data?.code, data?.reason, 1011)
         browser?.close(closed.code, closed.reason)
       }
     })
@@ -509,6 +523,11 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean)
+    const cancelOpen = () => {
+      unsubscribe()
+      if (!closed) notifyDaemon(preview.sandboxId, 'ws.close', { id, code: 1000 })
+    }
+    socket.once('close', cancelOpen)
     let opened: { protocol: string }
     try {
       opened = await callDaemon(
@@ -527,23 +546,27 @@ export const handlePreviewUpgrade = (req: IncomingMessage, socket: Duplex, head:
         { timeoutMs: 15_000 },
       )
     } catch {
-      unsubscribe()
-      return reject(socket, '502 Bad Gateway')
+      if (!socket.destroyed) reject(socket, '502 Bad Gateway')
+      return
     }
+    if (socket.destroyed) return
     if (opened.protocol) chosenProtocol.set(req, opened.protocol)
     sockets.handleUpgrade(req, socket, head, (ws) => {
+      socket.off('close', cancelOpen).off('end', abandon).off('error', abandon)
       browser = ws
+      ws.on('error', () => ws.terminate())
       for (const { bytes, binary } of pending.splice(0)) ws.send(binary ? bytes : bytes.toString('utf8'))
       if (closed) return ws.close(closed.code, closed.reason)
       ws.on('message', (data: RawData, isBinary) => {
         const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)
-        notifyDaemon(preview.sandboxId, 'ws.send', { id, data: bytes.toString('base64'), binary: isBinary })
+        const result = sendDaemonWsMessage(preview.sandboxId, id, bytes, isBinary)
+        if (result === 'too_large') ws.close(1009, 'Preview message too large')
+        if (result === 'disconnected') ws.close(1011, 'The sandbox disconnected')
       })
       ws.on('close', (code, reason) => {
         unsubscribe()
-        if (!closed) notifyDaemon(preview.sandboxId, 'ws.close', { id, code, reason: reason.toString().slice(0, 120) })
+        if (!closed) notifyDaemon(preview.sandboxId, 'ws.close', { id, ...previewClose(code, reason.toString(), 1000) })
       })
-      ws.on('error', () => ws.terminate())
     })
   })()
   return true

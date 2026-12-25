@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'framer-motion'
 import { LuArrowDown } from 'react-icons/lu'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import type { FindState } from '@/components/layout/CommandPalette'
 import { clearWordHighlights, highlightWords } from '@/lib/searchHighlight'
@@ -35,7 +35,7 @@ import { preloadFileIcons } from '@/lib/fileIcons'
 import UsageButton from '@/components/agents/UsageButton'
 import Skeleton from '@/components/ui/Skeleton'
 import RunView, { SteerBubble } from '@/components/tasks/run/RunView'
-import type { RunState } from '@lunal/shared'
+import type { RequestReply, RunState, UserRequest } from '@lunal/shared'
 import BrowserView from '@/components/tasks/BrowserView'
 import ChatTabs from '@/components/tasks/ChatTabs'
 import { OpenInBrowserContext } from '@/components/tasks/openInBrowser'
@@ -79,7 +79,7 @@ import { effortChoices, resolveModel } from '@/hooks/useProviders'
 import { useAccessMode } from '@/lib/accessMode'
 import { accessPicker, agentPicker } from '@/lib/commandPickers'
 import { apiErrorMessage, apiErrorCode } from '@/lib/apiError'
-import { useLiveRun } from '@/lib/liveRun'
+import { type LiveStream, useLivePart, useOpenLiveRun } from '@/lib/liveRun'
 import { duration } from '@/lib/time'
 import { readSidebarWidth } from '@/lib/sidebarWidth'
 import { matches, PHONE } from '@/lib/media'
@@ -213,12 +213,15 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   const [desktopOn, setDesktopOn] = useState(saved?.desktop ?? false)
   /** A local link clicked in the chat, for a browser tab to open. */
   const [browserRequest, setBrowserRequest] = useState<{ address: string; nonce: number; tab: string } | null>(null)
-  const showView = (next: View) => {
-    setView(next)
-    if (next === 'editor') setEditorOpened(true)
-    if (next === 'browser' && !browserTabs.length) newBrowserTab()
-    if (next === 'desktop') setDesktopOpened(true)
-  }
+  const showView = useCallback(
+    (next: View) => {
+      setView(next)
+      if (next === 'editor') setEditorOpened(true)
+      if (next === 'browser' && !browserTabs.length) newBrowserTab()
+      if (next === 'desktop') setDesktopOpened(true)
+    },
+    [browserTabs.length, newBrowserTab],
+  )
 
   const openInBrowser = useCallback(
     (address: string) => {
@@ -231,10 +234,14 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   )
 
   const tabs = useEditorTabs(saved ? { tabs: saved.files, active: saved.activeFile } : undefined)
-  const open = (target: string, options?: OpenOptions) => {
-    tabs.open(target, options)
-    showView('editor')
-  }
+  const openTab = tabs.open
+  const open = useCallback(
+    (target: string, options?: OpenOptions) => {
+      openTab(target, options)
+      showView('editor')
+    },
+    [openTab, showView],
+  )
 
   const [sidebar, setSidebarState] = useState(() =>
     saved ? { ...saved.sidebar, open: saved.sidebar.open && matches(WIDE) } : readSidebar(),
@@ -348,11 +355,11 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
    */
   const [steering, setSteering] = useState<Record<string, PendingSteer[]>>({})
   /** The steers each chat's runs show, by step id. */
-  const steersInRuns = (chatId: string, extra?: RunState | null) =>
+  const steersInRuns = (chatId: string) =>
     new Set(
-      [...task.messages.filter((m) => m.chatId === chatId).map((m) => m.run), extra].flatMap((run) =>
-        (run?.steps ?? []).flatMap((step) => (step.kind === 'steer' ? [step.id] : [])),
-      ),
+      task.messages
+        .filter((message) => message.chatId === chatId)
+        .flatMap((message) => (message.run?.steps ?? []).flatMap((step) => (step.kind === 'steer' ? [step.id] : []))),
     )
   /** Each chat keeps its own unsent draft. */
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -398,16 +405,11 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   const lastReply = messages.findLast((m) => m.role === 'AGENT')
   // Live as soon as the server has the reply, while its sandbox and agent are still readied too: the
   // stream waits for the run to start, so a background tab (where polling stops) doesn't miss it.
-  const live = useLiveRun(
-    task.id,
-    chat?.id,
-    running && lastReply?.status === 'RUNNING' && !lastReply.id.startsWith('pending-'),
-    refreshTask,
-  )
-  const activeRun = live?.run ?? (lastReply?.status === 'RUNNING' ? lastReply.run : null)
-  const waiting = activeRun?.status === 'running' ? activeRun.waiting : []
-  const shownSteers = chat ? steersInRuns(chat.id, live?.run) : new Set<string>()
-  const pendingSteers = (chat && steering[chat.id]?.filter((item) => !shownSteers.has(`steer-${item.id}`))) || []
+  const liveMessageId = running && lastReply?.status === 'RUNNING' && !lastReply.id.startsWith('pending-') ? lastReply.id : undefined
+  const stream = useOpenLiveRun(task.id, chat?.id, liveMessageId, refreshTask)
+  const chatSteers = chat ? steering[chat.id] : undefined
+  const shownSteers = chat && chatSteers?.length ? steersInRuns(chat.id) : null
+  const pendingSteers = chatSteers?.filter((item) => !shownSteers?.has(`steer-${item.id}`))
   // A chat that stopped with steers its runs never showed (its agent never started, or it was stopped first):
   // they didn't reach the agent, so their text goes back in the box.
   useEffect(() => {
@@ -592,7 +594,8 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
   }
 
   // Pictures the agent made in the sandbox show in its replies; a click opens them in the editor.
-  const taskFiles = { taskId: task.id, root: task.workPath ?? task.sandbox?.workPath, open: (path: string) => open(path) }
+  const workRoot = task.workPath ?? task.sandbox?.workPath
+  const taskFiles = useMemo(() => ({ taskId: task.id, root: workRoot, open }), [task.id, workRoot, open])
 
   return (
     <OpenInBrowserContext.Provider value={openInBrowser}>
@@ -693,20 +696,14 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
                           key={message.id}
                           taskId={task.id}
                           message={message}
-                          live={live?.messageId === message.id ? live.run : null}
+                          stream={message.id === liveMessageId ? stream : null}
                         />
                       ),
                     )}
-                    {pendingSteers.length > 0 && (
-                      <li className="-mt-6 flex animate-fade-up flex-col gap-3">
+                    {pendingSteers && pendingSteers.length > 0 && (
+                      <li className="-mt-6 flex animate-fade-up flex-col gap-3 empty:hidden">
                         {pendingSteers.map((item) => (
-                          <SteerBubble
-                            key={item.id}
-                            taskId={task.id}
-                            text={item.text}
-                            files={item.files}
-                            note={item.sent ? 'Goes to the agent once it starts' : 'Sending…'}
-                          />
+                          <PendingSteerBubble key={item.id} taskId={task.id} item={item} stream={stream} />
                         ))}
                       </li>
                     )}
@@ -745,13 +742,12 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
                           This task's sandbox was cleaned up after going unused. Your work is saved, and your next message restores it.
                         </p>
                       )}
-                      {chat && waiting[0] && (
-                        <RequestCard
-                          key={waiting[0].id}
-                          request={waiting[0]}
-                          more={waiting.length - 1}
-                          onReply={(reply) =>
-                            replyToAgent.mutateAsync({ chatId: chat.id, requestId: waiting[0]!.id, reply }).catch((error: unknown) => {
+                      {chat && lastReply?.status === 'RUNNING' && (
+                        <LiveRequestCard
+                          stream={stream}
+                          fallbackRun={lastReply.run}
+                          onReply={(requestId, reply) =>
+                            replyToAgent.mutateAsync({ chatId: chat.id, requestId, reply }).catch((error: unknown) => {
                               toast.error("Couldn't answer the agent", { description: apiErrorMessage(error) })
                               throw error
                             })
@@ -1160,7 +1156,7 @@ const sentAt = (iso: string) => {
     : `${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`
 }
 
-function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage }) {
+const UserMessage = memo(function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage }) {
   const long = message.content.split('\n').length > LONG_MESSAGE_LINES || message.content.length > LONG_MESSAGE_CHARS
   const [open, setOpen] = useState(false)
   const folded = long && !open
@@ -1202,7 +1198,7 @@ function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage
       </div>
     </li>
   )
-}
+})
 
 /** A saved run whose message ended without it hearing (core lost it): settled the way the message was. */
 const settled = (run: RunState, message: TaskMessage): RunState =>
@@ -1210,11 +1206,40 @@ const settled = (run: RunState, message: TaskMessage): RunState =>
     ? run
     : { ...run, status: message.status === 'FAILED' ? 'failed' : 'done', endedAt: run.startedAt + (message.durationMs ?? 0), waiting: [] }
 
-function AgentMessage({ taskId, message, live }: { taskId: string; message: TaskMessage; live: RunState | null }) {
+const EMPTY_WAITING: UserRequest[] = []
+
+/** The saved history is checked once by the page. Only a new acknowledgement changes this bubble. */
+function PendingSteerBubble({ taskId, item, stream }: { taskId: string; item: PendingSteer; stream: LiveStream }) {
+  const shown = useLivePart(stream, (run) => run?.steps.some((step) => step.kind === 'steer' && step.id === `steer-${item.id}`))
+  if (shown) return null
+  return (
+    <SteerBubble taskId={taskId} text={item.text} files={item.files} note={item.sent ? 'Goes to the agent once it starts' : 'Sending…'} />
+  )
+}
+
+function LiveRequestCard({
+  stream,
+  fallbackRun,
+  onReply,
+}: {
+  stream: LiveStream
+  fallbackRun: RunState | null
+  onReply: (requestId: string, reply: RequestReply) => Promise<unknown>
+}) {
+  const waiting = useLivePart(stream, (live) => {
+    const run = live ?? fallbackRun
+    return run?.status === 'running' ? run.waiting : EMPTY_WAITING
+  })
+  const first = waiting[0]
+  if (!first) return null
+  return <RequestCard key={first.id} request={first} more={waiting.length - 1} onReply={(reply) => onReply(first.id, reply)} />
+}
+
+const AgentMessage = memo(function AgentMessage({ taskId, message, stream }: { taskId: string; message: TaskMessage; stream: LiveStream }) {
   const [showOutput, setShowOutput] = useState(false)
   const [showSteps, setShowSteps] = useState(false)
 
-  const run = live ?? message.run
+  const run = useLivePart(stream, (live) => live) ?? message.run
   if (run) {
     return (
       <li aria-live={run.status === 'running' ? 'polite' : undefined}>
@@ -1293,7 +1318,7 @@ function AgentMessage({ taskId, message, live }: { taskId: string; message: Task
       )}
     </li>
   )
-}
+})
 
 function RunningMessage({ message }: { message: TaskMessage }) {
   const [now, setNow] = useState(() => Date.now())

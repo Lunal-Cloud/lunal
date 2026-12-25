@@ -5,7 +5,9 @@ import type { Duplex } from 'node:stream'
 import {
   CloseCode,
   DAEMON_PATH,
-  decodeTerminalData,
+  decodeDaemonFrame,
+  encodeWsMessage,
+  maxPreviewMessageBytes,
   HEARTBEAT_MS,
   HELLO_TIMEOUT_MS,
   MAX_MESSAGE_BYTES,
@@ -53,6 +55,8 @@ interface DaemonConnection {
   protocol: number
   /** The port it serves shells on straight to browsers, if it does. */
   terminalPort: number | null
+  /** Whether the daemon accepts binary preview WebSocket frames (`ws.send`). */
+  binaryPreview: boolean
   /** The token version it connected with (null: a legacy token), to key its terminal tickets. */
   tokenVersion: number | null
   connectedAt: Date
@@ -87,11 +91,12 @@ const accept = (socket: WebSocket) => {
 
   socket.on('message', (data: RawData, isBinary) => {
     if (isBinary) {
-      // Terminal output, the one stream sent binary (no base64, no JSON).
+      // Terminal output, preview HTTP chunks, and preview/desktop WebSocket frames (no base64, no JSON).
       if (!connection) return
       connection.lastSeenAt = Date.now()
-      const frame = decodeTerminalData(Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data)]))
-      if (frame) bus.emit(`event:${connection.sandboxId}`, 'terminal.data', frame)
+      const frame = decodeDaemonFrame(Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data)]))
+      if (frame && (frame.kind === 'terminal.data' || connection.binaryPreview))
+        bus.emit(`event:${connection.sandboxId}`, frame.kind, frame)
       return
     }
     const message = parseDaemonMessage(data.toString())
@@ -100,7 +105,7 @@ const accept = (socket: WebSocket) => {
     if (!connection) {
       if (message.type !== 'hello' || greeting) return
       greeting = true
-      void greet(socket, message.token, message.protocol, message.version, message.terminalPort).then(
+      void greet(socket, message.token, message.protocol, message.version, message.terminalPort, message.binaryPreview).then(
         (accepted) => {
           clearTimeout(helloTimer)
           connection = accepted
@@ -151,7 +156,14 @@ const accept = (socket: WebSocket) => {
 }
 
 /** Checks a hello and registers the daemon. Null when it was turned away (the socket is closed). */
-const greet = async (socket: WebSocket, token: string, protocol: number, version: string, terminalPort?: number) => {
+const greet = async (
+  socket: WebSocket,
+  token: string,
+  protocol: number,
+  version: string,
+  terminalPort?: number,
+  binaryPreview?: boolean,
+) => {
   const load = (id: string) => prisma.sandbox.findUnique({ where: { id }, select: { id: true, status: true, tokenVersion: true } })
   const current = await verifyDaemonToken(token, load)
   const sandbox = current ?? (await verifyLegacyDaemonToken(token, load))
@@ -186,6 +198,7 @@ const greet = async (socket: WebSocket, token: string, protocol: number, version
     version,
     protocol,
     terminalPort: terminalPort ?? null,
+    binaryPreview: binaryPreview === true,
     tokenVersion: current ? sandbox.tokenVersion : null,
     connectedAt: new Date(),
     lastSeenAt: Date.now(),
@@ -193,7 +206,15 @@ const greet = async (socket: WebSocket, token: string, protocol: number, version
   }
   connections.set(sandboxId, connection)
   previous?.socket.close(CloseCode.Replaced, 'another daemon connected')
-  send(socket, { type: 'welcome', sandboxId, heartbeatMs: HEARTBEAT_MS, binaryTerminal: true, desktopStart: true, previewLinks: true })
+  send(socket, {
+    type: 'welcome',
+    sandboxId,
+    heartbeatMs: HEARTBEAT_MS,
+    binaryTerminal: true,
+    binaryPreview: connection.binaryPreview,
+    desktopStart: true,
+    previewLinks: true,
+  })
   console.log('[daemon] connected', sandboxId, `v${version}`)
   bus.emit(`connect:${sandboxId}`)
   return connection
@@ -244,6 +265,20 @@ export const notifyDaemon = <N extends DaemonNotification>(sandboxId: string, me
   if (!connection) return false
   send(connection.socket, { type: 'notify', method, params })
   return true
+}
+
+/** Sends a preview/desktop WebSocket message: raw binary frame when the daemon supports it, else base64 JSON. */
+export const sendDaemonWsMessage = (sandboxId: string, id: string, bytes: Uint8Array, binary: boolean) => {
+  const connection = connections.get(sandboxId)
+  if (!connection || connection.socket.readyState !== connection.socket.OPEN) return 'disconnected'
+  if (bytes.byteLength > maxPreviewMessageBytes(connection.binaryPreview)) return 'too_large'
+  if (connection.binaryPreview) {
+    connection.socket.send(encodeWsMessage(id, bytes, binary))
+  } else {
+    const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    send(connection.socket, { type: 'notify', method: 'ws.send', params: { id, data: buf.toString('base64'), binary } })
+  }
+  return 'sent'
 }
 
 /** Resolves once the sandbox's daemon is connected; false if it doesn't connect within `timeoutMs`. */
