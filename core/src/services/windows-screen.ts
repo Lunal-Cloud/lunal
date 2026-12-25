@@ -22,32 +22,49 @@ const SCREEN_ARG = 'lunal-screen-1'
 
 const FOLDER = `SCREEN="$HOME/.lunal/screen"; FFMPEG_READY="$SCREEN/ffmpeg-${FFMPEG_VERSION}.ready"`
 
+/** Of the whole download, which comes in parts, at once: one connection alone can be slow. */
+const FFMPEG_ZIP_BYTES = 119_467_219
+const PARTS = 4
+const PART_BYTES = Math.ceil(FFMPEG_ZIP_BYTES / PARTS)
+const RANGES = Array.from({ length: PARTS }, (_, i) => `${i * PART_BYTES}-${Math.min(FFMPEG_ZIP_BYTES, (i + 1) * PART_BYTES) - 1}`)
+
 /**
- * Gets ffmpeg (113 MB to download), once per sandbox. Unpacked as it arrives,
- * by Windows' own tar. Run through the daemon, once it's connected: what a
- * provider's own command leaves running ends with it.
+ * Gets ffmpeg (114 MB to download), once per sandbox. Run through the daemon,
+ * once it's connected: what a provider's own command leaves running ends with
+ * it. A connection that stalls is made again. How it went is in setup.log,
+ * which startScreen passes on.
  */
 export const SCREEN_SETUP_TIMEOUT_MS = 10 * 60_000
 export const SCREEN_SETUP = String.raw`
 unset MSYS2_ARG_CONV_EXCL MSYS_NO_PATHCONV
 ${FOLDER}
 [ -f "$FFMPEG_READY" ] && exit 0
-mkdir -p "$SCREEN/new"
-# One at a time: another start's, begun within the time one gets, is left to finish.
-BEGUN="$(cat "$SCREEN/setup.begun" 2>/dev/null)"
-[ $(($(date +%s) - BEGUN)) -lt ${SCREEN_SETUP_TIMEOUT_MS / 1000} ] && exit 0
-date +%s > "$SCREEN/setup.begun"
-for TRY in 1 2 3; do
-  curl -fsSL --connect-timeout 15 "https://github.com/GyanD/codexffmpeg/releases/download/${FFMPEG_VERSION}/${FFMPEG_BUILD}.zip" |
-    /c/Windows/System32/tar.exe -xf - -C "$(cygpath -w "$SCREEN/new")" --strip-components 2 "${FFMPEG_BUILD}/bin/ffmpeg.exe"
-  if [ "$(sha256sum "$SCREEN/new/ffmpeg.exe" 2>/dev/null | cut -c1-64)" = ${FFMPEG_SHA256} ]; then
-    mv -f "$SCREEN/new/ffmpeg.exe" "$SCREEN/ffmpeg.exe" && touch "$FFMPEG_READY"
-    exit 0
-  fi
-  sleep $((TRY * 5))
-done
-echo 0 > "$SCREEN/setup.begun"
-exit 1
+mkdir -p "$SCREEN"
+# One at a time: another start's is left to finish while it runs, within the time one gets.
+read -r BEGUN PID 2>/dev/null < "$SCREEN/setup.running"
+[ -n "$PID" ] && [ $(($(date +%s) - BEGUN)) -lt ${SCREEN_SETUP_TIMEOUT_MS / 1000} ] && kill -0 "$PID" 2>/dev/null && exit 0
+echo "$(date +%s) $$" > "$SCREEN/setup.running"
+exec > "$SCREEN/setup.log" 2>&1
+WORK="$SCREEN/setup.$$"; mkdir -p "$WORK"
+trap 'rm -rf "$WORK"' EXIT
+part() {
+  for TRY in 1 2 3 4 5; do
+    curl -fsSL --connect-timeout 10 --speed-limit 20000 --speed-time 10 -r "$2" -o "$WORK/$1.part" "https://github.com/GyanD/codexffmpeg/releases/download/${FFMPEG_VERSION}/${FFMPEG_BUILD}.zip" && return 0
+    sleep "$TRY"
+  done
+  return 1
+}
+right() { [ "$(sha256sum "$WORK/ffmpeg.exe" 2>/dev/null | cut -c1-64)" = ${FFMPEG_SHA256} ]; }
+echo "$(date +%T) downloading"
+JOBS=""; I=0
+for RANGE in ${RANGES.join(' ')}; do part $I $RANGE & JOBS="$JOBS $!"; I=$((I + 1)); done
+for JOB in $JOBS; do wait $JOB || { echo "$(date +%T) download failed"; exit 1; }; done
+cat "$WORK"/[0-9].part > "$WORK/ffmpeg.zip"
+echo "$(date +%T) unpacking"
+/c/Windows/System32/tar.exe -xf "$(cygpath -w "$WORK/ffmpeg.zip")" -C "$(cygpath -w "$WORK")" --strip-components 2 "${FFMPEG_BUILD}/bin/ffmpeg.exe"
+right || unzip -oqj "$WORK/ffmpeg.zip" "${FFMPEG_BUILD}/bin/ffmpeg.exe" -d "$WORK"
+right || { echo "$(date +%T) not the ffmpeg expected"; exit 1; }
+mv -f "$WORK/ffmpeg.exe" "$SCREEN/ffmpeg.exe" && touch "$FFMPEG_READY" && echo "$(date +%T) ready"
 `
 
 /** What it's waiting for while ffmpeg downloads. */
@@ -64,7 +81,7 @@ unset MSYS2_ARG_CONV_EXCL MSYS_NO_PATHCONV
 AUTHORIZATION="$${AUTHORIZATION_VAR}"; unset ${AUTHORIZATION_VAR}
 ${FOLDER}
 grep -qa ${SCREEN_ARG} "${daemon}" || { echo "WAIT the daemon is too old for it"; exit 0; }
-[ -f "$FFMPEG_READY" ] || { echo "${SCREEN_DOWNLOADING}"; exit 0; }
+[ -f "$FFMPEG_READY" ] || { echo "${SCREEN_DOWNLOADING}: $(du -sk "$SCREEN" | cut -f1) KB so far; $(tail -n 4 "$SCREEN/setup.log" 2>/dev/null | tr '\n' ' ')"; exit 0; }
 up() { [ "$(printf 'Authorization: %s\n' "$AUTHORIZATION" | curl -s -o /dev/null -m 3 -w '%{http_code}' -H @- http://127.0.0.1:${DESKTOP_PORT}/)" = 200 ]; }
 SAME=0; cmp -s "${daemon}" "$SCREEN/lunal-screen.exe" && SAME=1
 [ $SAME = 1 ] && up && { echo READY; exit 0; }
