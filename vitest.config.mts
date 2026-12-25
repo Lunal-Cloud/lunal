@@ -29,7 +29,15 @@ export default defineConfig({
           exclude: ['**/node_modules/**', 'test/**/*.test.mjs'],
         },
       },
-      { resolve: { alias }, test: { name: 'web', root: here('./web'), environment: 'node' } },
+      {
+        resolve: {
+          alias: [
+            { find: '@lunal/shared', replacement: shared },
+            { find: /^@\//, replacement: `${here('./web/src')}/` },
+          ],
+        },
+        test: { name: 'web', root: here('./web'), environment: 'node' },
+      },
       // The contributor scripts in scripts/ (pnpm dev:setup, pnpm dev:doctor).
       { test: { name: 'scripts', root: here('./scripts'), environment: 'node' } },
       // The daemon runs on Bun. Its tests run here under Node, so they cover
