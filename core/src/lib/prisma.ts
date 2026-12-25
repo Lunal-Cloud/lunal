@@ -2,34 +2,15 @@ import { PrismaPg } from '@prisma/adapter-pg'
 import { env } from '../config/env.js'
 import { PrismaClient } from '../generated/prisma/client.js'
 
-// The local database from scripts/lib/prisma-dev.mjs uses template1 and only
-// accepts one connection. A high port alone is common for Docker too.
-export const isPrismaDevUrl = (databaseUrl: string, nodeEnv: string): boolean => {
-  if (nodeEnv === 'production') return false
-  try {
-    const parsed = new URL(databaseUrl)
-    if (parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') return false
-    return (
-      parsed.pathname === '/template1' &&
-      parsed.username === 'postgres' &&
-      parsed.port !== '' &&
-      parsed.port !== '5432' &&
-      parsed.port !== '6432'
-    )
-  } catch {
-    return false
-  }
-}
+// `prisma dev` (the local database) takes one connection at a time and closes
+// the others ("Server has closed the connection"): locally, the pool keeps one.
+const local = /@(localhost|127\.0\.0\.1)[:/]/.test(env.DATABASE_URL)
 
-export const prismaPoolConfig = (databaseUrl: string, nodeEnv: string, poolMax?: number) => {
-  const prismaDev = isPrismaDevUrl(databaseUrl, nodeEnv)
-  // `prisma dev` listens on 127.0.0.1 only; "localhost" tries ::1 first and can
-  // self-connect on ephemeral ports, hanging every query.
-  const connectionString = prismaDev ? databaseUrl.replace(/@localhost(?=[:/])/i, '@127.0.0.1') : databaseUrl
-  const max = poolMax ?? (prismaDev ? 1 : undefined)
-  return { connectionString, ...(max !== undefined && { max }) }
-}
+// It listens on 127.0.0.1 only, and its port is one the system also hands out to
+// outgoing connections. "localhost" tries ::1 first, where nothing listens, and a
+// connection given that same port connects to itself: every query then hangs.
+const connectionString = local ? env.DATABASE_URL.replace(/@localhost(?=[:/])/, '@127.0.0.1') : env.DATABASE_URL
 
-const adapter = new PrismaPg(prismaPoolConfig(env.DATABASE_URL, env.NODE_ENV, env.DATABASE_POOL_MAX))
+const adapter = new PrismaPg({ connectionString, ...(local && { max: 1 }) })
 
 export const prisma = new PrismaClient({ adapter })

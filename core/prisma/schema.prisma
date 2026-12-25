@@ -289,7 +289,6 @@ model Task {
   slackBinding SlackTaskBinding?
 
   @@index([userId, archivedAt, updatedAt])
-  @@index([title(ops: raw("gin_trgm_ops"))], map: "Task_title_trgm_idx", type: Gin)
 }
 
 /// What a task's page has open (files, browser pages, terminals, sidebar), so it opens
@@ -368,7 +367,6 @@ model TaskMessage {
 
   @@index([taskId, createdAt])
   @@index([chatId, createdAt])
-  @@index([content(ops: raw("gin_trgm_ops"))], map: "TaskMessage_content_trgm_idx", type: Gin)
 }
 
 /// A file sent with a prompt: pictures go to the agent as pictures, other

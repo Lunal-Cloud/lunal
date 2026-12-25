@@ -15,6 +15,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Filter the sidebar's threads by environment, with a clearer By environment view.
 - Pick the region your Vercel and Modal sandboxes start in.
 - Lunal no longer limits how many sandboxes run at once. Only your provider's limit applies.
+- Cleaning up old snapshots takes fewer requests to R2.
 - Task pages stay quick while an agent types, on web and mobile.
 - Large file transfers no longer drop the sandbox's connection.
 - Previews follow relative redirects to the right page.
@@ -35,7 +36,6 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Settings → Plan is tidier, and the student form is easier to fill in.
 - Long chats on web and mobile redraw less often while an agent types.
 - Signing out, or deleting your account, takes you to the website.
-- Searching old threads and cleaning up snapshots are faster. Self-hosted Postgres can now use more than one connection on localhost.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
 - Previews preserve the original size of cached pages and return exactly the bytes requested for part of a page.
 
