@@ -38,4 +38,11 @@ contextBridge.exposeInMainWorld('lunalDesktop', {
   settleFile: (key: string, content: string, result: 'saved' | 'kept') => ipcRenderer.send(CHANNELS.settleFile, key, content, result),
   /** Gives a saved copy again, to retry it. */
   recheckFile: (key: string) => ipcRenderer.send(CHANNELS.checkFiles, key),
+  /** A new version is downloaded. Also given when that was before the page was there. */
+  onUpdateReady: (listener: (version: string) => void) => {
+    const stop = listen<string>(CHANNELS.update)(listener)
+    void ipcRenderer.invoke(CHANNELS.update).then((version: string | null) => version && listener(version))
+    return stop
+  },
+  restartToUpdate: () => ipcRenderer.send(CHANNELS.restartToUpdate),
 })

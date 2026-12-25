@@ -1,4 +1,7 @@
+import { writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { flipFuses, FuseV1Options, FuseVersion } from '@electron/fuses'
+import { feedOf } from './scripts/releases.mjs'
 
 /** @type {import('electron-builder').Configuration} */
 export default {
@@ -11,6 +14,7 @@ export default {
   electronLanguages: ['en'],
   npmRebuild: false,
   protocols: [{ name: 'Lunal', schemes: ['lunal-desktop'] }],
+  artifactName: 'Lunal-${version}-${arch}.${ext}',
   mac: {
     category: 'public.app-category.developer-tools',
     icon: 'build/icon.png',
@@ -34,4 +38,13 @@ export default {
       [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
     })
   },
+  // Beside each .zip, the file that tells installed apps about it.
+  afterAllArtifactBuild: ({ outDir, artifactPaths }) =>
+    artifactPaths.flatMap((path) => {
+      const [, version, arch] = /^Lunal-(.+)-(arm64|x64)\.zip$/.exec(basename(path)) ?? []
+      if (!arch) return []
+      const feed = join(outDir, `mac-${arch}.json`)
+      writeFileSync(feed, feedOf(version, basename(path)))
+      return [feed]
+    }),
 }

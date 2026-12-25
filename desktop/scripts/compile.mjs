@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { FEED } from './releases.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const run = (command, args) => {
@@ -42,7 +43,7 @@ await Promise.all([
     outfile: 'dist/main.cjs',
     // Clerk's optional native passkeys, which we don't turn on.
     external: ['electron', '@clerk/electron-passkeys'],
-    define: { __INLINE_SCRIPT_HASHES__: JSON.stringify(hashes) },
+    define: { __INLINE_SCRIPT_HASHES__: JSON.stringify(hashes), __UPDATE_FEED__: JSON.stringify(FEED) },
   }),
   build({ ...shared, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.cjs' }),
 ])

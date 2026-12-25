@@ -8,6 +8,7 @@ import { checkCopies, checkCopy, copies, openCopies, settleCopy, startCopies } f
 import { setMenu } from './menu.ts'
 import { allowPreviewCookies } from './previews.ts'
 import { sessionToken } from './session-token.ts'
+import { readyUpdate, restartToUpdate, startUpdates } from './updates.ts'
 import { appWindow, isAppWindow, sendToPage, setAppearance, showWindow, state } from './window.ts'
 
 // Sign-in happens in the user's browser and comes back as a link (Clerk's own bridge).
@@ -45,6 +46,8 @@ on(CHANNELS.checkFiles, (key) => void (key === undefined ? checkCopies() : check
 answer(CHANNELS.editors, listEditors)
 answer(CHANNELS.browseForEditor, () => browseForEditor(appWindow()!))
 answer(CHANNELS.openFiles, openCopies)
+answer(CHANNELS.update, readyUpdate)
+on(CHANNELS.restartToUpdate, restartToUpdate)
 
 /** What pages may ask for. The desktop view syncs its clipboard and takes the keyboard; the rest is refused. */
 const PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'keyboardLock'])
@@ -60,6 +63,7 @@ void app.whenReady().then(() => {
     () => showWindow(),
   )
   showWindow(pending ?? undefined)
+  startUpdates()
   app.on('activate', () => showWindow())
 })
 

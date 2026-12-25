@@ -1,4 +1,5 @@
 import { app, Menu, shell } from 'electron'
+import { askForUpdate } from './updates.ts'
 import { showWindow, zoomBy } from './window.ts'
 
 /** The menu bar. The app's own shortcuts are the web app's; these are the ones a Mac app is expected to have. */
@@ -9,6 +10,7 @@ export const setMenu = () =>
         label: app.name,
         submenu: [
           { role: 'about' },
+          ...(app.isPackaged ? [{ label: 'Check for Updates…', click: () => void askForUpdate() }] : []),
           { type: 'separator' },
           { label: 'Settings…', accelerator: 'Cmd+,', click: () => showWindow('/settings') },
           { type: 'separator' },

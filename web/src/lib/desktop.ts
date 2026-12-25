@@ -39,6 +39,9 @@ export interface Desktop {
   settleFile: (key: string, content: string, result: 'saved' | 'kept') => void
   /** Gives the copy again if it still isn't settled. */
   recheckFile: (key: string) => void
+  /** A new version is downloaded, and starts with the next launch. Also given, on subscribing, when it already was. */
+  onUpdateReady: (listener: (version: string) => void) => () => void
+  restartToUpdate: () => void
 }
 
 /** Null in a browser. */

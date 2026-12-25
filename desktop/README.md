@@ -36,4 +36,18 @@ The window holds the session, so only the app itself loads in it: other addresse
 
 ## Releasing
 
-Distribution needs a Developer ID certificate and notarization, which electron-builder picks up from [its environment variables](https://www.electron.build/code-signing). There's no automatic update yet.
+Distribution needs a Developer ID certificate and notarization, which electron-builder picks up from [its environment variables](https://www.electron.build/code-signing).
+
+1. Raise `version` in `package.json`.
+2. `pnpm --filter desktop dist`
+3. Publish the downloads, then point installed apps at them:
+
+```sh
+cd desktop/release && V=0.1.1
+gh release create desktop-v$V --title "Mac v$V" --latest=false Lunal-$V-*.dmg Lunal-$V-*.zip
+gh release upload desktop-updates mac-arm64.json mac-x64.json --clobber
+```
+
+(The first time: `gh release create desktop-updates --title "Mac updates" --latest=false --notes "What installed Mac apps read to find a new version."`)
+
+Installed apps look for a new version every four hours, download it, and offer to restart (`src/updates.ts`). macOS only installs one signed by the same developer as the app that's running. Apps never go back to an older version: to undo a bad one, release the old code with a higher number.

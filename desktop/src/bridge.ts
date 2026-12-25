@@ -11,6 +11,8 @@ export const CHANNELS = {
   fileSaved: 'lunal:file-saved',
   settleFile: 'lunal:settle-file',
   checkFiles: 'lunal:check-files',
+  update: 'lunal:update',
+  restartToUpdate: 'lunal:restart-to-update',
 } as const
 
 export interface Appearance {
