@@ -56,7 +56,7 @@ export interface TaskMessage {
   output: string | null
   /** What the agent did, from before runs. */
   steps: AgentStep[] | null
-  /** The agent's run: saved a few times a second while it runs, live through useLiveRun. */
+  /** The agent's run: saved a few times a second while it runs, streamed live to the active reply. */
   run: RunState | null
   error: string | null
   durationMs: number | null

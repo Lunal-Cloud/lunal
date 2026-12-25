@@ -1,5 +1,6 @@
 import {
   CloseCode,
+  decodeDaemonFrame,
   FINAL_CLOSE_CODES,
   HEARTBEAT_MS,
   HELLO_TIMEOUT_MS,
@@ -82,6 +83,7 @@ export class Connection {
       log.error('could not open the connection', { error: String(error) })
       return this.retry()
     }
+    socket.binaryType = 'arraybuffer'
     this.socket = socket
     const current = () => this.socket === socket && this.state !== 'stopped'
 
@@ -100,12 +102,26 @@ export class Connection {
         protocol: PROTOCOL_VERSION,
         version: VERSION,
         ...(this.config.terminalPort && { terminalPort: this.config.terminalPort }),
+        binaryPreview: true,
       })
     })
 
     socket.addEventListener('message', (event) => {
       if (!current()) return
-      if (typeof event.data !== 'string' || event.data.length > MAX_MESSAGE_BYTES) return
+      if (typeof event.data !== 'string') {
+        if (this.state !== 'ready') return
+        const bytes =
+          event.data instanceof ArrayBuffer
+            ? new Uint8Array(event.data)
+            : ArrayBuffer.isView(event.data)
+              ? new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength)
+              : null
+        if (!bytes || bytes.length > MAX_MESSAGE_BYTES) return
+        const frame = decodeDaemonFrame(bytes)
+        if (frame?.kind === 'ws.message') this.rpc.notifyWsBinary(frame.id, frame.data, frame.binary)
+        return
+      }
+      if (event.data.length > MAX_MESSAGE_BYTES) return
       const message = parseCoreMessage(event.data)
       if (!message) return log.warn('dropped a malformed message')
 
@@ -150,18 +166,20 @@ export class Connection {
 
   private onWelcome(
     socket: WebSocket,
-    { sandboxId, heartbeatMs, binaryTerminal = false, binarySockets = false, desktopStart = false, previewLinks = false }: WelcomeMessage,
+    { sandboxId, heartbeatMs, binaryTerminal = false, binaryPreview = false, desktopStart = false, previewLinks = false }: WelcomeMessage,
   ) {
     this.state = 'ready'
     this.sandboxId = sandboxId
     this.lastPongAt = Date.now()
-    log.info('connected', { sandboxId, binaryTerminal })
-    this.rpc.binarySockets = binarySockets
+    log.info('connected', { sandboxId, binaryTerminal, binaryPreview })
     this.rpc.desktopStart = desktopStart
     this.rpc.previewLinks = previewLinks
+    const sendBin = (frame: Uint8Array<ArrayBuffer>) => this.socket === socket && this.sendBinary(frame)
     this.rpc.attach(
       (event, data) => this.socket === socket && this.send({ type: 'event', event, data }),
-      binaryTerminal ? (frame) => this.socket === socket && this.sendBinary(frame) : null,
+      binaryTerminal ? sendBin : null,
+      binaryPreview ? sendBin : null,
+      () => (this.socket === socket ? socket.bufferedAmount : 0),
     )
 
     // Only a link that stays up resets the backoff, so a flapping one keeps slowing down.

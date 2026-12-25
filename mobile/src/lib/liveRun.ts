@@ -54,10 +54,11 @@ class ChatStream {
   /** Connected or connecting (until close). */
   private openNow = false
   /** Told when the run ends, with how it ended (null if it had already ended before this connected). */
-  onEnd: ((finished: LiveRun | null) => void) | null = null
+  private onEnd: ((finished: LiveRun | null) => void) | null = null
 
   constructor(
     private readonly url: string,
+    private readonly messageId: string,
     private readonly forget: () => void,
   ) {}
 
@@ -69,7 +70,12 @@ class ChatStream {
   get = () => this.value
 
   /** Someone wants the stream: opens it if it isn't. */
-  open() {
+  open(onEnd: (finished: LiveRun | null) => void) {
+    this.onEnd = onEnd
+    // The endpoint streams one reply at a time. Only linger while it's still the current reply.
+    for (const other of streams.values()) {
+      if (other !== this && other.url === this.url && !other.users) other.drop()
+    }
     this.users++
     if (this.lingerTimer) clearTimeout(this.lingerTimer)
     this.lingerTimer = null
@@ -209,7 +215,8 @@ class ChatStream {
     if (event === 'run') {
       this.retries = 0
       this.queue = []
-      this.set(JSON.parse(data) as LiveRun)
+      const live = JSON.parse(data) as LiveRun
+      this.set(live.messageId === this.messageId ? live : null)
     } else if (event === 'event') {
       this.queue.push(JSON.parse(data) as AgentEvent)
       // In the background: nothing to draw, so they wait (onAppState or the end folds them).
@@ -227,10 +234,11 @@ class ChatStream {
 
 const streams = new Map<string, ChatStream>()
 
-const streamFor = (taskId: string, chatId: string) => {
-  const key = `${taskId}/${chatId}`
+// A chat can start its next reply before the previous connection closes.
+const streamFor = (taskId: string, chatId: string, messageId: string) => {
+  const key = [taskId, chatId, messageId].join('/')
   let stream = streams.get(key)
-  if (!stream) streams.set(key, (stream = new ChatStream(`/tasks/${taskId}/chats/${chatId}/live`, () => streams.delete(key))))
+  if (!stream) streams.set(key, (stream = new ChatStream(`/tasks/${taskId}/chats/${chatId}/live`, messageId, () => streams.delete(key))))
   return stream
 }
 
@@ -238,21 +246,20 @@ const NONE = () => () => {}
 const NOTHING = () => null
 
 /**
- * The chat's run while `active` (the chat is running), live. `onEnd` is told
+ * The selected reply's run while the chat is active. `onEnd` is told
  * when it finishes (even after the chat was left), with the finished run, to
  * show it complete and fetch the saved result.
  */
 export const useLiveRun = (
   taskId: string,
   chatId: string | undefined,
-  active: boolean,
+  messageId: string | undefined,
   onEnd: (finished: LiveRun | null) => void,
 ): LiveRun | null => {
-  const stream = chatId && active ? streamFor(taskId, chatId) : null
+  const stream = chatId && messageId ? streamFor(taskId, chatId, messageId) : null
   useEffect(() => {
     if (!stream) return
-    stream.onEnd = onEnd
-    return stream.open()
+    return stream.open(onEnd)
   }, [stream, onEnd])
   return useSyncExternalStore(stream?.subscribe ?? NONE, stream?.get ?? NOTHING, NOTHING)
 }
@@ -262,8 +269,13 @@ export const useLiveRun = (
  * again when the part changes, not on every word. `pick` gives something that
  * stays the same while the part does. The run itself is kept open by useLiveRun.
  */
-export const useLivePart = <T>(taskId: string, chatId: string | undefined, active: boolean, pick: (live: LiveRun | null) => T): T => {
-  const stream = chatId && active ? streamFor(taskId, chatId) : null
+export const useLivePart = <T>(
+  taskId: string,
+  chatId: string | undefined,
+  messageId: string | undefined,
+  pick: (live: LiveRun | null) => T,
+): T => {
+  const stream = chatId && messageId ? streamFor(taskId, chatId, messageId) : null
   return useSyncExternalStore(
     stream?.subscribe ?? NONE,
     () => pick(stream?.value ?? null),

@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { DAEMON_PATH, DAEMON_SOCKET_PATH, encodeSocketData, PROTOCOL_VERSION } from '@lunal/shared'
+import { DAEMON_PATH, DAEMON_SOCKET_PATH, decodeDaemonFrame, encodeWsMessage, PROTOCOL_VERSION } from '@lunal/shared'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { WebSocket } from 'ws'
 
@@ -41,9 +41,12 @@ beforeAll(async () => {
   base = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`
   daemon = new WebSocket(base + DAEMON_PATH)
   daemon.on('open', () =>
-    daemon.send(JSON.stringify({ type: 'hello', token: daemonToken(box, 1), protocol: PROTOCOL_VERSION, version: 'test' })),
+    daemon.send(
+      JSON.stringify({ type: 'hello', token: daemonToken(box, 1), protocol: PROTOCOL_VERSION, version: 'test', binaryPreview: true }),
+    ),
   )
-  daemon.on('message', (raw: Buffer) => {
+  daemon.on('message', (raw: Buffer, binary) => {
+    if (binary) return
     const message = JSON.parse(raw.toString()) as { type: string; id: string; method: string; params: { id: string; link?: string } }
     if (message.type === 'welcome') welcome = message as never
     if (message.type !== 'request' || message.method !== 'ws.open') return
@@ -78,14 +81,14 @@ const picture = Buffer.from([0, 255, 1, 128])
 
 test('messages reach the browser as the server sent them, in binary frames', async () => {
   opened = (id) => {
-    daemon.send(encodeSocketData(id, picture, true))
-    daemon.send(encodeSocketData(id, Buffer.from('héllo'), false))
+    daemon.send(encodeWsMessage(id, picture, true))
+    daemon.send(encodeWsMessage(id, Buffer.from('héllo'), false))
   }
   expect(await received(2)).toEqual([
     { data: picture, binary: true },
     { data: Buffer.from('héllo'), binary: false },
   ])
-  expect(welcome).toMatchObject({ binarySockets: true })
+  expect(welcome).toMatchObject({ binaryPreview: true })
 })
 
 test('and in base64 from a daemon that predates them', async () => {
@@ -105,7 +108,7 @@ test('using the desktop keeps its sandbox up; a viewer left open doesn’t', asy
   const clock = vi.spyOn(Date, 'now')
   const later = (ms: number) => clock.mockReturnValue(performance.timeOrigin + performance.now() + ms)
   const got = vi.fn()
-  daemon.on('message', (raw: Buffer) => raw.includes('"ws.send"') && got())
+  daemon.on('message', (raw: Buffer, binary) => binary && decodeDaemonFrame(raw)?.kind === 'ws.message' && got())
   opened = () => {}
   const browser = new WebSocket(`${base}${desktopLinkPrefix('u', box)}/websockify`, {
     headers: { host: new URL(previewOrigin(box, DESKTOP_PORT)).host },

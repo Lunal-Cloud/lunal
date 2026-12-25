@@ -1,7 +1,7 @@
 import Editor from '@monaco-editor/react'
 import CodeSkeleton from '@/components/tasks/CodeSkeleton'
 import { useTheme } from 'next-themes'
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { Reveal } from '@/hooks/useEditorTabs'
 import { addCommands, letGo, publishStatus, revealIn, useViewOptions } from '@/lib/editorCommands'
 import { setActiveEditor } from '@/lib/editorState'
@@ -58,6 +58,8 @@ export default function CodeEditor({
     if (reveal && editorRef.current) revealIn(editorRef.current, reveal)
   }, [reveal])
 
+  const options = useMemo(() => ({ ...EDITOR_OPTIONS, ...view, readOnly }), [view, readOnly])
+
   return (
     <Editor
       // A path per file gives each its own model (undo history, language).
@@ -78,7 +80,7 @@ export default function CodeEditor({
         }
       }}
       loading={<CodeSkeleton />}
-      options={{ ...EDITOR_OPTIONS, ...view, readOnly }}
+      options={options}
     />
   )
 }
