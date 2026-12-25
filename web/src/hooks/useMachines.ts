@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import api from '@/lib/api'
 import { apiErrorCode } from '@/lib/apiError'
 
@@ -16,20 +17,21 @@ export interface PairingStatus {
 }
 
 /**
- * A new pairing code: one each time the form opens, and on `refetch`. For a new
+ * A new pairing code: one each time the form opens, and on `renew`. For a new
  * machine, or with a credential to pair that machine again.
  */
-export const usePairing = (credentialId: string | undefined) =>
-  useQuery({
-    queryKey: ['machine-pairing', credentialId ?? 'new'],
-    queryFn: async () => (await api.post('/machines/pairings', { credentialId })).data.data as Pairing,
-    // Every request makes a code and cancels the last one: only when asked.
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
+export const usePairing = (credentialId: string | undefined) => {
+  const { data, error, isPending, mutate } = useMutation({
+    mutationFn: async (id: string | undefined) => (await api.post('/machines/pairings', { credentialId: id })).data.data as Pairing,
   })
+  useEffect(() => {
+    // Each request cancels the last one's code, so only one goes out: React's strict mode mounts twice
+    // in a row, and the first is called off before its turn comes.
+    const timer = setTimeout(() => mutate(credentialId))
+    return () => clearTimeout(timer)
+  }, [credentialId, mutate])
+  return { data, error, isPending, renew: () => mutate(credentialId) }
+}
 
 /** Whether the code was used. The server holds each request until it is, or about 25 seconds. */
 export const usePairingStatus = (pairingId: string | undefined) =>

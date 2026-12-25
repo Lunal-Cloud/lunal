@@ -108,7 +108,7 @@ export default function PairMachine({ credential, onDone }: { credential?: Crede
           <p role="alert" className={cx('flex-1 text-[13px] leading-5', expired ? 'text-fg-muted' : 'text-danger')}>
             {expired ? 'This code has expired.' : apiErrorMessage(problem, 'Couldn’t reach Lunal.')}
           </p>
-          <Button size="sm" loading={pairing.isFetching} onClick={() => void pairing.refetch()}>
+          <Button size="sm" loading={pairing.isPending} onClick={pairing.renew}>
             New code
           </Button>
         </div>

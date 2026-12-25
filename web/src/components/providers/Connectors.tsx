@@ -338,9 +338,9 @@ function RemoveMachineNote({ online }: { online: boolean }) {
   if (online) return <>Its containers are deleted, with any work in them that wasn’t pushed.</>
   return (
     <>
-      It’s offline, so its containers stay on it, and its tasks can’t use them any more. To delete them, run{' '}
-      <code className="font-mono text-[12px] text-foreground">npx lunal-cli@latest worker remove</code> on it. To keep its tasks, use Pair
-      again instead.
+      It’s offline, so its containers stay on it, and its tasks can’t use them any more. They’re stopped when its worker is back. To delete
+      them, run <code className="font-mono text-[12px] text-foreground">npx lunal-cli@latest worker remove</code> on it. To keep its tasks,
+      use Pair again instead.
     </>
   )
 }
