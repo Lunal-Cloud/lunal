@@ -6,6 +6,10 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
 
+## Unreleased
+
+- Idle sandboxes keep edits made while they are being saved, running tasks aren't paused mid-sweep, and stopping an idle desktop no longer wakes its sandbox.
+
 ## web 0.1.0-beta.36 - 2026-12-26
 
 - The students page at lunal.cloud/students is easier to follow: who can get the free year, what you need, two ways to verify, and how to renew.
