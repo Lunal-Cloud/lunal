@@ -757,7 +757,7 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
                           This task's sandbox was cleaned up after going unused. Your work is saved, and your next message restores it.
                         </p>
                       )}
-                      {(requestLink && !dismissedRequestLink || (chat && lastReply?.status === 'RUNNING')) && (
+                      {((requestLink && !dismissedRequestLink) || (chat && lastReply?.status === 'RUNNING')) && (
                         <LiveRequestCard
                           stream={stream}
                           fallbackRun={lastReply?.status === 'RUNNING' ? lastReply.run : null}
@@ -771,7 +771,7 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
                               toast.error("Couldn't answer the agent", { description: apiErrorMessage(error) })
                               throw error
                             })
-                          }
+                          }}
                         />
                       )}
                       <Composer
@@ -1264,7 +1264,9 @@ function LiveRequestCard({
     return (
       <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 text-sm">
         <span role="status">{loading ? 'Looking for the linked request…' : 'The linked request is no longer pending.'}</span>
-        <Button size="sm" variant="ghost" onClick={onDismiss}>Back to chat</Button>
+        <Button size="sm" variant="ghost" onClick={onDismiss}>
+          Back to chat
+        </Button>
       </div>
     )
   }

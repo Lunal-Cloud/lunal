@@ -124,10 +124,12 @@ export const authorizeSlackAction = async (input: AuthorizeSlackActionInput): Pr
 
   const capabilities = slackCapabilitiesFromScopes(normalizeSlackScopes(installation.grantedScopes))
   let channelPolicyVersion: number | null = null
+  let canPostSummary = false
   let canSteer = false
 
   if (input.isDm) {
     canSteer = true
+    canPostSummary = installation.defaultOutputMode === 'SUMMARY'
     if (expected?.channelPolicyVersion !== undefined && expected.channelPolicyVersion !== null) {
       return deny('stale_version', 'Channel authorization cannot be reused for a direct message.')
     }
@@ -171,6 +173,7 @@ export const authorizeSlackAction = async (input: AuthorizeSlackActionInput): Pr
     }
     channelPolicyVersion = rule.policyVersion
     canSteer = rule.allowSteering
+    canPostSummary = rule.outputMode === 'SUMMARY'
 
     const effectiveContext = rule.threadContextEnabled ?? installation.threadContextEnabled
     if (input.requireContext) {
@@ -215,6 +218,7 @@ export const authorizeSlackAction = async (input: AuthorizeSlackActionInput): Pr
     lunalUserId: link.user.id,
     capabilities,
     canSteer,
+    canPostSummary,
     versions: {
       installationId: installation.id,
       installationVersion: installation.version,

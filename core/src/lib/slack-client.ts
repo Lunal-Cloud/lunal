@@ -186,7 +186,7 @@ export const slackApiRequest = async <T>(
     const codeStr = extractSlackErrorCode(payload) ?? `http_${response.status}`
     throw new SlackError(
       codeStr,
-      response.status === 429 ? 429 : response.ok ? 400 : response.status,
+      response.status === 429 || codeStr === 'ratelimited' ? 429 : response.ok ? (payload?.error ? 400 : 502) : response.status,
       `Slack API ${method} failed (${codeStr}).`,
       parseRetryAfter(response.headers.get('retry-after')),
     )

@@ -10,6 +10,7 @@ import { prisma } from './lib/prisma.js'
 import { closeDaemonConnections, handleDaemonUpgrade } from './services/daemon-gateway.js'
 import { serveAgentDesktops } from './services/desktop-service.js'
 import { loadLegacyTokenCutoff } from './services/sandbox-tokens.js'
+import { startSlackWorker } from './services/slack-worker.js'
 import { startSandboxSweeper } from './services/sandbox-cleanup.js'
 import { recoverInterruptedRuns } from './services/task-service.js'
 import { createTerminalServer } from './services/terminal-service.js'
@@ -20,6 +21,7 @@ import { handlePreviewUpgrade, serveDesktopActivity, usePreviewDevtools } from '
 await loadLegacyTokenCutoff()
 await recoverInterruptedRuns()
 startSandboxSweeper()
+const stopSlackWorker = startSlackWorker()
 serveAgentDesktops()
 serveDesktopActivity()
 servePreviewLinks()
@@ -42,6 +44,7 @@ server.on('upgrade', (req, socket, head) => {
 const shutdown = (signal: string) => {
   console.log(`${signal} received, shutting down`)
   // Daemons reconnect to whichever instance comes up next.
+  stopSlackWorker()
   closeDaemonConnections()
   // Open terminals would otherwise keep the server from closing.
   for (const client of [...terminals.wss.clients, ...devtools.wss.clients]) client.close(1001, 'shutting down')

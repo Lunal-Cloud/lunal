@@ -27,6 +27,7 @@ export const checkSlackClarifications = async ({
   const sandbox = await prisma.sandbox.create({
     data: { userId: owner.user.id, credentialId: owner.sandbox.id, provider: owner.sandbox.provider, status: 'RUNNING' },
   })
+  await prisma.task.update({ where: { id: binding.taskId }, data: { sandboxId: sandbox.id } })
   const runMessage = await prisma.taskMessage.create({
     data: { taskId: binding.taskId, chatId: binding.chatId, role: 'AGENT', status: 'RUNNING' },
   })
@@ -155,12 +156,13 @@ export const checkSlackClarifications = async ({
     assert.equal(otherView.view.submit, undefined)
     const textView = await openAnswer(first.action)
     assert.match(JSON.stringify(textView.view), /Fixture question/)
+    const staleView = await openAnswer(first.action)
     const textStart = await submitAnswer(textView, { value: 'Slack answer' })
-    assert.deepEqual(await text, { kind: 'text', text: 'Slack answer' })
     assert.match(JSON.stringify(await modalResult(textStart, textView.view_id)), /Answer sent/)
+    assert.deepEqual(await text, { kind: 'text', text: 'Slack answer' })
     await until(() => !activeAgentRequests(binding.chatId)?.waiting.some(({ id }) => id === 'text-one'))
-    const staleStart = await submitAnswer(textView, { value: 'Old answer' })
-    assert.match(JSON.stringify(await modalResult(staleStart, textView.view_id)), /no longer available/)
+    const staleStart = await submitAnswer(staleView, { value: 'Old answer' })
+    assert.match(JSON.stringify(await modalResult(staleStart, staleView.view_id)), /no longer available/)
 
     const choice = driver.ask({
       kind: 'choice',
@@ -218,8 +220,8 @@ export const checkSlackClarifications = async ({
     assert.ok(activeAgentRequests(binding.chatId)?.waiting.some(({ id }) => id === 'multiple'))
     const reopenedMulti = await openAnswer(multi.action)
     const multiStart = await submitAnswer(reopenedMulti, { selected_options: [{ value: '1' }, { value: '0' }] })
+    assert.match(JSON.stringify(await modalResult(multiStart, reopenedMulti.view_id)), /Answer sent/)
     assert.deepEqual(await multiple, { kind: 'choice', chosen: ['second', 'first'] })
-    await modalResult(multiStart, reopenedMulti.view_id)
 
     const permission = driver.ask({ kind: 'permission', id: 'permission', action: 'shell', summary: 'Private command details' })
     const approval = await waitNotice('permission')
@@ -247,7 +249,7 @@ export const checkSlackClarifications = async ({
       where: { id: binding.id },
       data: { mutedAt: null, controlVersion: { increment: 1 } },
     })
-    await syncSlackThreadCard(binding.taskId, { chatId: binding.chatId, showMutedOrDisconnected: true })
+    await syncSlackThreadCard(binding.taskId, { chatId: binding.chatId })
     const unmuted = await waitNotice('muted-question')
     await syncSlackThreadCard(binding.taskId, { chatId: binding.chatId })
     assert.equal(

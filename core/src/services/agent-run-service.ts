@@ -167,15 +167,16 @@ const apply = (run: LiveRun, event: AgentEvent) => {
   if (event.type === 'models') void saveModels(run, event.models)
   if (event.type === 'commands') void saveCommands(run, event.commands)
   if (event.type === 'run.end') return finish(run)
-  if (event.type === 'request.open' || event.type === 'request.close') refreshSlackInput(run, event.type === 'request.open')
+  if (event.type === 'request.open' || event.type === 'request.close') refreshSlackInput(run)
   scheduleSave(run)
 }
 
-const refreshSlackInput = (run: LiveRun, create: boolean) => {
+const refreshSlackInput = (run: LiveRun) => {
   if (!slackEnabled) return
-  // The card reads the live run. Load its service after initialization.
-  void import('./slack-thread-card.js')
-    .then(({ syncSlackThreadCard }) => syncSlackThreadCard(run.taskId, { chatId: run.chatId, create }))
+  // Persist pending input before another core can claim the Slack projection.
+  void save(run)
+    .then(() => import('./slack-thread-card.js'))
+    .then(({ syncSlackThreadCard }) => syncSlackThreadCard(run.taskId, { chatId: run.chatId }))
     .catch((error: unknown) => logSlackTaskFailure('waiting for input', run.taskId, error))
 }
 
@@ -748,7 +749,7 @@ export const resumeAgentRun = async (input: {
   run.started = true
   if (!(await waitForDaemon(input.sandboxId, 60_000))) await ensureDaemon(input.userId, input.sandboxId).catch(() => {})
   await catchUp(run)
-  if (!run.ended && run.state.waiting.length) refreshSlackInput(run, true)
+  if (!run.ended && run.state.waiting.length) refreshSlackInput(run)
 }
 
 /** Stops the chat's run. False when there's none. */

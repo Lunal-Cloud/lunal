@@ -1,9 +1,11 @@
-import type { RequestReply, UserRequest } from '@lunal/shared'
+import type { RequestReply, RunState, UserRequest } from '@lunal/shared'
 import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { slackApiRequest } from '../lib/slack-client.js'
 import { redactSlackPrivateValues, type parseSlackTaskInteraction, type SlackTaskInput } from '../lib/slack-task-input.js'
 import { logSlackTaskFailure } from '../lib/slack-task-log.js'
+import { SlackDaemonNotLocal } from './slack-delivery.js'
+import { daemonStatus } from './daemon-gateway.js'
 import { activeAgentRequests } from './agent-run-service.js'
 import {
   canAnswerInSlack,
@@ -37,7 +39,7 @@ const loadPending = async (noticeId: string, scope: Scope) => {
   if (!installation) return null
   const notice = await prisma.slackInputNotice.findUnique({
     where: { id: noticeId },
-    include: { binding: { include: { task: { select: { archivedAt: true } } } } },
+    include: { binding: { include: { task: { select: { archivedAt: true, sandboxId: true } } } } },
   })
   if (!notice || notice.slackUserId !== scope.userId || notice.binding.installationId !== installation.installation.id) return null
   const { binding } = notice
@@ -52,7 +54,16 @@ const loadPending = async (noticeId: string, scope: Scope) => {
   )
     return null
   const live = activeAgentRequests(binding.chatId)
-  const request = live?.runId === notice.runId && live.waiting.find(({ id }) => id === notice.requestId)
+  const persisted = !live
+    ? await prisma.taskMessage.findFirst({
+        where: { chatId: binding.chatId, status: 'RUNNING', role: 'AGENT' },
+        select: { run: true },
+        orderBy: { createdAt: 'desc' },
+      })
+    : null
+  const run = persisted?.run as RunState | null | undefined
+  const snapshot = live ?? (run?.status === 'running' ? { runId: run.id, waiting: run.waiting } : null)
+  const request = snapshot?.runId === notice.runId && snapshot.waiting.find(({ id }) => id === notice.requestId)
   if (
     !request ||
     request.kind === 'permission' ||
@@ -150,6 +161,8 @@ export const submitSlackClarification = async (view: AnswerView, scope: Scope) =
     let outcome = modal(stale)
     const target = await findPending(view.private_metadata, scope)
     if (target) {
+      const sandboxId = target.binding.task.sandboxId
+      if (!sandboxId || !daemonStatus(sandboxId).connected || !activeAgentRequests(target.binding.chatId)) throw new SlackDaemonNotLocal()
       const url = slackInputLink(target.binding, target.notice.runId, target.notice.requestId)
       const reply = replyFor(target.request, view.state.values.answer?.value)
       if (reply) {

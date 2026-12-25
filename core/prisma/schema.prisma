@@ -792,6 +792,7 @@ model SlackTaskBinding {
   mutedAt          DateTime?
   controlVersion   Int               @default(0)
   cardTs           String?
+  /// Non-null while an initial Slack post needs an acknowledgement or reconciliation.
   cardLeaseUntil   DateTime?
   cardFingerprint  String?
   sourceUrl        String?
@@ -803,6 +804,8 @@ model SlackTaskBinding {
   chat             TaskChat          @relation(fields: [chatId, taskId], references: [id, taskId], onDelete: Cascade)
   createdAt        DateTime          @default(now())
   inputNotices     SlackInputNotice[]
+
+  pullRequests SlackPullRequest[]
 
   @@unique([installationId, channelId, threadTs])
   @@unique([installationId, channelId, activeThreadTs])
@@ -825,4 +828,42 @@ model SlackInputNotice {
   createdAt          DateTime         @default(now())
 
   @@unique([bindingId, runId, requestId, linkId, linkVersion], map: "SlackInputNotice_request_link_key")
+}
+
+/// Durable Slack operations. Finished inbound jobs retain only their deduplication receipt.
+model SlackDelivery {
+  key         String    @id
+  kind        String
+  scope       String
+  body        String?
+  revision    Int       @default(0)
+  attempts    Int       @default(0)
+  availableAt DateTime @default(now())
+  createdAt   DateTime  @default(now())
+  leaseUntil  DateTime?
+  leaseId     String?
+  finishedAt  DateTime?
+  result      String?
+
+  @@index([finishedAt, availableAt])
+  @@index([scope, finishedAt, createdAt])
+}
+
+/// A verified GitHub PR associated with one Slack thread, with a single Slack card.
+model SlackPullRequest {
+  id              String           @id @default(cuid())
+  bindingId       String
+  binding         SlackTaskBinding @relation(fields: [bindingId], references: [id], onDelete: Cascade)
+  repository      String
+  number          Int
+  headRepository  String
+  headBranch      String
+  cardTs          String?
+  postStartedAt   DateTime?
+  lastCheckedAt   DateTime?
+  cardFingerprint String?
+  terminal        Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+
+  @@unique([bindingId, repository, number])
 }

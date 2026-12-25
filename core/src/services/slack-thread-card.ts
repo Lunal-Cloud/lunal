@@ -3,7 +3,11 @@ import { env, slackEnabled } from '../config/env.js'
 import type { SlackTaskBinding } from '../generated/prisma/client.js'
 import { prisma } from '../lib/prisma.js'
 import { slackApiRequest, SlackError } from '../lib/slack-client.js'
-import type { SlackTaskInput, SlackThreadAction } from '../lib/slack-task-input.js'
+import { hashSlackChallengeToken } from '../lib/slack.js'
+import { redactSlackPrivateValues, type SlackTaskInput, type SlackThreadAction } from '../lib/slack-task-input.js'
+import { redactSecrets } from '../lib/redact-logs.js'
+import { reconcileSlackCard, slackCardMetadata } from './slack-post-recovery.js'
+import { enqueueSlackDelivery, SlackPostUncertain } from './slack-delivery.js'
 import { logSlackTaskFailure } from '../lib/slack-task-log.js'
 import { authorizeSlackAction } from './slack-auth-service.js'
 import { authorizeSlackTaskInput, withSlackTaskToken } from './slack-task-routing.js'
@@ -11,8 +15,7 @@ import { authorizeSlackTaskInput, withSlackTaskToken } from './slack-task-routin
 import { activeAgentRequests } from './agent-run-service.js'
 import { sendSlackWaitingNotices, slackRequestFingerprint } from './slack-input-notices.js'
 
-type SyncOptions = { chatId?: string; create?: boolean; showMutedOrDisconnected?: boolean }
-const deliveries = new Map<string, Promise<void>>()
+type SyncOptions = { chatId?: string }
 const plain = (text: string) => ({ type: 'plain_text', text })
 
 export const bindingSlackInput = (
@@ -63,15 +66,14 @@ const button = (binding: SlackTaskBinding, action_id: SlackThreadAction, label: 
   }),
 })
 
-const sync = async (taskId: string, options: SyncOptions) => {
+export const deliverSlackThreadCard = async (taskId: string, options: SyncOptions) => {
   const binding = await prisma.slackTaskBinding.findUnique({
     where: { taskId },
     include: { installation: { select: { slackTeamId: true, appId: true } } },
   })
   if (!binding || (options.chatId && binding.chatId !== options.chatId)) return
   const active = binding.activeThreadTs !== null
-  if ((!active || binding.mutedAt) && !options.showMutedOrDisconnected) return
-  if (!binding.cardTs && (!options.create || !active)) return
+  if (!binding.cardTs && !active) return
 
   const link = await prisma.slackIdentityLink.findUnique({
     where: { installationId_userId: { installationId: binding.installationId, userId: binding.ownerId } },
@@ -93,25 +95,28 @@ const sync = async (taskId: string, options: SyncOptions) => {
         where: { role: 'AGENT' },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 1,
-        select: { id: true, status: true, run: true, content: true },
+        select: { id: true, status: true, run: true, content: true, phase: true },
       },
     },
   })
   if (!chat) return
   const reply = chat.messages[0]
   const canStop = active && chat.status === 'RUNNING' && reply?.status === 'RUNNING'
-  const run = reply?.run as Pick<RunState, 'status'> | undefined
-  const live = activeAgentRequests(binding.chatId)
+  const run = reply?.run as RunState | null | undefined
+  const currentRequests = () =>
+    activeAgentRequests(binding.chatId) ??
+    (run?.status === 'running' && reply ? { runId: run.id, messageId: reply.id, waiting: run.waiting } : null)
+  const live = currentRequests()
   const pending = canStop && !binding.mutedAt && live?.messageId === reply.id && live.waiting.length ? live : null
   const notify = async () => {
     if (!pending) return
     await sendSlackWaitingNotices(binding, input, authorization.versions, pending.runId, pending.waiting, (request) => {
-      const latest = activeAgentRequests(binding.chatId)
+      const latest = currentRequests()
       return (
         latest?.runId === pending.runId &&
         latest.waiting.some((waiting) => waiting.id === request.id && slackRequestFingerprint(waiting) === slackRequestFingerprint(request))
       )
-    }).catch((error: unknown) => logSlackTaskFailure('waiting for input notification', binding.id, error))
+    })
   }
   const state = !active
     ? 'Slack thread disconnected'
@@ -120,7 +125,9 @@ const sync = async (taskId: string, options: SyncOptions) => {
       : pending
         ? 'Waiting for input'
         : canStop
-          ? 'In progress'
+          ? reply.phase && !run
+            ? 'Starting'
+            : 'Running'
           : reply?.status === 'FAILED'
             ? 'Failed'
             : run?.status === 'stopped' || (reply?.status === 'DONE' && !run && reply.content === 'Stopped.')
@@ -128,7 +135,19 @@ const sync = async (taskId: string, options: SyncOptions) => {
               : reply?.status === 'DONE'
                 ? 'Completed'
                 : 'Ready'
-  const fingerprint = [binding.controlVersion, state, authorization.canSteer, canStop ? reply.id : ''].join(':')
+  const summary =
+    active && !binding.mutedAt && authorization.canPostSummary
+      ? state === 'Completed'
+        ? redactSecrets(redactSlackPrivateValues(reply?.content ?? ''))
+            .trim()
+            .slice(0, 900)
+        : state === 'Failed'
+          ? 'The run failed. Open Lunal for details.'
+          : ''
+      : ''
+  const fingerprint = hashSlackChallengeToken(
+    JSON.stringify([summary, binding.controlVersion, state, authorization.canSteer, canStop && !binding.mutedAt ? reply.id : '']),
+  )
   if (binding.cardTs && binding.cardFingerprint === fingerprint) {
     await notify()
     return
@@ -164,8 +183,12 @@ const sync = async (taskId: string, options: SyncOptions) => {
   const body = {
     channel: binding.channelId,
     text: `${title} Open in Lunal: ${url}`,
+    mrkdwn: false,
+    unfurl_links: false,
+    unfurl_media: false,
     blocks: [
       { type: 'section', text: plain(title) },
+      ...(summary ? [{ type: 'section', text: plain(summary) }] : []),
       { type: 'actions', elements },
     ],
   }
@@ -175,33 +198,38 @@ const sync = async (taskId: string, options: SyncOptions) => {
     } else {
       // A follow-up on a legacy binding and the initial acknowledgement can both
       // request a card. Claim the first post across processes.
-      const now = new Date()
-      const lease = new Date(now.getTime() + 60_000)
+      const lease = new Date()
       const claimed = await prisma.slackTaskBinding.updateMany({
-        where: {
-          id: binding.id,
-          controlVersion: binding.controlVersion,
-          cardTs: null,
-          OR: [{ cardLeaseUntil: null }, { cardLeaseUntil: { lte: now } }],
-        },
+        where: { id: binding.id, controlVersion: binding.controlVersion, cardTs: null, cardLeaseUntil: null },
         data: { cardLeaseUntil: lease },
       })
-      if (!claimed.count) return
+      if (!claimed.count) {
+        if (binding.cardLeaseUntil) {
+          const recovered = await reconcileSlackCard(input, authorization, binding.id)
+          if (!recovered) throw new SlackPostUncertain()
+          await prisma.slackTaskBinding.updateMany({
+            where: { id: binding.id, cardTs: null, cardLeaseUntil: binding.cardLeaseUntil },
+            data: { cardTs: recovered, cardLeaseUntil: null },
+          })
+          await syncSlackThreadCard(taskId)
+        }
+        return
+      }
       const posted = await withSlackTaskToken(authorization, (token) =>
         slackApiRequest<{ ts: string }>('chat.postMessage', token, {
-          body: { ...body, thread_ts: binding.threadTs, unfurl_links: false, unfurl_media: false },
+          body: { ...body, thread_ts: binding.threadTs, metadata: slackCardMetadata(binding.id) },
         }),
       ).catch(async (error: unknown) => {
         // An explicit rejection didn't create a card. An ambiguous failure keeps
         // the lease so duplicate deliveries don't immediately post again.
         if (error instanceof SlackError && error.status < 500) {
-          const retryAt = error.status === 429 ? new Date(Date.now() + (error.retryAfterSec ?? 60) * 1000) : null
-          await prisma.slackTaskBinding.updateMany({ where: { id: binding.id, cardLeaseUntil: lease }, data: { cardLeaseUntil: retryAt } })
+          await prisma.slackTaskBinding.updateMany({ where: { id: binding.id, cardLeaseUntil: lease }, data: { cardLeaseUntil: null } })
+          throw error
         }
+        // The next worker reconciles the persisted reservation before attempting delivery.
         throw error
       })
-      if (typeof posted.ts !== 'string' || !/^\d+\.\d+$/.test(posted.ts))
-        throw new Error('Slack did not return a status message timestamp.')
+      if (typeof posted.ts !== 'string' || !/^\d+\.\d+$/.test(posted.ts)) throw new SlackPostUncertain()
       await prisma.slackTaskBinding.updateMany({
         where: { id: binding.id, cardTs: null, cardLeaseUntil: lease },
         data: { cardTs: posted.ts, cardLeaseUntil: null },
@@ -212,19 +240,19 @@ const sync = async (taskId: string, options: SyncOptions) => {
       data: { cardFingerprint: fingerprint },
     })
   } finally {
+    if (active && !binding.mutedAt) {
+      const { scheduleSlackPullRequests } = await import('./slack-pull-requests.js')
+      await scheduleSlackPullRequests(taskId)
+    }
     await notify()
   }
 }
 
-/** Serialize card edits for the task and read the latest bound chat on each delivery. */
-export const syncSlackThreadCard = (taskId: string, options: SyncOptions = {}) => {
-  if (!slackEnabled) return Promise.resolve()
-  const previous = deliveries.get(taskId) ?? Promise.resolve()
-  const delivery = previous.catch(() => {}).then(() => sync(taskId, options))
-  deliveries.set(taskId, delivery)
-  return delivery.finally(() => {
-    if (deliveries.get(taskId) === delivery) deliveries.delete(taskId)
-  })
+export const syncSlackThreadCard = async (taskId: string, options: SyncOptions = {}) => {
+  if (!slackEnabled) return
+  const binding = await prisma.slackTaskBinding.findUnique({ where: { taskId }, select: { chatId: true } })
+  if (!binding || (options.chatId && options.chatId !== binding.chatId)) return
+  await enqueueSlackDelivery('card', `card:${taskId}`, `card:${taskId}`, { taskId }, { coalesce: true })
 }
 
 export const refreshSlackThreadCard = (taskId: string, chatId: string) => {

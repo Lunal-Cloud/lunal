@@ -129,7 +129,8 @@ export const sendSlackWaitingNotices = async (
         await prisma.slackInputNotice.deleteMany({ where: { id: notice.id } })
       }
       logSlackTaskFailure('private request notification', notice.id, error)
-      if (error instanceof SlackError && (error.isRevokedToken || error.status === 429)) break
+      if (error instanceof SlackError && error.status === 429) throw error
+      if (error instanceof SlackError && error.isRevokedToken) break
     }
   }
 }

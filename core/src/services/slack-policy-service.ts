@@ -524,6 +524,20 @@ export const upsertSlackChannelRule = async (
     return rule
   })
 
+  // Re-render existing cards after changing the disclosure or steering settings.
+  // The worker reads current policy before posting, including after a concurrent disable.
+  if (saved.enabled && (input.outputMode !== undefined || input.allowSteering !== undefined || input.enabled !== undefined)) {
+    const { syncSlackThreadCard } = await import('./slack-thread-card.js')
+    const { scheduleSlackPullRequests } = await import('./slack-pull-requests.js')
+    const bindings = await prisma.slackTaskBinding.findMany({
+      where: { installationId, channelId: saved.slackChannelId, activeThreadTs: { not: null }, cardTs: { not: null } },
+      select: { taskId: true },
+    })
+    for (const { taskId } of bindings) {
+      await syncSlackThreadCard(taskId)
+      if (input.outputMode !== undefined) await scheduleSlackPullRequests(taskId)
+    }
+  }
   return toSlackChannelRuleView(saved)
 }
 

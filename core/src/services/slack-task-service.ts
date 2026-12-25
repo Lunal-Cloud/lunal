@@ -37,6 +37,9 @@ import { createTask, sendMessage } from './task-service.js'
 
 import { collectSlackContext, selectedSlackContext, slackThreadPermalink, type SlackContextPreview } from './slack-task-context.js'
 import { importSlackFiles } from './slack-task-files.js'
+import { liveRunForChat } from './agent-run-service.js'
+import { daemonStatus } from './daemon-gateway.js'
+import { enqueueSlackDelivery, SlackDaemonNotLocal } from './slack-delivery.js'
 import { syncSlackThreadCard } from './slack-thread-card.js'
 import { applySlackThreadControl, slackThreadControlTarget } from './slack-thread-controls.js'
 
@@ -89,9 +92,9 @@ const privateSlackReply = async (connection: SlackTaskConnection, input: SlackTa
   )
 }
 
-const claim = async (request: Request) =>
+const claim = async (request: Request, db: Pick<Prisma.TransactionClient, 'slackTaskRequest'> = prisma) =>
   (
-    await prisma.slackTaskRequest.updateMany({
+    await db.slackTaskRequest.updateMany({
       where: { id: request.id, reviewVersion: request.reviewVersion, claimedAt: null, expiresAt: { gt: new Date() } },
       data: { claimedAt: new Date(), input: {}, choices: Prisma.DbNull, contextPreview: Prisma.DbNull, fileReview: Prisma.DbNull },
     })
@@ -164,7 +167,12 @@ const runSlackRequest = async (
       await checkCurrent(true)
       const chat = await prisma.taskChat.findFirst({
         where: { taskId: binding.taskId, id: binding.chatId, task: { userId: lunalUserId } },
-        select: { id: true },
+        select: {
+          id: true,
+          status: true,
+          task: { select: { sandboxId: true } },
+          messages: { where: { role: 'AGENT', status: 'RUNNING' }, take: 1, select: { run: true } },
+        },
       })
       if (!chat) {
         await replySafe('missing chat feedback', 'This task or chat was removed. Send a new request to start a task in this thread.')
@@ -175,22 +183,37 @@ const runSlackRequest = async (
         await replySafe('unlinked thread feedback', 'This thread link changed. Mention Lunal again to continue.')
         return
       }
-      if (await claim(request)) {
-        const slackContext = selectedSlackContext(input)
-        const outcome = await sendMessage(lunalUserId, binding.taskId, {
+      if (chat.status === 'RUNNING') {
+        const active = liveRunForChat(chat.id)
+        if (chat.messages[0]?.run && (!active || !chat.task.sandboxId || !daemonStatus(chat.task.sandboxId).connected)) {
+          throw new SlackDaemonNotLocal()
+        }
+        // A setup-in-progress steer would live only in core memory. Wait until the daemon can acknowledge it.
+        if (!active?.started) throw new SlackDaemonNotLocal()
+      }
+      const slackContext = selectedSlackContext(input)
+      const outcome = await sendMessage(
+        lunalUserId,
+        binding.taskId,
+        {
           chatId: chat.id,
           prompt,
           ...(slackContext && { slackContext }),
           access: 'confirm',
           steerId: request.id,
-        })
-        const notice = outcome.steered ? 'Follow-up sent to the running agent.' : 'Follow-up started a new turn in the same Lunal chat.'
-        await replySafe('follow-up acknowledgement', input.hasAttachments ? `${notice} Add follow-up files directly in Lunal.` : notice)
-        if (!binding.cardTs && !binding.mutedAt) {
-          await syncSlackThreadCard(binding.taskId, { chatId: binding.chatId, create: true }).catch((error: unknown) =>
-            logSlackTaskFailure('thread card', request.id, error),
-          )
-        }
+        },
+        {
+          commitSlackFollowUp: async (tx) => {
+            if (!(await claim(request, tx))) throw conflict('slack_already_processed', 'This Slack follow-up was already processed.')
+          },
+        },
+      )
+      const notice = outcome.steered ? 'Follow-up sent to the running agent.' : 'Follow-up started a new turn in the same Lunal chat.'
+      await replySafe('follow-up acknowledgement', input.hasAttachments ? `${notice} Add follow-up files directly in Lunal.` : notice)
+      if (!binding.cardTs && !binding.mutedAt) {
+        await syncSlackThreadCard(binding.taskId, { chatId: binding.chatId }).catch((error: unknown) =>
+          logSlackTaskFailure('thread card', request.id, error),
+        )
       }
       return
     }
@@ -307,7 +330,6 @@ const runSlackRequest = async (
       return
     }
 
-    if (!(await claim(request))) return
     const taskId = `c${request.id.replaceAll('-', '').slice(0, 24)}`
     const origin = await slackThreadPermalink(input, authorization)
     const slackContext = preview.context.messages.length || imported.attachments.length ? { ...preview.context, ...origin } : undefined
@@ -331,7 +353,8 @@ const runSlackRequest = async (
           await checkCurrent()
         },
         bind: async (tx, id, chatId) => {
-          // Task and binding commit together, before sandbox setup starts.
+          // The receipt, task and binding commit together, before sandbox setup starts.
+          if (!(await claim(request, tx))) throw conflict('task_exists', 'This Slack request was already started.')
           await tx.slackTaskBinding.create({
             data: {
               installationId: installation.id,
@@ -345,13 +368,15 @@ const runSlackRequest = async (
               chatId,
             },
           })
+          const cardKey = `card:${id}`
+          await enqueueSlackDelivery('card', cardKey, cardKey, { taskId: id }, {}, tx)
         },
       },
     )
 
     try {
       await checkCurrent()
-      await syncSlackThreadCard(taskId, { create: true })
+      await syncSlackThreadCard(taskId, {})
     } catch (error) {
       logSlackTaskFailure('task acknowledgement', request.id, error)
       await reply('Your task was started. The thread update could not be sent. Open Lunal to follow the run.').catch(
@@ -359,6 +384,8 @@ const runSlackRequest = async (
       )
     }
   } catch (error) {
+    if (error instanceof SlackDaemonNotLocal) throw error
+    if (error instanceof HttpError && error.code === 'slack_already_processed') return
     if (!(error instanceof HttpError) || error.status >= 500) logSlackTaskFailure('task request', request.id, error)
     await reply(
       error instanceof HttpError && error.status < 500
@@ -374,7 +401,11 @@ export const dispatchSlackTaskEvent = async (input: SlackTaskInput) => {
   const connection = await slackTaskInstallation(input)
   if (!connection) return
   const prompt = slackEventPrompt(input.text, connection.installation.botUserId)
-  const request = await createSlackTaskRequest(connection.installation.id, `message:${input.channelId}:${input.sourceTs}`, input)
+  const installationId = connection.installation.id
+  const requestKey = `message:${input.channelId}:${input.sourceTs}`
+  const request =
+    (await createSlackTaskRequest(installationId, requestKey, input)) ??
+    (await prisma.slackTaskRequest.findFirst({ where: { installationId, requestKey, claimedAt: null, expiresAt: { gt: new Date() } } }))
   if (request) await runSlackRequest(input, request, prompt)
 }
 

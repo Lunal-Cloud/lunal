@@ -64,6 +64,7 @@ export type SlackAuthorizationDecision =
       lunalUserId: string
       capabilities: SlackCapabilityFlags
       canSteer: boolean
+      canPostSummary: boolean
       versions: SlackAuthorizationVersions
     }
   | {

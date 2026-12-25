@@ -241,9 +241,9 @@ function ChannelPolicyFields({
         <label className="grid gap-1 text-[12.5px]">
           Output visibility
           <select name="outputMode" defaultValue={rule.outputMode ?? ''} className={channelFieldClass} disabled={disabled}>
-            <option value="">Inherit workspace policy</option>
+            <option value="">Status &amp; link (default)</option>
             <option value="STATUS_AND_LINK">Status &amp; link</option>
-            <option value="SUMMARY">Summary</option>
+            <option value="SUMMARY">Summaries and verified PRs</option>
           </select>
         </label>
         <div className="flex items-end">
@@ -621,10 +621,10 @@ function WorkspaceCard({ summary, enabled }: { summary: SlackWorkspaceSummary; e
             </SettingRow>
 
             <SettingRow
-              title="Output visibility"
+              title="Direct message output"
               description={
-                <PhoneText phone="What’s posted back to threads.">
-                  Default content posted back to Slack threads. Status &amp; link keeps details inside Lunal.
+                <PhoneText phone="What Lunal posts in DMs.">
+                  Choose what Lunal posts in direct messages. Enable summaries and PR cards separately for each channel.
                 </PhoneText>
               }
             >
