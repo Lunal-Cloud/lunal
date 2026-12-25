@@ -16,7 +16,7 @@ interface DockerResult {
   stdout: string
   stderr: string
 }
-export type RunDocker = (args: string[], options?: { env?: Record<string, string>; timeoutMs?: number }) => Promise<DockerResult>
+export type RunDocker = (args: string[], options?: { timeoutMs?: number }) => Promise<DockerResult>
 
 /** Most kept of stdout and of stderr, each. */
 const MAX_OUTPUT_BYTES = 1024 * 1024
@@ -43,9 +43,9 @@ const collect = () => {
 /** Runs the docker command. Rejects when it can't be run at all, or runs past its time. */
 export const dockerCommand =
   (bin = 'docker'): RunDocker =>
-  (args, { env, timeoutMs = COMMAND_TIMEOUT_MS } = {}) =>
+  (args, { timeoutMs = COMMAND_TIMEOUT_MS } = {}) =>
     new Promise((resolve, reject) => {
-      const child = spawn(bin, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
       const [stdout, stderr] = [collect(), collect()]
       child.stdout.on('data', stdout.add)
       child.stderr.on('data', stderr.add)
@@ -66,17 +66,38 @@ export const dockerCommand =
     })
 
 /**
- * Variables the docker command reads itself, or that change how it runs (it
- * may be a wrapper script). They can't be handed over in its environment, as
- * the rest are.
+ * Variables reach a container through a private file, never through docker's
+ * own environment: that process has root-level access here, and libraries
+ * and credential helpers it loads read variables no list could name. A file
+ * has one variable a line, so a value that doesn't fit goes in as base64
+ * under this prefix. DECODE turns those back, ahead of every command.
  */
-const STEERS_DOCKER = new RegExp(
-  `^(${[
-    ...['PATH', 'HOME', 'TMPDIR', 'DOCKER_.*', 'BUILDKIT_.*', 'CONTAINERS?_.*', 'LD_.*', 'GO[A-Z0-9_]*', 'SSL_CERT_.*', 'XDG_.*'],
-    ...['(HTTPS?|ALL|NO|FTP)_PROXY', 'BASH.*', 'ENV', 'SHELLOPTS', 'PS4', 'IFS', 'NODE_.*', 'PYTHON.*', 'PERL.*', 'RUBY.*'],
-  ].join('|')})$`,
-  'i',
-)
+const ENCODED = 'LUNAL_ENV64_'
+/** Docker reads no longer line than 64 KB. */
+const MAX_LINE_BYTES = 64 * 1024 - 1
+/** `printf x` keeps line breaks at the end of a value, and `command -p` finds base64 whatever PATH was just set. */
+const DECODE =
+  'for __k in "${!LUNAL_ENV64_@}"; do ' +
+  '__v=$(printf %s "${!__k}" | command -p base64 -d; printf x); ' +
+  'export "${__k#LUNAL_ENV64_}=${__v%x}"; unset "$__k"; ' +
+  'done; unset __k __v\n'
+
+const envLine = (name: string, value: string, encode: boolean) => {
+  const line = encode ? `${ENCODED}${name}=${Buffer.from(value).toString('base64')}` : `${name}=${value}`
+  if (Buffer.byteLength(line) > MAX_LINE_BYTES) {
+    throw new JobError('invalid_request', `The variable ${name} is too long for your own machine.`)
+  }
+  return `${line}\n`
+}
+
+/**
+ * The containers' own network: they reach out, but not each other. Not
+ * Docker's default one, where the user's other containers are.
+ */
+const NETWORK = 'lunal-worker'
+const NO_ICC = 'com.docker.network.bridge.enable_icc'
+/** Room for big builds and a browser, not for a fork bomb. */
+const PIDS_LIMIT = 4096
 
 interface Inspected {
   status: string
@@ -86,7 +107,7 @@ interface Inspected {
 export class Docker {
   constructor(
     private readonly run: RunDocker,
-    /** A folder only this user can read, for variables Docker takes from a file. */
+    /** A folder only this user can read, for the containers' variables. */
     private readonly dir: string,
     private readonly machineId: string,
     /** The Docker this machine was paired with (`engineId`). Empty: not checked. */
@@ -121,31 +142,43 @@ export class Docker {
     return stdout
   }
 
-  /**
-   * Runs `args` with the container's variables. Values stay off the command
-   * line, which every user of the machine can read: they go in through
-   * docker's environment, or a private file for those that would steer it.
-   */
-  private async withEnv(env: Record<string, string>, use: (flags: string[], env: Record<string, string>) => Promise<DockerResult>) {
-    const flags: string[] = []
-    const passed: Record<string, string> = {}
-    const filed: string[] = []
-    for (const [name, value] of Object.entries(env)) {
-      if (!STEERS_DOCKER.test(name)) {
-        flags.push('-e', name)
-        passed[name] = value
-      } else if (/[\r\n]/.test(value)) {
-        throw new JobError('invalid_request', `The variable ${name} can't have line breaks on your own machine.`)
-      } else filed.push(`${name}=${value}\n`)
-    }
-    if (!filed.length) return use(flags, passed)
+  /** Runs `use` with the flags that hand over `lines` of variables, in a file only this user can read, gone afterwards. */
+  private async withEnv(lines: string[], use: (flags: string[]) => Promise<DockerResult>) {
+    if (!lines.length) return use([])
     const file = join(this.dir, `env-${randomUUID()}`)
     try {
-      await writeFile(file, filed.join(''), { mode: 0o600, flag: 'wx' })
-      return await use(['--env-file', file, ...flags], passed)
+      await writeFile(file, lines.join(''), { mode: 0o600, flag: 'wx' })
+      return await use(['--env-file', file])
     } finally {
       await rm(file, { force: true })
     }
+  }
+
+  /** Makes the containers' network unless it's there. */
+  private async ensureNetwork() {
+    const isolated = async () => {
+      const { code, stdout } = await this.run(['network', 'inspect', '--format', `{{index .Options "${NO_ICC}"}}`, NETWORK])
+      if (code !== 0) return null
+      return stdout.trim() === 'false'
+    }
+    let found = await isolated()
+    if (found === null) {
+      const { code, stderr } = await this.run([
+        ...['network', 'create', '--driver', 'bridge', '--opt', `${NO_ICC}=false`],
+        ...['--label', 'lunal.worker=1', NETWORK],
+      ])
+      // Another create may have made it meanwhile.
+      found = code === 0 || (await isolated())
+      if (found === null) throw new JobError('unavailable', `Docker couldn't make a network: ${stderr.trim().slice(-500)}`)
+    }
+    if (!found) {
+      throw new JobError('unavailable', `The Docker network ${NETWORK} isn’t the one Lunal makes. Remove it: docker network rm ${NETWORK}`)
+    }
+  }
+
+  /** Removes the containers' network. Docker refuses while one is still on it. */
+  async removeNetwork() {
+    await this.run(['network', 'rm', NETWORK])
   }
 
   /** This machine's container of that name, or null. Docker failing is an error, never null. */
@@ -183,18 +216,21 @@ export class Docker {
       'lunal.sandbox': spec.sandboxId,
       'lunal.on-idle': spec.onIdle,
     }
-    const { code, stderr } = await this.withEnv(spec.env, (flags, env) =>
-      this.run(
-        [
-          ...['run', '-d', '--init', '--pull', 'never', '--name', name],
-          ...Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]),
-          ...['--cpus', String(spec.cpus), '--memory', `${spec.memoryGB}g`],
-          ...flags,
-          // Does nothing but stay up: core starts the daemon in it.
-          ...['--entrypoint', 'sleep', spec.image, 'infinity'],
-        ],
-        { env },
-      ),
+    // Encoded only where it has to be: programs started by the image itself see the rest as they are.
+    const lines = Object.entries(spec.env).map(([key, value]) => envLine(key, value, /[\r\n]/.test(value)))
+    await this.ensureNetwork()
+    const { code, stderr } = await this.withEnv(lines, (flags) =>
+      this.run([
+        ...['run', '-d', '--init', '--pull', 'never', '--name', name],
+        ...Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]),
+        // The same limit with swap: no swap on top.
+        ...['--cpus', String(spec.cpus), '--memory', `${spec.memoryGB}g`, '--memory-swap', `${spec.memoryGB}g`],
+        // Not no-new-privileges: agents and the desktop install packages with sudo, which it breaks.
+        ...['--pids-limit', String(PIDS_LIMIT), '--cap-drop', 'NET_RAW', '--network', NETWORK],
+        ...flags,
+        // Does nothing but stay up: core starts the daemon in it.
+        ...['--entrypoint', 'sleep', spec.image, 'infinity'],
+      ]),
     )
     if (code === 0) return name
     // Docker may have made it before failing to start it.
@@ -227,13 +263,15 @@ export class Docker {
     await this.mustInspect(input.externalId)
     const seconds = Math.max(1, Math.ceil(input.timeoutMs / 1000))
     const started = Date.now()
-    const { code, stdout, stderr } = await this.withEnv(input.env ?? {}, (flags, env) =>
+    // All encoded, so one always wins over the container's own of that name, encoded or not.
+    const lines = Object.entries(input.env ?? {}).map(([key, value]) => envLine(key, value, true))
+    const { code, stdout, stderr } = await this.withEnv(lines, (flags) =>
       this.run(
         [
           ...['exec', ...(input.cwd ? ['-w', input.cwd] : []), ...flags, input.externalId],
-          ...['timeout', '-k', '5', String(seconds), 'bash', '-lc', input.command],
+          ...['timeout', '-k', '5', String(seconds), 'bash', '-lc', DECODE + input.command],
         ],
-        { env, timeoutMs: seconds * 1000 + EXEC_MARGIN_MS },
+        { timeoutMs: seconds * 1000 + EXEC_MARGIN_MS },
       ),
     )
     if (code === TIMED_OUT && Date.now() - started >= seconds * 1000) throw new JobError('timeout', 'The command took too long.')
@@ -255,6 +293,15 @@ export class Docker {
         const [sandboxId = '', name = '', state] = line.split('\t')
         return { sandboxId, name, running: state === 'running' }
       })
+  }
+
+  /** Stops this machine's running containers, keeping their files. */
+  async stopAll() {
+    const running = (await this.list()).filter((container) => container.running)
+    const results = await Promise.allSettled(running.map(({ name }) => this.stop(name)))
+    const failed = results.find((result) => result.status === 'rejected')
+    if (failed) throw failed.reason
+    return running.length
   }
 
   /** The id of the image as it is here, or null. */

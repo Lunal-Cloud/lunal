@@ -20,6 +20,10 @@ let url: string
 let pairs: unknown[]
 let tokens: Set<string>
 let commands: string[]
+/** What's piped in. */
+let code: string
+/** Sends every request on to there. */
+let redirect: string
 let box: Box
 let running: Promise<number>[]
 
@@ -45,9 +49,16 @@ beforeEach(async () => {
   said = []
   pairs = []
   commands = []
+  code = '7KQ4M-X9TRD'
+  redirect = ''
   running = []
   tokens = new Set(['m1.new'])
   server = createServer((req, res) => {
+    if (redirect) return void res.writeHead(301, { location: redirect }).end()
+    if (req.method === 'DELETE' && req.url === '/worker/token') {
+      tokens.delete(req.headers.authorization?.slice(7) ?? '')
+      return void res.writeHead(204).end()
+    }
     if (req.url === '/worker/check') {
       return void res.writeHead(tokens.has(req.headers.authorization?.slice(7) ?? '') ? 204 : 401).end()
     }
@@ -92,6 +103,7 @@ beforeEach(async () => {
       return { code: 0, stdout: '', stderr: '' }
     },
     ask: null,
+    input: async () => `${code}\n`,
     say: (text) => said.push(text),
   }
 })
@@ -105,7 +117,7 @@ afterEach(async () => {
 })
 
 test('connect pairs, saves the login for this user only, and stays connected until stopped', async () => {
-  const { ended } = await start('connect', '7KQ4M-X9TRD', '--url', url)
+  const { ended } = await start('connect', '--url', url)
   expect(pairs).toEqual([
     { code: '7KQ4M-X9TRD', machine: { hostname: 'box', cpus: 8, memoryGB: 32 }, version: expect.stringMatching(/^\d+\./) },
   ])
@@ -117,24 +129,86 @@ test('connect pairs, saves the login for this user only, and stays connected unt
   expect(await ended).toBe(0)
 })
 
-test('connect on a paired machine spends no code', async () => {
+test('connect on a paired machine replaces its login in place, and takes over from its worker: the containers run on', async () => {
   tokens.add('m1.old')
   await saveConfig('m1.old')
-  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url)).toBe(1)
+  fake.add('a')
+  const { ended } = await start('start')
+  running.push(worker('connect', '--url', url))
+  expect(await ended).toBe(0)
+  await vi.waitFor(async () => expect(await askWorker(dir, 'status')).toBe('connected'), 3000)
+  expect(pairs).toEqual([expect.objectContaining({ machineId: 'm1' })])
+  expect((await config()).token).toBe('m1.new')
+  expect(fake.containers.get('lunal-a')!.status).toBe('running')
+})
+
+test('a refused code on a paired machine keeps its login', async () => {
+  tokens.add('m1.old')
+  await saveConfig('m1.old')
+  const { ended } = await start('start')
+  code = 'WRONG-CODES'
+  expect(await worker('connect', '--url', url)).toBe(1)
+  expect(await ended).toBe(0)
+  expect(output()).toMatch(/isn’t valid[\s\S]*worker start/)
+  expect((await config()).token).toBe('m1.old')
+})
+
+test('a machine set up as a service stays one when paired again', async () => {
+  expect(await worker('connect', '--url', url, '--service')).toBe(0)
+  commands = []
+  expect(await worker('connect', '--url', url)).toBe(0)
+  expect(commands).toContain('systemctl --user restart lunal-worker.service')
+})
+
+test('connect won’t pair again with another Docker than its containers are in', async () => {
+  await saveConfig('m1.new')
+  fake.engine = 'engine-2'
+  expect(await worker('connect', '--url', url)).toBe(1)
+  expect(output()).toMatch(/DOCKER_HOST/)
   expect(pairs).toHaveLength(0)
-  expect(output()).toMatch(/already paired[\s\S]*worker start[\s\S]*worker remove/)
+})
+
+test('connect asks for the code in a terminal, and never takes it as an argument', async () => {
+  box.ask = async () => ' 7KQ4M-X9TRD '
+  code = ''
+  await start('connect', '--url', url)
+  expect(pairs).toEqual([expect.objectContaining({ code: '7KQ4M-X9TRD' })])
+  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url)).toBe(1)
+  expect(pairs).toHaveLength(1)
+})
+
+test('connect without a code says so', async () => {
+  code = ''
+  expect(await worker('connect', '--url', url)).toBe(1)
+  expect(output()).toMatch(/no pairing code/)
+})
+
+test('connect needs https, except for this computer', async () => {
+  for (const plain of ['http://lunal.example.com', 'http://localhost.example.com', 'http://192.168.1.5:4000']) {
+    said = []
+    expect(await worker('connect', '--url', plain)).toBe(1)
+    expect(output()).toMatch(/https:/)
+  }
+  expect(pairs).toHaveLength(0)
+})
+
+test('connect doesn’t follow a redirect, which the worker’s connection couldn’t', async () => {
+  redirect = 'https://lunal.example.com/worker/pair'
+  expect(await worker('connect', '--url', url)).toBe(1)
+  expect(output()).toContain('https://lunal.example.com')
+  expect(existsSync(join(dir, 'config.json'))).toBe(false)
 })
 
 test('connect pairs again when Lunal no longer takes the saved login', async () => {
   await saveConfig('m1.old')
-  await start('connect', '7KQ4M-X9TRD', '--url', url)
+  await start('connect', '--url', url)
   expect((await config()).token).toBe('m1.new')
 })
 
 test('connect keeps the saved login when it can’t tell whether it works', async () => {
   await saveConfig('m1.old')
   await writeFile(join(dir, 'config.json'), JSON.stringify({ url: 'http://127.0.0.1:1', machineId: 'm1', token: 'm1.old' }))
-  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url)).toBe(1)
+  expect(await worker('connect', '--url', url)).toBe(1)
   expect(pairs).toHaveLength(0)
   expect((await config()).token).toBe('m1.old')
 })
@@ -161,14 +235,15 @@ test.each<[string, () => void, RegExp]>([
   ],
 ])('connect says how to fix %s, and spends no code', async (_name, breakIt, message) => {
   breakIt()
-  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url)).toBe(1)
+  expect(await worker('connect', '--url', url)).toBe(1)
   expect(output()).toMatch(message)
   expect(pairs).toHaveLength(0)
   expect(existsSync(join(dir, 'config.json'))).toBe(false)
 })
 
 test('a refused code shows core’s reason and saves nothing', async () => {
-  expect(await worker('connect', 'WRONG-CODES', '--url', url)).toBe(1)
+  code = 'WRONG-CODES'
+  expect(await worker('connect', '--url', url)).toBe(1)
   expect(output()).toContain('That code isn’t valid.')
   expect(existsSync(join(dir, 'config.json'))).toBe(false)
 })
@@ -184,8 +259,11 @@ test('with another Docker than it was paired with, it never connects: core would
 
 test('a machine Lunal turned away exits with 3, so the service stays stopped', async () => {
   await saveConfig('m1.old')
+  fake.add('a')
   expect(await worker('start')).toBe(3)
   expect(output()).toMatch(/pair it again/i)
+  // With keys in its variables, and nobody to manage it: stopped, but its work is kept.
+  expect(fake.containers.get('lunal-a')!.status).toBe('exited')
 })
 
 test('only one worker runs on a machine', async () => {
@@ -235,6 +313,16 @@ test('remove stops the worker and deletes every Lunal container, an earlier pair
   expect(await ended).toBe(0)
   expect(fake.containers.size).toBe(0)
   expect(existsSync(dir)).toBe(false)
+  // A copy of the login is worth nothing.
+  expect(tokens.has('m1.new')).toBe(false)
+})
+
+test('remove says so when Lunal couldn’t be told', async () => {
+  await saveConfig('m1.new')
+  await new Promise((resolve) => server.close(resolve))
+  expect(await worker('remove', '--yes')).toBe(0)
+  expect(output()).toMatch(/login still counts/)
+  expect(existsSync(dir)).toBe(false)
 })
 
 test('remove works on a machine that lost its login', async () => {
@@ -244,18 +332,18 @@ test('remove works on a machine that lost its login', async () => {
 })
 
 test('--service installs this version, and a unit that starts it and gives up once turned away', async () => {
-  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url, '--service')).toBe(0)
+  expect(await worker('connect', '--url', url, '--service')).toBe(0)
   const unit = await readFile(join(home, '.config/systemd/user/lunal-worker.service'), 'utf8')
   expect(unit).toContain(`ExecStart="${process.execPath}" "${dir}/cli/node_modules/lunal-cli/dist/main.js" worker start\n`)
   expect(unit).toContain('RestartPreventExitStatus=3\n')
   expect(unit).toContain('Environment="PATH=/usr/bin:/opt/100%% mine"\n')
   expect(unit).not.toContain('m1.new')
-  expect(commands.find((command) => command.startsWith('npm install'))).toMatch(/ lunal-cli@\d+\.\d+\.\d+/)
+  expect(commands.find((command) => command.startsWith('npm install'))).toMatch(/ --ignore-scripts .* lunal-cli@\d+\.\d+\.\d+/)
   expect(commands).toEqual(expect.arrayContaining(['systemctl --user restart lunal-worker.service', 'loginctl enable-linger me']))
 })
 
 test('remove takes the service away, and systemd’s record of it having failed', async () => {
-  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url, '--service')).toBe(0)
+  expect(await worker('connect', '--url', url, '--service')).toBe(0)
   commands = []
   const run = box.run
   // systemd's answer when the service hadn't failed.
@@ -274,7 +362,7 @@ test('remove takes the service away, and systemd’s record of it having failed'
 
 test('--service without systemd says so before the code is spent', async () => {
   box.run = async () => ({ code: 1, stdout: '', stderr: 'Failed to connect to bus' })
-  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url, '--service')).toBe(1)
+  expect(await worker('connect', '--url', url, '--service')).toBe(1)
   expect(output()).toMatch(/systemd[\s\S]*without --service/)
   expect(pairs).toHaveLength(0)
 })
@@ -282,11 +370,11 @@ test('--service without systemd says so before the code is spent', async () => {
 test('--service says what to run when lingering is refused', async () => {
   const run = box.run
   box.run = async (command, args) => (command === 'loginctl' ? { code: 1, stdout: '', stderr: 'denied' } : run(command, args))
-  expect(await worker('connect', '7KQ4M-X9TRD', '--url', url, '--service')).toBe(0)
+  expect(await worker('connect', '--url', url, '--service')).toBe(0)
   expect(output()).toMatch(/sudo loginctl enable-linger me/)
 })
 
-test.each([[[]], [['nope']], [['connect']], [['connect', 'X', '--url', 'ftp://x']], [['start', '--what']]])(
+test.each([[[]], [['nope']], [['connect']], [['connect', '--url', 'ftp://x']], [['start', 'now']], [['start', '--what']]])(
   '%j is a usage error',
   async (argv) => {
     expect(await worker(...argv)).toBe(1)

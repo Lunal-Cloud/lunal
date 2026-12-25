@@ -29,6 +29,8 @@ export class Runner {
     private readonly deadlines: Deadlines,
     private readonly now: () => number = Date.now,
     private readonly log: (message: string) => void = () => {},
+    /** Runs any image core names, not only Lunal's own: the user said so with --any-image. */
+    private readonly anyImage = false,
   ) {}
 
   /** Runs `fn` once everything before it on this container is done. */
@@ -58,6 +60,12 @@ export class Runner {
         return this.inTurn(externalId, async () => {
           if (await this.docker.inspect(externalId)) await this.docker.start(externalId)
           else {
+            if (!this.anyImage && spec.image !== this.image) {
+              throw new JobError(
+                'invalid_request',
+                `This machine only runs Lunal’s own sandbox image, not ${spec.image}. To allow others, start its worker with --any-image.`,
+              )
+            }
             await this.ensureImage(spec.image)
             stillWanted()
             await this.docker.create(spec)

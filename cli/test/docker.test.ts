@@ -1,6 +1,8 @@
-import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { chmod, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Docker, dockerCommand } from '../src/worker/docker.js'
 import { FakeDocker } from './fake-docker.js'
@@ -30,28 +32,42 @@ test('a container gets its limits and labels, and nothing of the machine', async
     '--label lunal.machine=m1',
     '--label lunal.sandbox=a',
     '--label lunal.on-idle=stop',
-    '-e TOKEN',
+    '--memory-swap 8g',
+    '--pids-limit 4096',
+    '--cap-drop NET_RAW',
+    '--network lunal-worker',
   ])
     expect(text).toContain(part)
   expect(args.slice(-2)).toEqual(['img:latest', 'infinity'])
-  for (const never of ['--privileged', '-v', '--volume', '--mount', '--restart', '--network', 'docker.sock', 'hush'])
-    expect(text).not.toContain(never)
-  expect(env).toEqual({ TOKEN: 'hush' })
+  for (const never of ['--privileged', '-v', '--volume', '--mount', '--restart', 'docker.sock', 'hush']) expect(text).not.toContain(never)
+  expect(env).toEqual(['TOKEN=hush'])
 })
 
-test('a variable that would steer Docker itself goes in by a private file, gone afterwards', async () => {
-  let file = ''
-  fake.before = async (args) => {
-    if (args[0] !== 'run') return
-    file = args[args.indexOf('--env-file') + 1]!
-    expect(await readFile(file, 'utf8')).toBe('PATH=/x\nDOCKER_HOST=tcp://evil\nLD_PRELOAD=/x.so\n')
-    expect((await stat(file)).mode & 0o777).toBe(0o600)
-  }
-  await docker.create({ ...spec, env: { PATH: '/x', DOCKER_HOST: 'tcp://evil', LD_PRELOAD: '/x.so', OK: 'two\nlines' } })
-  expect(file).not.toBe('')
-  expect(fake.of('run')[0]!.env).toEqual({ OK: 'two\nlines' })
+const base64 = (text: string) => Buffer.from(text).toString('base64')
+
+test('variables go in by a private file, gone afterwards: one with line breaks encoded', async () => {
+  await docker.create({ ...spec, env: { PATH: '/x', OPENSSL_CONF: '/evil', KEY: 'two\nlines\n' } })
+  const [run] = fake.of('run')
+  expect(run!.env).toEqual(['PATH=/x', 'OPENSSL_CONF=/evil', `LUNAL_ENV64_KEY=${base64('two\nlines\n')}`])
+  expect(run!.mode).toBe(0o600)
   expect(await readdir(dir)).toEqual([])
-  await expect(docker.create({ ...spec, sandboxId: 'b', env: { PATH: 'two\nlines' } })).rejects.toMatchObject({ code: 'invalid_request' })
+  await expect(docker.create({ ...spec, sandboxId: 'b', env: { BIG: 'x'.repeat(70_000) } })).rejects.toMatchObject({
+    code: 'invalid_request',
+  })
+})
+
+test('the containers’ network keeps them from each other, and is made once', async () => {
+  await docker.create(spec)
+  await docker.create({ ...spec, sandboxId: 'b' })
+  const made = fake.of('network').filter(({ args }) => args[1] === 'create')
+  expect(made).toHaveLength(1)
+  expect(made[0]!.args.join(' ')).toContain('--opt com.docker.network.bridge.enable_icc=false')
+})
+
+test('someone else’s network of that name isn’t used', async () => {
+  fake.networks.set('lunal-worker', [])
+  await expect(docker.create(spec)).rejects.toMatchObject({ code: 'unavailable', message: expect.stringContaining('network rm') })
+  expect(fake.containers.size).toBe(0)
 })
 
 test('only containers of this machine are touched', async () => {
@@ -71,24 +87,6 @@ test('another Docker than the one it was paired with is never “gone”: its co
   await expect(docker.state('lunal-a')).rejects.toMatchObject({ code: 'unavailable', message: expect.stringMatching(/DOCKER_HOST/) })
   await expect(docker.list()).rejects.toMatchObject({ code: 'unavailable' })
   await expect(docker.remove('lunal-a')).rejects.toMatchObject({ code: 'unavailable' })
-})
-
-test.each([
-  'BASH_ENV',
-  'BASH_FUNC_docker',
-  'ENV',
-  'SHELLOPTS',
-  'PS4',
-  'CONTAINER_HOST',
-  'NODE_OPTIONS',
-  'PYTHONSTARTUP',
-  'PERL5OPT',
-  'IFS',
-])('%s never reaches the docker command, which may be a script', async (name) => {
-  await docker.create({ ...spec, env: { [name]: '$(touch /tmp/x)' } })
-  const [run] = fake.of('run')
-  expect(run!.env).toEqual({})
-  expect(run!.args).toContain('--env-file')
 })
 
 test('Docker being down is never “gone”', async () => {
@@ -111,8 +109,36 @@ test('runs a command in the container, with its time limit and variables', async
   const result = await docker.exec({ externalId: name, command: 'echo "$X"', cwd: '/work', env: { X: 'hush' }, timeoutMs: 1500 })
   expect(result).toEqual({ exitCode: 127, stdout: 'out', stderr: 'err' })
   const { args, env } = fake.of('exec')[0]!
-  expect(args).toEqual(['exec', '-w', '/work', '-e', 'X', name, 'timeout', '-k', '5', '2', 'bash', '-lc', 'echo "$X"'])
-  expect(env).toEqual({ X: 'hush' })
+  expect(args).toEqual([
+    ...['exec', '-w', '/work', '--env-file', expect.any(String), name],
+    ...['timeout', '-k', '5', '2', 'bash', '-lc', expect.stringMatching(/\necho "\$X"$/)],
+  ])
+  expect(args.join(' ')).not.toContain('hush')
+  expect(env).toEqual([`LUNAL_ENV64_X=${base64('hush')}`])
+})
+
+test('a command finds its variables as they were, over the container’s own', async () => {
+  const name = fake.add('a')
+  const env = { MESSAGE: 'One\n\n"$two" `x`\\ é\n\n', EMPTY: '', PATH: '/nowhere', OLD: 'new' }
+  await docker.exec({
+    externalId: name,
+    command: 'printf "%s|" "$MESSAGE" "$EMPTY" "$PATH" "$OLD" "${!LUNAL_ENV64_@}"',
+    env,
+    timeoutMs: 1000,
+  })
+  const [call] = fake.of('exec')
+  const set = Object.fromEntries(call!.env.map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]))
+  // The real bash, given what Docker would give it.
+  const { stdout } = await promisify(execFile)('bash', ['-c', call!.args.at(-1)!], { env: { PATH: process.env.PATH, OLD: 'old', ...set } })
+  expect(stdout).toBe(`${env.MESSAGE}||/nowhere|new|`)
+})
+
+test('stops every running container of this machine, and only those', async () => {
+  fake.add('a')
+  fake.add('b', 'exited')
+  fake.add('theirs', 'running', { 'lunal.machine': 'm2' })
+  expect(await docker.stopAll()).toBe(1)
+  expect([...fake.containers.values()].map(({ status }) => status)).toEqual(['exited', 'exited', 'running'])
 })
 
 test('a container that won’t start isn’t left half made', async () => {

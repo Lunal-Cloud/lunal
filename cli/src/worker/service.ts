@@ -20,30 +20,37 @@ const must = async (box: Box, command: string, args: string[]) => {
   if (code !== 0) throw new Error(`\`${[command, ...args].join(' ')}\` failed: ${stderr.trim().slice(-500)}`)
 }
 
-/** Installs this version's own copy. Done before pairing, so a failure doesn't cost the code. */
-export const prepareService = async (box: Box, dir: string) => {
+/** Whether the worker was set up as a service here. */
+export const hasService = (box: Box) => existsSync(join(unitDir(box), NAME))
+
+/** Throws where there's no systemd for this user. */
+export const checkSystemd = async (box: Box) => {
   if ((await box.run('systemctl', ['--user', 'show-environment'])).code !== 0) {
     throw new Error(
       'Running in the background needs systemd, which isn’t available to this user here. Run the command without --service, and keep it running your own way.',
     )
   }
+}
+
+/** Installs this version's own copy. None of its packages need their install scripts, so none run. */
+export const installService = async (box: Box, dir: string) => {
   box.say(`Installing lunal-cli ${VERSION} for the background service…`)
-  await must(box, 'npm', ['install', '--prefix', join(dir, 'cli'), '--no-audit', '--no-fund', `lunal-cli@${VERSION}`])
+  await must(box, 'npm', ['install', '--prefix', join(dir, 'cli'), '--ignore-scripts', '--no-audit', '--no-fund', `lunal-cli@${VERSION}`])
 }
 
 const quote = (text: string) => `"${text.replace(/[\\"]/g, '\\$&').replaceAll('%', '%%')}"`
 
-const unit = (box: Box, dir: string) => {
+const unit = (box: Box, dir: string, anyImage: boolean) => {
   const main = join(dir, 'cli', 'node_modules', 'lunal-cli', 'dist', 'main.js')
   // Where docker is and which one to use, as in this shell: a service starts with neither.
-  const env = ['PATH', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG'].filter((name) => box.env[name] && !box.env[name].includes('\n'))
+  const env = ['PATH', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG'].filter((name) => box.env[name] && !/[\r\n]/.test(box.env[name]))
   const command = [process.execPath, main].map((part) => quote(part).replaceAll('$', '$$$$')).join(' ')
   return `[Unit]
 Description=Lunal worker: runs your Lunal tasks on this machine
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=${command} worker start
+ExecStart=${command} worker start${anyImage ? ' --any-image' : ''}
 ${env.map((name) => `Environment=${quote(`${name}=${box.env[name]}`)}\n`).join('')}Restart=always
 RestartSec=5
 RestartPreventExitStatus=${TURNED_AWAY}
@@ -54,9 +61,9 @@ WantedBy=default.target
 }
 
 /** Writes the service and starts it, now and with the machine. */
-export const startService = async (box: Box, dir: string) => {
+export const startService = async (box: Box, dir: string, anyImage: boolean) => {
   await mkdir(unitDir(box), { recursive: true })
-  await writeFile(join(unitDir(box), NAME), unit(box, dir))
+  await writeFile(join(unitDir(box), NAME), unit(box, dir, anyImage))
   await must(box, 'systemctl', ['--user', 'daemon-reload'])
   await must(box, 'systemctl', ['--user', 'enable', NAME])
   await must(box, 'systemctl', ['--user', 'restart', NAME])

@@ -22,7 +22,14 @@ const create = (sandboxId = 'a', extra = {}) => ({
   onIdle: 'stop',
   ...extra,
 })
-const start = () => new Runner(new Docker(fake.run, dir, 'm1'), new Deadlines(join(dir, 'state.json')), () => now)
+const start = (anyImage = true) =>
+  new Runner(
+    new Docker(fake.run, dir, 'm1'),
+    new Deadlines(join(dir, 'state.json')),
+    () => now,
+    () => {},
+    anyImage,
+  )
 const status = (id: string) => fake.containers.get(`lunal-${id}`)?.status
 
 beforeEach(async () => {
@@ -197,4 +204,18 @@ test('nor one that was starting when it dropped', async () => {
   }
   await expect(runner.run('create', create())).rejects.toMatchObject({ code: 'unavailable' })
   expect(fake.containers.size).toBe(0)
+})
+
+test('runs only Lunal’s own image, unless the user allowed others', async () => {
+  runner = start(false)
+  fake.images.set('other:latest', 'sha256:other')
+  await runner.connected('img:latest', [], {})
+  await expect(runner.run('create', create('a', { image: 'other:latest' }))).rejects.toMatchObject({
+    code: 'invalid_request',
+    message: expect.stringContaining('--any-image'),
+  })
+  expect(fake.containers.size).toBe(0)
+  await runner.run('create', create('b'))
+  await start(true).run('create', create('c', { image: 'other:latest' }))
+  expect([...fake.containers.keys()]).toEqual(['lunal-b', 'lunal-c'])
 })

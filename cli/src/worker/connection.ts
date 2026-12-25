@@ -14,9 +14,11 @@ export const WORKER_PROTOCOL_VERSION = 1
 export const WORKER_PATH = '/api/worker'
 export const HEARTBEAT_MS = 15_000
 export const HELLO_TIMEOUT_MS = 10_000
+/** Core doesn't take this machine's token: it was removed, or paired again elsewhere. */
+export const UNAUTHORIZED = 4001
 /** Close codes after which reconnecting wouldn't help, and what to tell the user. */
 export const FINAL_CLOSES: Record<number, string> = {
-  4001:
+  [UNAUTHORIZED]:
     'Lunal no longer knows this machine: it was removed, or paired again. To use it, pair it again from Settings → Sandboxes.\n' +
     'If it still has containers, `npx lunal-cli@latest worker remove` deletes them.',
   4002: 'This version of lunal-cli is too old for Lunal. Run `npx lunal-cli@latest worker start` instead (with --service if it runs in the background).',

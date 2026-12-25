@@ -1,3 +1,4 @@
+import { readFile, stat } from 'node:fs/promises'
 import type { RunDocker } from '../src/worker/docker.js'
 
 interface Container {
@@ -11,7 +12,9 @@ interface Container {
 export class FakeDocker {
   containers = new Map<string, Container>()
   images = new Map<string, string>()
-  calls: { args: string[]; env?: Record<string, string> }[] = []
+  networks = new Map<string, string[]>()
+  /** Every command, with the lines of its `--env-file` and that file's mode. */
+  calls: { args: string[]; env: string[]; mode?: number }[] = []
   /** Set to make pulls fail, or commands wait. */
   pullFails = false
   down = false
@@ -32,8 +35,11 @@ export class FakeDocker {
     return this.calls.filter(({ args }) => args[0] === command)
   }
 
-  run: RunDocker = async (args, options = {}) => {
-    this.calls.push({ args, env: options.env })
+  run: RunDocker = async (args) => {
+    const file = args[args.indexOf('--env-file') + 1]
+    if (args.includes('--env-file') && file) {
+      this.calls.push({ args, env: (await readFile(file, 'utf8')).split('\n').slice(0, -1), mode: (await stat(file)).mode & 0o777 })
+    } else this.calls.push({ args, env: [] })
     await this.before(args)
     const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
     const fail = (stderr: string, code = 1) => ({ code, stdout: '', stderr })
@@ -79,6 +85,12 @@ export class FakeDocker {
       case 'image':
         if (args[1] === 'rm') return ok()
         return this.images.has(last) ? ok(`${this.images.get(last)}\n`) : fail(`Error response from daemon: No such image: ${last}`)
+      case 'network':
+        if (args[1] === 'create') this.networks.set(last, args)
+        else if (args[1] === 'rm') this.networks.delete(last)
+        else if (!this.networks.has(last)) return fail(`Error response from daemon: network ${last} not found`)
+        else return ok(this.networks.get(last)!.includes('com.docker.network.bridge.enable_icc=false') ? 'false\n' : '\n')
+        return ok()
       case 'exec':
         return this.exec(args)
     }
