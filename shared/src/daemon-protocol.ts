@@ -24,6 +24,9 @@ export const DAEMON_PATH = '/api/daemon'
 /** Largest message either side accepts. */
 export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 
+/** Leave 32 KiB for the JSON and a 4096-character path (up to 6 bytes per escaped character). Base64 uses 4 bytes for every 3. */
+export const MAX_DAEMON_FILE_BYTES = Math.floor((MAX_MESSAGE_BYTES - 32 * 1024) / 4) * 3
+
 /** How long the daemon has after connecting to say hello. */
 export const HELLO_TIMEOUT_MS = 10_000
 
