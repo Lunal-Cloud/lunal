@@ -85,8 +85,10 @@ function KeyForm({ connector, kind, credential }: { connector: ConnectorInfo; ki
     (f) => !f.showWhen || f.showWhen.values.includes(values[f.showWhen.field] ?? ''),
   )
   const missing = form.some((f) => f.required && !values[f.key]?.trim())
-  // A picked option has its own keys page, or none (a custom endpoint).
-  const picked = connector.fields.flatMap((f) => f.options?.find((option) => option.value === values[f.key]) ?? [])[0]
+  // A picked option has its own keys page, or none (a custom endpoint). Other choices (a region) have no say.
+  const picked = connector.fields
+    .filter((f) => f.options?.some((option) => option.keysUrl))
+    .flatMap((f) => f.options?.find((option) => option.value === values[f.key]) ?? [])[0]
   const keysUrl = plan ? undefined : picked ? picked.keysUrl : connector.keysUrl
 
   const submit = async () => {

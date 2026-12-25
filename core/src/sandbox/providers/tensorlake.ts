@@ -10,6 +10,8 @@ import { statusToKind, truncateOutput, withProviderErrors } from '../util.js'
  */
 
 const ID = 'tensorlake'
+/** Where its sandboxes' ports are, when it doesn't say. */
+const INGRESS = 'https://sandbox.tensorlake.ai'
 
 const classify = (error: unknown) => {
   if (error instanceof RemoteAPIError) return statusToKind(error.statusCode)
@@ -97,6 +99,21 @@ export const tensorlakeProvider: SandboxProvider = {
         timeout: Math.ceil(input.timeoutMs / 1000),
       })
       return { exitCode: result.exitCode, stdout: truncateOutput(result.stdout), stderr: truncateOutput(result.stderr) }
+    }),
+
+  // Open without Tensorlake's sign-in, which a WebSocket can't send. That's one setting for every port, so
+  // it's left alone where the user has opened others behind it.
+  getBrowserUrl: (credentials, externalId, port) =>
+    call(async () => {
+      const sandbox = await connect(credentials, externalId)
+      let info = await sandbox.info()
+      const ports = info.exposedPorts ?? []
+      if (!info.allowUnauthenticatedAccess || !ports.includes(port)) {
+        if (!info.allowUnauthenticatedAccess && ports.some((open) => open !== port)) return null
+        info = await sandbox.update({ allowUnauthenticatedAccess: true, exposedPorts: [...new Set([...ports, port])] })
+      }
+      const ingress = new URL(info.ingressEndpoint ?? INGRESS)
+      return { url: `${ingress.protocol}//${port}-${info.sandboxId}.${ingress.host}` }
     }),
 
   keepAwake: (credentials, externalId) =>

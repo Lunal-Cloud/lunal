@@ -13,7 +13,7 @@ import { prisma } from '../lib/prisma.js'
 import { callDaemon, daemonStatus, daemonTokenVersion, followDaemon, notifyDaemon, waitForDaemon } from './daemon-gateway.js'
 import { ensureDaemon } from './daemon-service.js'
 import { freshenGitLogin } from './git-login.js'
-import { getSandboxBrowserUrl, sandboxToucher, withSandboxAwake } from './sandbox-service.js'
+import { daemonSocketUrl, getSandboxBrowserUrl, sandboxToucher, withSandboxAwake } from './sandbox-service.js'
 import { liveSharedVars } from './sandbox-vars.js'
 import { taskSandbox } from './task-service.js'
 import { getOrProvisionUser } from './user-service.js'
@@ -440,11 +440,8 @@ const handleConnection = (socket: WebSocket, taskId: string, origin: string | un
     // The daemon that will check the ticket: it may have changed while the URL was fetched.
     const version = daemonTokenVersion(sandboxId)
     if (!base || version === undefined || shell.dead || shell.socket !== socket || shell.sandboxId !== sandboxId) return
-    const url = new URL(base)
-    url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:'
-    url.pathname = `${url.pathname.replace(/\/+$/, '')}${DAEMON_TERMINAL_PATH}`
     shell.offeredTo = socket
-    send(socket, { type: 'direct', url: url.toString(), ticket: terminalTicket(sandboxId, version, shell.id) })
+    send(socket, { type: 'direct', url: daemonSocketUrl(base, DAEMON_TERMINAL_PATH), ticket: terminalTicket(sandboxId, version, shell.id) })
   }
 
   /** Hands the shell to this browser: replays what it has missed, then goes live. */

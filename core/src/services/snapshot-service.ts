@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
+import { MAX_DAEMON_FILE_BYTES } from '@lunal/shared'
 import type { Prisma, Sandbox, Task } from '../generated/prisma/client.js'
 import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
@@ -33,8 +34,6 @@ const KEEP_SNAPSHOTS = 2
 const SCRIPT_TIMEOUT_MS = 5 * 60_000
 const TRANSFER_TIMEOUT_MS = 10 * 60_000
 const URL_TTL_SECONDS = 30 * 60
-/** Largest file moved through the daemon when the sandbox has no curl. */
-const DAEMON_TRANSFER_BYTES = 12 * 1024 * 1024
 const AGENT_FILE = 'agent.tar.gz'
 const IGNORED_FILE = 'ignored.tar.gz'
 const MARKER = '__LUNAL_SNAPSHOT__'
@@ -272,6 +271,9 @@ const resultLine = (stdout: string) =>
 const fail = (code: string, what: string, output: { stdout: string; stderr: string }) =>
   new HttpError(422, code, `${what}: ${tail(output.stderr || output.stdout)}`)
 
+const tooLargeWithoutCurl = (file: string) =>
+  new HttpError(422, 'snapshot_too_large', `The snapshot’s ${file} is too large to move without curl.`)
+
 /** Uploads files from a sandbox folder to R2: by the sandbox itself when it has curl, else through the daemon. */
 const upload = async (userId: string, sandboxId: string, dir: string, prefix: string, files: string[]) => {
   const urls = await Promise.all(files.map((file) => presignPut(`${prefix}${file}`, URL_TTL_SECONDS)))
@@ -288,11 +290,10 @@ const upload = async (userId: string, sandboxId: string, dir: string, prefix: st
       userId,
       sandboxId,
       'fs.read',
-      { path: `${dir}/${file}`, maxBytes: DAEMON_TRANSFER_BYTES },
+      { path: `${dir}/${file}`, maxBytes: MAX_DAEMON_FILE_BYTES },
       { timeoutMs: 120_000 },
     )
-    if (read.type !== 'file' || read.tooLarge)
-      throw new HttpError(422, 'snapshot_too_large', `The snapshot’s ${file} is too large to move without curl.`)
+    if (read.type !== 'file' || read.tooLarge) throw tooLargeWithoutCurl(file)
     await putObject(`${prefix}${file}`, Buffer.from(read.base64, 'base64'), 'application/octet-stream')
   }
 }
@@ -311,7 +312,14 @@ const download = async (userId: string, sandboxId: string, dir: string, prefix: 
   for (const file of files) {
     const object = await getObject(`${prefix}${file}`)
     if (!object) throw new HttpError(404, 'snapshot_missing', `The snapshot’s ${file} is missing.`)
-    const base64 = Buffer.from(await object.arrayBuffer()).toString('base64')
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of object.body ?? []) {
+      size += chunk.byteLength
+      if (size > MAX_DAEMON_FILE_BYTES) throw tooLargeWithoutCurl(file)
+      chunks.push(chunk)
+    }
+    const base64 = Buffer.concat(chunks, size).toString('base64')
     await callSandbox(userId, sandboxId, 'fs.write', { path: `${dir}/${file}`, base64 }, { timeoutMs: 120_000 })
   }
 }

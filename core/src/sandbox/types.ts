@@ -259,8 +259,10 @@ export interface SandboxProvider extends Connector {
   getPreviewUrl?(credentials: Credentials, externalId: string, port: number): Promise<PreviewUrl>
   /**
    * A URL for a port a browser can open with nothing more (no header), for
-   * terminals straight from the daemon. Null when this sandbox has none (a
-   * private one, or the port wasn't opened when it was made). Optional.
+   * terminals and the desktop straight from the daemon. Opens the port if it
+   * isn't, and gives the same URL when asked again; never opens or changes any
+   * other. Null when this sandbox has none (a private one, or the port wasn't
+   * opened when it was made). Core checks that it carries WebSockets. Optional.
    */
   getBrowserUrl?(credentials: Credentials, externalId: string, port: number): Promise<BrowserUrl | null>
   /**

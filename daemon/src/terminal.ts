@@ -312,7 +312,7 @@ export const registerTerminal = (rpc: Rpc) => {
   core = rpc
   rpc.on('terminal.open', async (raw) => {
     const params = p.object(raw)
-    const id = p.string(params, 'id', 64)
+    const id = p.frameId(params)
     const cols = p.int(params, 'cols', 10, 500)
     const rows = p.int(params, 'rows', 5, 200)
     const cwd = p.optionalPath(params, 'cwd')

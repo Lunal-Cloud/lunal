@@ -14,6 +14,8 @@ import { env } from '../../config/env.js'
 
 const ID = 'northflank'
 const IMAGE = env.SANDBOX_IMAGE
+/** Goes in the port's public address. */
+const PORT_NAME = 'lunal'
 
 /** Our sizes on Northflank's compute plans. */
 const PLANS: Record<MachineSize, string> = {
@@ -136,6 +138,24 @@ export const northflankProvider: SandboxProvider = {
         stdout: truncateOutput(result.stdOut),
         stderr: truncateOutput(result.stdErr || (result.commandResult.status === 'Failure' ? (result.commandResult.message ?? '') : '')),
       }
+    }),
+
+  // Setting ports replaces them all, so a service the user has given ports of their own is left as it is.
+  getBrowserUrl: (credentials, externalId, port) =>
+    call(async () => {
+      const api = await client(credentials)
+      const parameters = where(credentials, externalId)
+      const find = async () => (await api.get.service.ports({ parameters })).data.ports
+      let ports = await find()
+      if (!ports.length) {
+        await api.update.service.ports({
+          parameters,
+          data: { ports: [{ name: PORT_NAME, internalPort: port, public: true, protocol: 'HTTP' }] },
+        })
+        ports = await find()
+      }
+      const found = ports.find((open) => open.internalPort === port && open.public)
+      return found?.dns ? { url: `https://${found.dns}` } : null
     }),
 
   // A stopped (scaled to zero) service comes back with one instance.

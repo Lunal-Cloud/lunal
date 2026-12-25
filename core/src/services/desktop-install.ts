@@ -17,34 +17,64 @@ const PACKAGES = [
 ].join(' ')
 
 /**
+ * FFmpeg's libraries, which KasmVNC loads to send the screen as H.264 video.
+ * Named by version, so by system. Without them it sends images.
+ */
+const VIDEO_LIBRARIES = `case "$VERSION_CODENAME" in
+        trixie) video="libavcodec61 libavformat61 libavutil59 libswscale8";;
+        bookworm) video="libavcodec59 libavformat59 libavutil57 libswscale6";;
+        noble) video="libavcodec60 libavformat60 libavutil58 libswscale7";;
+        jammy) video="libavcodec58 libavformat58 libavutil56 libswscale5";;
+      esac`
+
+/**
  * Installs whatever's missing: KasmVNC (from its GitHub release) and the desktop's
  * packages. Run on first start, or ahead of time when building a sandbox template.
+ * A desktop that's there without the video libraries is left as it is: it works.
+ * One at a time: an install can outlive the server that asked for it, so another
+ * start waits for it, then finds everything there. The system's own (its updates
+ * at boot) are waited for too.
  */
 export const installCommand = () => `
 D=${DIR}; mkdir -p $D
 SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo -n"
 has_kasm() { Xvnc -version 2>&1 | grep -q KasmVNC; }
-missing=0; for tool in kasmvncpasswd xfce4-session xfce4-panel xfce4-terminal thunar mousepad dbus-launch xdotool chromium import xdpyinfo; do
-  command -v $tool >/dev/null 2>&1 || missing=1
-done
-has_kasm || missing=1
-[ -d /usr/share/themes/Adwaita-dark ] || missing=1
-if [ $missing = 1 ]; then
+# What it starts doesn't keep our lock.
+apt() { $SUDO apt-get -o DPkg::Lock::Timeout=200 "$@" 9>&-; }
+is_missing() {
+  for tool in kasmvncpasswd xfce4-session xfce4-panel xfce4-terminal thunar mousepad dbus-launch xdotool chromium import xdpyinfo; do
+    command -v $tool >/dev/null 2>&1 || return 0
+  done
+  has_kasm && [ -d /usr/share/themes/Adwaita-dark ] && return 1
+  return 0
+}
+if is_missing; then (
+  flock -w 240 9 || { echo "The desktop is still being installed. Try again in a minute." >&2; exit 1; }
+  hash -r; is_missing || exit 0
   . /etc/os-release
   case " ${SUPPORTED_SYSTEMS} " in *" $ID:\${VERSION_CODENAME:-} "*) ;; *)
     echo "The desktop needs Debian 12 or 13, or Ubuntu 22.04 or 24.04; this sandbox runs \${PRETTY_NAME:-another system}." >&2; exit 127;;
   esac
   export DEBIAN_FRONTEND=noninteractive
-  {
-    $SUDO apt-get update -qq || exit 1
+  (
+    # Its lock is one apt doesn't wait for by itself.
+    tries=0
+    until apt update -qq; do
+      tries=$((tries + 1))
+      [ $tries -lt 60 ] && tail -n 3 $D/install.log | grep -q 'Could not get lock' || exit 1
+      sleep 2
+    done
     deb=""
     if ! has_kasm; then
-      command -v curl >/dev/null 2>&1 || $SUDO apt-get install -y -qq --no-install-recommends curl ca-certificates || exit 1
+      command -v curl >/dev/null 2>&1 || apt install -y -qq --no-install-recommends curl ca-certificates || exit 1
       deb=$D/kasmvnc.deb
       curl -fsSL -o $deb "https://github.com/kasmtech/KasmVNC/releases/download/v${KASMVNC_VERSION}/kasmvncserver_\${ID}_\${VERSION_CODENAME}_${KASMVNC_VERSION}_$(dpkg --print-architecture).deb" || exit 1
     fi
-    $SUDO apt-get install -y -qq --no-install-recommends $deb ${PACKAGES}
-  } > $D/install.log 2>&1 || { echo "Installing the desktop failed: $(tail -c 400 $D/install.log)" >&2; exit 1; }
+    apt install -y -qq --no-install-recommends $deb ${PACKAGES} && {
+      ${VIDEO_LIBRARIES}
+      apt install -y -qq --no-install-recommends $video || true
+    }
+  ) > $D/install.log 2>&1 || { echo "Installing the desktop failed: $(tail -c 400 $D/install.log)" >&2; exit 1; }
   rm -f $D/kasmvnc.deb
-fi
+) 9> $D/install.lock || exit $?; fi
 `

@@ -20,12 +20,16 @@ const environments = [
 ]
 
 describe('groupThreads', () => {
-  test('lists every environment by name, with its threads newest first', () => {
-    const groups = groupThreads([thread('old', 1), thread('new', 2)], environments)
+  test('puts the environment used last first, with its threads newest first', () => {
+    const groups = groupThreads([thread('old', 1), thread('new', 3), thread('other', 2, { environmentId: 'e2' })], environments)
     expect(groups.map((g) => [g.name, g.threads.map((t) => t.id)])).toEqual([
-      ['Inference', []],
       ['transport', ['new', 'old']],
+      ['Inference', ['other']],
     ])
+  })
+
+  test('leaves out environments with no threads', () => {
+    expect(groupThreads([thread('a', 1)], environments).map((g) => g.name)).toEqual(['transport'])
   })
 
   test('puts threads without a known environment under their repo, last', () => {
@@ -33,11 +37,11 @@ describe('groupThreads', () => {
       [
         thread('a', 1, { environmentId: null }),
         thread('b', 2, { environmentId: 'deleted' }),
-        thread('c', 3, { environmentId: null, repoFullName: '' }),
+        thread('c', 0, { environmentId: null, repoFullName: '' }),
       ],
       environments,
     )
-    expect(groups.slice(2).map((g) => [g.name, g.environmentId, g.threads.map((t) => t.id)])).toEqual([
+    expect(groups.map((g) => [g.name, g.environmentId, g.threads.map((t) => t.id)])).toEqual([
       ['me/repo', null, ['b', 'a']],
       ['No environment', null, ['c']],
     ])
@@ -48,7 +52,7 @@ describe('visibleThreads', () => {
   const group = groupThreads(
     [thread('a', 5), thread('b', 4), thread('c', 3), thread('d', 2, { status: 'RUNNING' }), thread('e', 1)],
     environments,
-  )[1]!
+  )[0]!
   const ids = (options: Parameters<typeof visibleThreads>[1]) => visibleThreads(group, options).map((t) => t.id)
 
   test('open: the first few, plus running ones and the one open', () => {

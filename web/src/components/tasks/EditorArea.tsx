@@ -1,4 +1,4 @@
-import { memo, useCallback, type ReactNode } from 'react'
+import { memo, useCallback, useMemo, type ReactNode } from 'react'
 import { IconCheck, IconCode, IconMore } from '@/icons'
 import DiffViewer from '@/components/tasks/DiffViewer'
 import { EditorActionsContext } from '@/components/tasks/editorActions'
@@ -42,7 +42,7 @@ export default function EditorArea({
   onSearch: () => void
 }) {
   const readOnly = task.status === 'RUNNING' || task.archived
-  const menu = <EditorMenu tabs={tabs} onQuickOpen={onQuickOpen} onSearch={onSearch} />
+  const menu = useMemo(() => <EditorMenu tabs={tabs} onQuickOpen={onQuickOpen} onSearch={onSearch} />, [tabs, onQuickOpen, onSearch])
 
   return (
     <EditorActionsContext.Provider value={menu}>

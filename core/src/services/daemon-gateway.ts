@@ -1,11 +1,14 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import {
   CloseCode,
   DAEMON_PATH,
-  decodeTerminalData,
+  DAEMON_SOCKET_PATH,
+  decodeDaemonFrame,
+  encodeWsMessage,
+  maxPreviewMessageBytes,
   HEARTBEAT_MS,
   HELLO_TIMEOUT_MS,
   MAX_MESSAGE_BYTES,
@@ -53,6 +56,8 @@ interface DaemonConnection {
   protocol: number
   /** The port it serves shells on straight to browsers, if it does. */
   terminalPort: number | null
+  /** Whether the daemon accepts binary preview WebSocket frames (`ws.send`). */
+  binaryPreview: boolean
   /** The token version it connected with (null: a legacy token), to key its terminal tickets. */
   tokenVersion: number | null
   connectedAt: Date
@@ -75,9 +80,62 @@ const isLive = (status: string) => status === 'STARTING' || status === 'RUNNING'
 
 /** Takes daemon WebSocket upgrades. Returns false for any other path. */
 export const handleDaemonUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-  if (new URL(req.url ?? '/', 'http://core').pathname !== DAEMON_PATH) return false
+  const { pathname } = new URL(req.url ?? '/', 'http://core')
+  if (pathname === DAEMON_SOCKET_PATH) {
+    acceptLink(req, socket, head)
+    return true
+  }
+  if (pathname !== DAEMON_PATH) return false
   wss.handleUpgrade(req, socket, head, (ws) => accept(ws))
   return true
+}
+
+/*
+ * Connections daemons open for one busy socket each (see DAEMON_SOCKET_PATH).
+ * Core offers one with a token that works once; whoever offered it takes it.
+ */
+const offers = new Map<string, { sandboxId: string; socket: WebSocket | null }>()
+const links = new Map<string, Set<WebSocket>>()
+
+const acceptLink = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  const offer = offers.get(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '')
+  if (!offer || offer.socket) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
+    return void socket.destroy()
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    offer.socket = ws
+    // Nothing is read until there's a browser to pass it to.
+    ws.pause()
+    const open = links.get(offer.sandboxId) ?? new Set()
+    links.set(offer.sandboxId, open.add(ws))
+    ws.on('error', () => ws.terminate())
+    ws.on('close', () => {
+      open.delete(ws)
+      if (!open.size && links.get(offer.sandboxId) === open) links.delete(offer.sandboxId)
+    })
+  })
+}
+
+/** Offers the sandbox's daemon a connection for one socket. `take` ends the offer: the connection, paused, if it was used and is still open. */
+export const offerLink = (sandboxId: string) => {
+  const token = randomBytes(32).toString('base64url')
+  const offer = { sandboxId, socket: null as WebSocket | null }
+  offers.set(token, offer)
+  return {
+    token,
+    take: (used: boolean) => {
+      offers.delete(token)
+      if (used && offer.socket?.readyState === offer.socket?.OPEN) return offer.socket
+      offer.socket?.terminate()
+      return null
+    },
+  }
+}
+
+/** Ends the sandbox's connections of that kind, with its daemon's. */
+const closeLinks = (sandboxId: string) => {
+  for (const socket of links.get(sandboxId) ?? []) socket.terminate()
 }
 
 const accept = (socket: WebSocket) => {
@@ -87,11 +145,12 @@ const accept = (socket: WebSocket) => {
 
   socket.on('message', (data: RawData, isBinary) => {
     if (isBinary) {
-      // Terminal output, the one stream sent binary (no base64, no JSON).
+      // Terminal output, preview HTTP chunks, and preview/desktop WebSocket frames (no base64, no JSON).
       if (!connection) return
       connection.lastSeenAt = Date.now()
-      const frame = decodeTerminalData(Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data)]))
-      if (frame) bus.emit(`event:${connection.sandboxId}`, 'terminal.data', frame)
+      const frame = decodeDaemonFrame(Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data)]))
+      if (frame && (frame.kind === 'terminal.data' || connection.binaryPreview))
+        bus.emit(`event:${connection.sandboxId}`, frame.kind, frame)
       return
     }
     const message = parseDaemonMessage(data.toString())
@@ -100,7 +159,7 @@ const accept = (socket: WebSocket) => {
     if (!connection) {
       if (message.type !== 'hello' || greeting) return
       greeting = true
-      void greet(socket, message.token, message.protocol, message.version, message.terminalPort).then(
+      void greet(socket, message.token, message.protocol, message.version, message.terminalPort, message.binaryPreview).then(
         (accepted) => {
           clearTimeout(helloTimer)
           connection = accepted
@@ -151,7 +210,14 @@ const accept = (socket: WebSocket) => {
 }
 
 /** Checks a hello and registers the daemon. Null when it was turned away (the socket is closed). */
-const greet = async (socket: WebSocket, token: string, protocol: number, version: string, terminalPort?: number) => {
+const greet = async (
+  socket: WebSocket,
+  token: string,
+  protocol: number,
+  version: string,
+  terminalPort?: number,
+  binaryPreview?: boolean,
+) => {
   const load = (id: string) => prisma.sandbox.findUnique({ where: { id }, select: { id: true, status: true, tokenVersion: true } })
   const current = await verifyDaemonToken(token, load)
   const sandbox = current ?? (await verifyLegacyDaemonToken(token, load))
@@ -186,6 +252,7 @@ const greet = async (socket: WebSocket, token: string, protocol: number, version
     version,
     protocol,
     terminalPort: terminalPort ?? null,
+    binaryPreview: binaryPreview === true,
     tokenVersion: current ? sandbox.tokenVersion : null,
     connectedAt: new Date(),
     lastSeenAt: Date.now(),
@@ -193,7 +260,15 @@ const greet = async (socket: WebSocket, token: string, protocol: number, version
   }
   connections.set(sandboxId, connection)
   previous?.socket.close(CloseCode.Replaced, 'another daemon connected')
-  send(socket, { type: 'welcome', sandboxId, heartbeatMs: HEARTBEAT_MS, binaryTerminal: true, desktopStart: true, previewLinks: true })
+  send(socket, {
+    type: 'welcome',
+    sandboxId,
+    heartbeatMs: HEARTBEAT_MS,
+    binaryTerminal: true,
+    binaryPreview: connection.binaryPreview,
+    desktopStart: true,
+    previewLinks: true,
+  })
   console.log('[daemon] connected', sandboxId, `v${version}`)
   bus.emit(`connect:${sandboxId}`)
   return connection
@@ -246,6 +321,20 @@ export const notifyDaemon = <N extends DaemonNotification>(sandboxId: string, me
   return true
 }
 
+/** Sends a preview/desktop WebSocket message: raw binary frame when the daemon supports it, else base64 JSON. */
+export const sendDaemonWsMessage = (sandboxId: string, id: string, bytes: Uint8Array, binary: boolean) => {
+  const connection = connections.get(sandboxId)
+  if (!connection || connection.socket.readyState !== connection.socket.OPEN) return 'disconnected'
+  if (bytes.byteLength > maxPreviewMessageBytes(connection.binaryPreview)) return 'too_large'
+  if (connection.binaryPreview) {
+    connection.socket.send(encodeWsMessage(id, bytes, binary))
+  } else {
+    const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    send(connection.socket, { type: 'notify', method: 'ws.send', params: { id, data: buf.toString('base64'), binary } })
+  }
+  return 'sent'
+}
+
 /** Resolves once the sandbox's daemon is connected; false if it doesn't connect within `timeoutMs`. */
 export const waitForDaemon = (sandboxId: string, timeoutMs: number) =>
   new Promise<boolean>((resolve) => {
@@ -294,6 +383,7 @@ export const onDaemonEvent = (event: DaemonEvent, listener: (sandboxId: string, 
 /** Drops the sandbox's daemon, if connected: its sandbox has ended, or its tokens were revoked. The daemon exits. */
 export const disconnectDaemon = (sandboxId: string, reason = 'sandbox ended') => {
   connections.get(sandboxId)?.socket.close(CloseCode.Unauthorized, reason)
+  closeLinks(sandboxId)
 }
 
 /**
@@ -311,6 +401,7 @@ export const raiseTokenFloor = (sandboxId: string, version: number) => {
 /** Closes every daemon connection so they reconnect to the next instance. For shutdown. */
 export const closeDaemonConnections = () => {
   for (const connection of connections.values()) connection.socket.close(1001, 'core restarting')
+  for (const sandboxId of [...links.keys()]) closeLinks(sandboxId)
 }
 
 // Drops daemons that went silent without closing (a dead network, a frozen sandbox).
@@ -321,6 +412,7 @@ setInterval(() => {
     if (connection.lastSeenAt < cutoff) {
       console.warn('[daemon] silent, dropping', connection.sandboxId)
       connection.socket.terminate()
+      closeLinks(connection.sandboxId)
     } else if (legacyOver && connection.tokenVersion === null) {
       // Past the cutoff, a daemon still on a legacy token goes; its next use starts one with a current token.
       connection.socket.close(CloseCode.Unauthorized, 'token retired')

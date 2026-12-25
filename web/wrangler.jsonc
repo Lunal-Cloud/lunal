@@ -1,11 +1,19 @@
-// The web app on Workers: the Vite build served as static assets, no server code.
-// Any path that isn't a file (/tasks/…, /settings/…) gets index.html, so the app's
-// own router handles it.
+// The web app on Workers: the Vite build served as static assets. Any path that isn't
+// a file (/tasks/…, /settings/…) gets index.html, so the app's own router handles it.
+// The only server code is worker/: Clerk's API at /__clerk. It needs the secret
+// CLERK_SECRET_KEY, and is used once VITE_CLERK_PROXY_URL is set (SELF_HOSTING.md).
 {
   "name": "lunal",
+  "main": "./worker/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/__clerk/*"]
+  },
+  // Public, the same as in .env.production.
+  "vars": {
+    "CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsubHVuYWwuY2xvdWQk"
   }
 }
