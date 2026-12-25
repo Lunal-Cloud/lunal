@@ -9,6 +9,8 @@ import ToastHost from '@/components/shared/ToastHost'
 import { isWaking, wakingRetryDelay } from '@/lib/waking'
 
 const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY
+// Clerk through the app's own domain (web/worker). Unset: straight to Clerk.
+const clerkProxyUrl = import.meta.env.VITE_CLERK_PROXY_URL || undefined
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
   return (
@@ -57,6 +59,7 @@ function ThemedApp({ children }: { children: React.ReactNode }) {
   return (
     <ClerkProvider
       publishableKey={clerkPublishableKey}
+      proxyUrl={clerkProxyUrl}
       routerPush={(to) => navigate(to)}
       routerReplace={(to) => navigate(to, { replace: true })}
       afterSignOutUrl="/auth"
