@@ -11,7 +11,7 @@ import { DESKTOP_DIR as DIR, installCommand } from './desktop-install.js'
 import { previewOrigin } from '../lib/preview-url.js'
 import { callDaemon, daemonStatus, notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
 import { BINARY, callSandbox, INSTALL_DIR, prepareScreen } from './daemon-service.js'
-import { AUTHORIZATION_VAR, startScreen, STOP_SCREEN } from './windows-screen.js'
+import { AUTHORIZATION_VAR, SCREEN_DOWNLOADING, startScreen, STOP_SCREEN } from './windows-screen.js'
 import { daemonSocketUrl, endSandboxScreen, getSandboxBrowserUrl, getSandboxScreen, sandboxToucher } from './sandbox-service.js'
 
 export { DESKTOP_PORT }
@@ -217,6 +217,8 @@ export interface DesktopSession {
   directUrl?: string
   /** The provider's viewer instead, of the machine's own screen: it doesn't report to the page framing it. */
   hosted?: true
+  /** With `hosted`: Lunal's viewer will do, once what it needs has downloaded (see readyScreen). */
+  soon?: true
 }
 
 const SCREEN_LINK_MS = 12 * 60 * 60_000
@@ -377,19 +379,43 @@ export const serveAgentDesktops = () =>
     )
   })
 
-/** Gets a Windows sandbox's own screen streaming. False when it can't be, for now or at all. */
-const bringUpScreen = async (userId: string, sandboxId: string) => {
+/** Gets a Windows sandbox's own screen streaming. 'soon' while what it needs downloads, 'no' when it can't be. */
+const bringUpScreen = async (userId: string, sandboxId: string): Promise<'ready' | 'soon' | 'no'> => {
+  let soon = false
   try {
     const started = await exec(userId, sandboxId, startScreen(`${INSTALL_DIR}/${BINARY}.exe`), 30_000, {
       [AUTHORIZATION_VAR]: desktopAuthorization(sandboxId),
     })
-    if (started.stdout.includes('READY')) return true
+    if (started.stdout.includes('READY')) return 'ready'
+    soon = started.stdout.includes(SCREEN_DOWNLOADING)
+    console.log('[desktop] windows screen not up', sandboxId, (started.stdout || started.stderr).trim().slice(-600))
   } catch (error) {
     console.warn('[desktop] windows screen failed', sandboxId, errorReason(error))
   }
   // Still downloading, or a sandbox from before it was: ready for a later start.
   void prepareScreen(sandboxId).catch(() => {})
-  return false
+  return soon ? 'soon' : 'no'
+}
+
+/** The link to a Windows sandbox's own screen, in our viewer, once it's streaming. */
+const windowsScreen = async (userId: string, sandboxId: string): Promise<DesktopSession | 'soon' | 'no'> => {
+  lookForDirect(userId, sandboxId)
+  const up = await bringUpScreen(userId, sandboxId)
+  if (up !== 'ready') return up
+  const url = `${previewOrigin(sandboxId, DESKTOP_PORT)}${desktopLinkPrefix(userId, sandboxId)}/`
+  const direct = await directStream(userId, sandboxId)
+  return { url, ...(direct && { directUrl: `${url}?${new URLSearchParams({ direct })}` }) }
+}
+
+/**
+ * For a page showing a Windows screen in its provider's viewer meanwhile
+ * (`soon`): the link to it in ours, or null when it isn't ready yet.
+ */
+export const readyScreen = async (userId: string, taskId: string) => {
+  const sandbox = await liveSandbox(userId, taskId)
+  if (sandbox.os !== 'windows') return null
+  const session = await windowsScreen(userId, sandbox.id)
+  return typeof session === 'string' ? null : session
 }
 
 /**
@@ -400,13 +426,9 @@ const bringUpScreen = async (userId: string, sandboxId: string) => {
 export const startDesktop = async (userId: string, taskId: string, { video = false } = {}): Promise<DesktopSession> => {
   const sandbox = await liveSandbox(userId, taskId)
   if (ownScreen(sandbox)) {
-    if (video && sandbox.os === 'windows') lookForDirect(userId, sandbox.id)
-    if (video && sandbox.os === 'windows' && (await bringUpScreen(userId, sandbox.id))) {
-      const url = `${previewOrigin(sandbox.id, DESKTOP_PORT)}${desktopLinkPrefix(userId, sandbox.id)}/`
-      const direct = await directStream(userId, sandbox.id)
-      return { url, ...(direct && { directUrl: `${url}?${new URLSearchParams({ direct })}` }) }
-    }
-    return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true }
+    const own = video && sandbox.os === 'windows' ? await windowsScreen(userId, sandbox.id) : 'no'
+    if (typeof own !== 'string') return own
+    return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true, ...(own === 'soon' && { soon: true }) }
   }
   lookForDirect(userId, sandbox.id)
   await bringUp(userId, sandbox.id)

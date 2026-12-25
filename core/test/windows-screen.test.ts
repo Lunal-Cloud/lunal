@@ -32,7 +32,7 @@ vi.mock('../src/services/sandbox-service.ts', async (original) => ({
   getSandboxScreen: async () => 'https://provider.example/screen',
   endSandboxScreen: mocks.end,
 }))
-const { startDesktop, stopDesktop } = await import('../src/services/desktop-service.ts')
+const { readyScreen, startDesktop, stopDesktop } = await import('../src/services/desktop-service.ts')
 const { desktopAuthorization, DESKTOP_PORT } = await import('../src/services/desktop-access.ts')
 
 const PROVIDERS = { url: 'https://provider.example/screen', hosted: true }
@@ -65,6 +65,14 @@ test('comes from its provider while Lunal’s can’t run, which is then made re
   mocks.exec.mockRejectedValueOnce(new Error('timed out'))
   await expect(startDesktop('u', 't', { video: true })).resolves.toEqual(PROVIDERS)
   expect(mocks.prepare).toHaveBeenCalledTimes(2)
+})
+
+test('is in its provider’s viewer only until what it needs has downloaded', async () => {
+  mocks.exec.mockResolvedValueOnce({ exitCode: 0, stdout: 'WAIT downloading\n', stderr: '' })
+  await expect(startDesktop('u', 't', { video: true })).resolves.toEqual({ ...PROVIDERS, soon: true })
+  mocks.exec.mockResolvedValueOnce({ exitCode: 0, stdout: 'WAIT downloading\n', stderr: '' })
+  await expect(readyScreen('u', 't')).resolves.toBeNull()
+  await expect(readyScreen('u', 't')).resolves.toEqual({ url: expect.stringContaining('/_desktop/') })
 })
 
 test('comes from its provider for a phone or an older browser, and on macOS', async () => {

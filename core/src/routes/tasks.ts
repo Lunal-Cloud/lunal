@@ -1,8 +1,16 @@
-import { Router } from 'express'
+import { Router, type Request } from 'express'
 import { z } from 'zod'
 import { requireAuth } from '../middleware/auth.js'
 import { SEARCH_QUERY_MAX, searchTasks } from '../services/task-search.js'
-import { desktopInUse, desktopAction, desktopScreenshot, startDesktop, stopDesktop } from '../services/desktop-service.js'
+import {
+  desktopInUse,
+  desktopAction,
+  desktopScreenshot,
+  readyScreen,
+  startDesktop,
+  stopDesktop,
+  type DesktopSession,
+} from '../services/desktop-service.js'
 import { createEntry, deleteEntries, listFiles, readFile, renameEntry, writeFile } from '../services/file-service.js'
 import { fileIndex, replaceInFiles, searchFiles, searchQuery } from '../services/search-service.js'
 import { discardFiles, getGitState, gitOperation, readGitVersion, runGit, stageFiles } from '../services/git-service.js'
@@ -295,16 +303,26 @@ tasksRouter.put('/:id/files/content', async (req, res) => {
   res.json({ data: await writeFile(req.user!.id, id, body) })
 })
 
-/** Starts the task's desktop and returns the link to its viewer. */
-tasksRouter.post('/:id/desktop', async (req, res) => {
-  const { id } = idParam.parse(req.params)
-  const { video } = z.object({ video: z.boolean().default(false) }).parse(req.body ?? {})
-  const session = await startDesktop(req.user!.id, id, { video })
+const reachableDesktop = async (req: Request, session: DesktopSession) => {
   const [url, directUrl] = await Promise.all([
     reachablePreview(req, session.url),
     session.directUrl ? reachablePreview(req, session.directUrl) : undefined,
   ])
-  res.json({ data: { ...session, url, ...(directUrl && { directUrl }) } })
+  return { ...session, url, ...(directUrl && { directUrl }) }
+}
+
+/** Starts the task's desktop and returns the link to its viewer. */
+tasksRouter.post('/:id/desktop', async (req, res) => {
+  const { id } = idParam.parse(req.params)
+  const { video } = z.object({ video: z.boolean().default(false) }).parse(req.body ?? {})
+  res.json({ data: await reachableDesktop(req, await startDesktop(req.user!.id, id, { video })) })
+})
+
+/** A Windows sandbox's screen in Lunal's viewer, or null while it isn't ready. */
+tasksRouter.post('/:id/desktop/screen', async (req, res) => {
+  const { id } = idParam.parse(req.params)
+  const session = await readyScreen(req.user!.id, id)
+  res.json({ data: session && (await reachableDesktop(req, session)) })
 })
 
 /** The page says someone is on the desktop: it counts as use of the sandbox. */

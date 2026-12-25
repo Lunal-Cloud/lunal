@@ -50,9 +50,12 @@ echo 0 > "$SCREEN/setup.begun"
 exit 1
 `
 
+/** What it's waiting for while ffmpeg downloads. */
+export const SCREEN_DOWNLOADING = 'WAIT downloading'
+
 /**
- * Starts the screen unless it's on, and prints READY; WAIT when it can't be
- * yet. It's a copy of the daemon's program (`daemon`, its path) under its own
+ * Starts the screen unless it's on, and prints READY; WAIT and why when it can't
+ * be yet (SCREEN_DOWNLOADING: it will be, by itself). It's a copy of the daemon's program (`daemon`, its path) under its own
  * name, as the daemon's start script ends, and looks for, whatever runs under
  * the daemon's. A new daemon brings a new copy.
  */
@@ -60,12 +63,13 @@ export const startScreen = (daemon: string) => String.raw`
 unset MSYS2_ARG_CONV_EXCL MSYS_NO_PATHCONV
 AUTHORIZATION="$${AUTHORIZATION_VAR}"; unset ${AUTHORIZATION_VAR}
 ${FOLDER}
-[ -f "$FFMPEG_READY" ] && grep -qa ${SCREEN_ARG} "${daemon}" || { echo WAIT; exit 0; }
+grep -qa ${SCREEN_ARG} "${daemon}" || { echo "WAIT the daemon is too old for it"; exit 0; }
+[ -f "$FFMPEG_READY" ] || { echo "${SCREEN_DOWNLOADING}"; exit 0; }
 up() { [ "$(printf 'Authorization: %s\n' "$AUTHORIZATION" | curl -s -o /dev/null -m 3 -w '%{http_code}' -H @- http://127.0.0.1:${DESKTOP_PORT}/)" = 200 ]; }
 SAME=0; cmp -s "${daemon}" "$SCREEN/lunal-screen.exe" && SAME=1
 [ $SAME = 1 ] && up && { echo READY; exit 0; }
 taskkill //F //T //IM lunal-screen.exe >/dev/null 2>&1 && sleep 0.5
-[ $SAME = 1 ] || cp -f "${daemon}" "$SCREEN/lunal-screen.exe" || { echo WAIT; exit 0; }
+[ $SAME = 1 ] || cp -f "${daemon}" "$SCREEN/lunal-screen.exe" || { echo "WAIT its program is in use"; exit 0; }
 printf '%s' "$AUTHORIZATION" > "$SCREEN/authorization"
 # A task runs in the signed-in session. As an administrator, so it can also click in windows that run as one.
 SCREEN_FOLDER="$(cygpath -w "$SCREEN")" powershell -NoProfile -Command '
@@ -77,7 +81,8 @@ $settings = New-ScheduledTaskSettingsSet -Priority 4 -ExecutionTimeLimit ([TimeS
 Register-ScheduledTask -Force -TaskName LunalScreen -Action $action -Principal $user -Settings $settings
 Start-ScheduledTask LunalScreen' >/dev/null 2>&1
 for i in $(seq 32); do up && { echo READY; exit 0; }; sleep 0.25; done
-echo WAIT
+# PowerShell writes it as UTF-16.
+echo "WAIT it didn't start: $(tr -d '\000\r' < "$SCREEN/screen.log" 2>/dev/null | tail -c 500 | tr '\n' ' ')"
 `
 
 /** Turns it off, for every viewer. */

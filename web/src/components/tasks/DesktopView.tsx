@@ -12,11 +12,22 @@ import { confirm } from '@/components/ui/ConfirmDialog'
 type Status =
   | { state: 'idle' }
   | { state: 'starting' }
-  | { state: 'connecting' | 'connected'; url: string; hosted: boolean; fallback?: string; providers?: boolean }
+  | { state: 'connecting' | 'connected'; url: string; hosted: boolean; fallback?: string; providers?: boolean; soon?: boolean }
   | { state: 'closed'; message: string }
 
 /** How long a stream straight from the sandbox gets to connect before going through Lunal instead. */
 const DIRECT_TIMEOUT_MS = 12_000
+
+/** How often a Windows screen shown by its provider meanwhile is looked for in our viewer, and how many times. */
+const SOON_EVERY_MS = 8000
+const SOON_TRIES = 75
+
+interface Session {
+  url: string
+  directUrl?: string
+  hosted?: boolean
+  soon?: boolean
+}
 
 /** How often a Mac's screen being used is passed on. */
 const ACTIVE_EVERY_MS = 60_000
@@ -60,24 +71,24 @@ export default function DesktopView({
   const ownScreen = os === 'windows' || os === 'macos'
   const origin = url ? new URL(url).origin : null
 
+  const connect = (session: Session) =>
+    setStatus({
+      state: 'connecting',
+      url: session.directUrl ?? session.url,
+      hosted: !!session.hosted,
+      // Straight from the sandbox: this if that doesn't connect, or drops.
+      fallback: session.directUrl && session.url,
+      providers: ownScreen && !session.hosted,
+      soon: session.soon,
+    })
+
   /** `video`: false to have a Windows screen in its provider's viewer. */
   const start = async (video = 'VideoDecoder' in window) => {
     setStatus({ state: 'starting' })
     try {
       // Starts the desktop the first time (a few seconds); instant after that.
-      const session = (await api.post(`/tasks/${task.id}/desktop`, { video }, { timeout: 330_000 })).data.data as {
-        url: string
-        directUrl?: string
-        hosted?: boolean
-      }
-      setStatus({
-        state: 'connecting',
-        url: session.directUrl ?? session.url,
-        hosted: !!session.hosted,
-        // Straight from the sandbox: this if that doesn't connect, or drops.
-        fallback: session.directUrl && session.url,
-        providers: ownScreen && !session.hosted,
-      })
+      const session = (await api.post(`/tasks/${task.id}/desktop`, { video }, { timeout: 330_000 })).data.data as Session
+      connect(session)
       onPower(true)
     } catch (error) {
       setStatus({ state: 'closed', message: apiErrorMessage(error, "Couldn't start the desktop.") })
@@ -161,6 +172,32 @@ export default function DesktopView({
     return () => window.removeEventListener('message', onMessage)
   }, [origin, hosted, fallBack])
 
+  // A new Windows sandbox is still downloading what our viewer needs: its provider's shows it meanwhile, and ours takes over.
+  const soon = shown?.soon ?? false
+  const connectRef = useRef(connect)
+  connectRef.current = connect
+  useEffect(() => {
+    if (!soon) return
+    let ended = false
+    let tries = 0
+    let timer: ReturnType<typeof setTimeout>
+    const look = async () => {
+      const session = (await api
+        .post(`/tasks/${task.id}/desktop/screen`, {}, { timeout: 60_000 })
+        .then(({ data }) => data.data)
+        .catch(() => null)) as Session | null
+      if (ended) return
+      if (session) connectRef.current(session)
+      else if (++tries < SOON_TRIES) timer = setTimeout(look, SOON_EVERY_MS)
+      else setStatus((s) => ('soon' in s ? { ...s, soon: false } : s))
+    }
+    timer = setTimeout(look, SOON_EVERY_MS)
+    return () => {
+      ended = true
+      clearTimeout(timer)
+    }
+  }, [soon, task.id])
+
   // A Mac's screen comes from its provider, so only this page can tell that someone is on it: with nothing
   // said, Lunal takes the Mac for idle, saves its work and removes it. (Windows' provider sees its use itself.)
   const watched = status.state === 'connected' && os === 'macos' && visible
@@ -190,7 +227,7 @@ export default function DesktopView({
   const busy = status.state === 'starting' || status.state === 'connecting'
   const tone = connected ? 'bg-success' : busy ? 'bg-warning animate-pulse' : status.state === 'closed' ? 'bg-danger' : 'bg-fg-faint'
   const label = connected
-    ? 'Connected'
+    ? `Connected, ${hosted ? 'in the provider’s viewer' : fallback ? 'straight from the sandbox' : 'through Lunal'}`
     : status.state === 'starting'
       ? 'Starting'
       : busy
@@ -211,6 +248,7 @@ export default function DesktopView({
         >
           <span className={`size-2 rounded-full ${tone}`} />
         </span>
+        {connected && soon && <span className="text-[12px] text-fg-subtle">Getting a faster screen ready…</span>}
         <span className="flex-1" />
         {connected && (
           <>
