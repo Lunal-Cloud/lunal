@@ -6,6 +6,14 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
 
+## cli 0.2.0 - 2026-12-26
+
+- `lunal-cli worker` runs your Lunal tasks on a Linux machine you own, each in its own Docker container. `connect` pairs the machine, `start` runs it again, `status` shows its containers and `remove` deletes them and unpairs it. Add `--service` to keep it running in the background.
+
+## web 0.1.0-beta.36 - 2026-12-26
+
+- Run tasks on your own Linux machine. Choose Add machine in Sandboxes and run the command it shows: each task gets its own Docker container there, and no ports need opening. Idle ones stop and keep their files.
+
 ## web 0.1.0-beta.35 - 2026-12-25
 
 - The Desktop view is smoother and uses less data: up to 60 frames a second, sent as video where the sandbox and your browser can.
@@ -64,7 +72,6 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## web 0.1.0-beta.29 - 2026-12-23
 
-- Run tasks on your own Linux machine. Choose Add machine in Sandboxes and run the command it shows: each task gets its own Docker container there, and no ports need opening. Idle ones stop and keep their files.
 - New Claude Code models show in the picker right away. Before, an account that had used an older Claude Code kept seeing its old list. Open chats move to the new version with your next message.
 - Codex, OpenCode, Pi and Qwen, and Gemini and Kimi with an API key, are checked for new models once a day.
 - Agents in a sandbox no longer stay on the version they were installed with: one that's over a week old is updated before your message runs. If that fails, the old one goes on working.

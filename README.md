@@ -43,7 +43,9 @@ npx lunal-cli worker remove   # delete its containers and unpair it
 ```
 
 - **Use a machine without sensitive data.** Agents have full control of their container, which isolates less than a virtual machine, and can reach your network.
+- **On a cloud server, close off its metadata address.** Containers can reach `169.254.169.254`, which on many clouds hands out the server's own credentials. Use a server with no role attached, or block it: `sudo iptables -I DOCKER-USER -d 169.254.169.254 -p tcp --dport 80 -j DROP` (again after each restart).
 - The worker needs access to Docker, which is as good as root on the machine. Containers never get that access, and Lunal can only ask the worker to manage its own containers.
+- Only Lunal's own sandbox image runs there. To allow others already on the machine or from a registry, start the worker with `--any-image`.
 - Containers nobody uses are stopped and keep their files. While the machine is off, its tasks wait for it.
 - Reinstalled it, or got a new one? Use **Pair again** in the machine's menu, so its tasks stay with it.
 
