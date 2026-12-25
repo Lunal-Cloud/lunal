@@ -20,6 +20,8 @@ import { disconnectMachine, isMachineOnline } from './machine-gateway.js'
 export const MACHINE_PROVIDER = 'machine'
 const CODE_TTL_MS = 10 * 60_000
 const LABEL_TRIES = 3
+/** Pairings are kept this long past their time, for the dialog still asking about one. */
+const KEEP_PAIRINGS_MS = 24 * 60 * 60_000
 
 /** Says a pairing's id once its code is used, to answer the dialog waiting on it. In-process, like the machines' connections. */
 const paired = new EventEmitter().setMaxListeners(0)
@@ -34,6 +36,9 @@ const workerUrl = () => {
   return env.SANDBOX_API_URL.replace(/^ws(s?):/, 'http$1:').replace(/\/$/, '')
 }
 
+/** `text` as one word of a shell command. */
+const shellQuote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
+
 /** Makes a code, for a new machine or (with its credential) to pair one again. Cancels the user's unused ones. */
 export const createPairing = async (userId: string, { credentialId }: { credentialId?: string }) => {
   const url = workerUrl()
@@ -41,12 +46,25 @@ export const createPairing = async (userId: string, { credentialId }: { credenti
     const credential = await getCredential(userId, credentialId, 'SANDBOX')
     if (credential.provider !== MACHINE_PROVIDER) throw badRequest('not_a_machine', 'Only your own machines are paired.')
   }
-  await prisma.machinePairing.deleteMany({ where: { userId, usedAt: null } })
+  await prisma.machinePairing.deleteMany({
+    where: {
+      OR: [
+        { userId, usedAt: null },
+        // Anyone's old ones, as nothing else clears them.
+        { expiresAt: { lt: new Date(Date.now() - KEEP_PAIRINGS_MS) } },
+      ],
+    },
+  })
   const code = newPairingCode()
   const pairing = await prisma.machinePairing.create({
     data: { userId, credentialId: credentialId ?? null, codeHash: pairingCodeHash(code), expiresAt: new Date(Date.now() + CODE_TTL_MS) },
   })
-  return { id: pairing.id, command: `npx lunal-cli@latest worker connect ${code} --url ${url}`, expiresAt: pairing.expiresAt }
+  return {
+    id: pairing.id,
+    // The code is piped in (`echo` is the shell's own): as an argument, every user of the machine could read it.
+    command: `echo ${code} | npx lunal-cli@latest worker connect --url ${shellQuote(url)}`,
+    expiresAt: pairing.expiresAt,
+  }
 }
 
 /** `hostname`, or with the first number that makes it free. */
@@ -57,8 +75,13 @@ const freeLabel = (hostname: string, taken: Set<string>) => {
   }
 }
 
-/** Trades a code for the machine's token. Everything or nothing: a refused claim doesn't spend the code. */
-export const claimPairing = async (input: { code: string; machine: MachineFacts; version: string }) => {
+/**
+ * Trades a code for the machine's token. Everything or nothing: a refused claim
+ * doesn't spend the code. `machineId` is what the computer is paired as now:
+ * then only a code to pair that same machine again will do, as another would
+ * leave its containers with no one to manage them.
+ */
+export const claimPairing = async (input: { code: string; machine: MachineFacts; version: string; machineId?: string }) => {
   const codeHash = pairingCodeHash(input.code)
   const { hostname, cpus, memoryGB } = input.machine
   const facts = { hostname, cpus, memoryGB, workerVersion: input.version }
@@ -73,10 +96,18 @@ export const claimPairing = async (input: { code: string; machine: MachineFacts;
       const pairing = count === 1 ? await tx.machinePairing.findUnique({ where: { codeHash } }) : null
       if (!pairing) throw pairingInvalid()
       const { userId } = pairing
+      const samePairing = (machineId?: string) => {
+        if (!input.machineId || input.machineId === machineId) return
+        throw conflict(
+          'already_paired',
+          'This computer is already paired with Lunal. Use Pair again in its menu, or unpair it first with `lunal-cli worker remove`.',
+        )
+      }
 
       if (pairing.credentialId) {
         const machine = await tx.machine.findUnique({ where: { credentialId: pairing.credentialId } })
         if (!machine) throw pairingInvalid()
+        samePairing(machine.id)
         const { token, hash } = newMachineToken(machine.id)
         await tx.machine.update({ where: { id: machine.id }, data: { ...facts, tokenHash: hash } })
         // Touches the credential too, so its cached size limits are read again.
@@ -87,6 +118,7 @@ export const claimPairing = async (input: { code: string; machine: MachineFacts;
         return { pairingId: pairing.id, again: true, machineId: machine.id, token, name: credential.label }
       }
 
+      samePairing()
       const labels = await tx.providerCredential.findMany({ where: { userId }, select: { label: true } })
       if (labels.length >= MAX_CREDENTIALS_PER_USER) {
         throw conflict('credential_limit', `You can connect up to ${MAX_CREDENTIALS_PER_USER} credentials. Remove one in Lunal first.`)
@@ -154,6 +186,18 @@ export const isMachineToken = async (token: string) => {
   const parsed = parseMachineToken(token)
   const machine = parsed && (await prisma.machine.findUnique({ where: { id: parsed.machineId } }))
   return !!machine && sameHash(machine.tokenHash, parsed.hash)
+}
+
+/** Retires a worker's token, at its own request. The machine stays, to be paired again or removed in Settings. */
+export const revokeMachineToken = async (token: string) => {
+  const parsed = parseMachineToken(token)
+  if (!parsed) return
+  const { count } = await prisma.machine.updateMany({
+    where: { id: parsed.machineId, tokenHash: parsed.hash },
+    // The hash of a token nobody has.
+    data: { tokenHash: newMachineToken(parsed.machineId).hash },
+  })
+  if (count) disconnectMachine(parsed.machineId, 'unpaired')
 }
 
 export interface MachineStatus extends Pick<MachineFacts, 'cpus' | 'memoryGB'> {

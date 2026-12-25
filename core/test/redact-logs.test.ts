@@ -154,7 +154,7 @@ test("a PAT name, keys in a URL's userinfo, and a stack frame after a value", ()
 
 test('a pairing code in its command, and a machine’s token', () => {
   const token = `mabc.${'A1b2'.repeat(10)}xyz`
-  const out = redactSecrets(`ran npx lunal-cli@latest worker connect ABCDE-FGHJK --url https://api.example.com with ${token}`)
+  const out = redactSecrets(`ran echo ABCDE-FGHJK | npx lunal-cli@latest worker connect --url 'https://api.example.com' with ${token}`)
   assert.ok(!out.includes('ABCDE') && !out.includes(token))
-  assert.ok(out.includes('--url https://api.example.com'))
+  assert.ok(out.includes("--url 'https://api.example.com'"))
 })

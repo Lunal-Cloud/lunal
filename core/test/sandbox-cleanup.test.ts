@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   offered: true,
   online: undefined as undefined | (() => boolean),
   destroy: vi.fn(),
+  refresh: vi.fn(async () => {}),
   now: undefined as undefined | object,
   claim: vi.fn(async () => ({ count: 1 })),
 }))
@@ -15,7 +16,7 @@ const old = {
   status: 'STOPPED',
   repoPath: '/repo',
   lastActiveAt: new Date(0),
-  user: { sandboxDeleteDays: 7 },
+  user: { sandboxDeleteDays: 7, sandboxIdleMinutes: 10 },
 }
 const db = vi.hoisted(() => ({}) as Record<string, any>)
 vi.mock('../src/lib/prisma.js', () => ({ prisma: db }))
@@ -33,14 +34,15 @@ vi.mock('../src/services/sandbox-service.js', () => ({
   destroyOnProvider: mocks.destroy,
   isSandboxBusy: () => false,
   pauseOnProvider: vi.fn(),
-  refreshSandbox: vi.fn(),
+  refreshSandbox: mocks.refresh,
 }))
 vi.mock('../src/services/snapshot-service.js', () => ({ snapshotsEnabled: false, pruneSnapshots: vi.fn(), snapshotSandbox: vi.fn() }))
 vi.mock('../src/services/terminal-resume.js', () => ({ captureTerminals: vi.fn() }))
-const { deleteStaleSandboxes } = await import('../src/services/sandbox-cleanup.js')
+const { deleteStaleSandboxes, markPausedSandboxes } = await import('../src/services/sandbox-cleanup.js')
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.offered = true
   mocks.now = undefined
   mocks.destroy.mockResolvedValue(undefined)
   Object.assign(db, {
@@ -79,4 +81,13 @@ test('one on a provider Lunal no longer offers is still deleted', async () => {
   mocks.offered = false
   await deleteStaleSandboxes()
   expect(mocks.destroy).toHaveBeenCalledTimes(1)
+})
+
+test('a machine that’s off isn’t asked about its sandboxes', async () => {
+  mocks.online = () => false
+  await markPausedSandboxes()
+  expect(mocks.refresh).not.toHaveBeenCalled()
+  mocks.online = () => true
+  await markPausedSandboxes()
+  expect(mocks.refresh).toHaveBeenCalledTimes(1)
 })

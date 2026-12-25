@@ -85,7 +85,7 @@ const rules: Rule[] = [
     REDACTED,
   ],
   // The code that pairs a machine, in the command it's shown in.
-  [/(\bworker\s+connect\s+)(?!-)[^\s'"]+/g, `$1${REDACTED}`],
+  [/(\becho )[A-Z0-9-]{1,40}(?= \| npx lunal-cli)/g, `$1${REDACTED}`],
   // A JWT, whatever its signature's length.
   [/\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g, REDACTED],
   // Our own tokens and tickets (lib/crypto.ts), and JWTs: the 43-character signature after a dot goes.

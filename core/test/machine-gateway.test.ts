@@ -187,3 +187,28 @@ test('answers pings, and drops malformed messages', async () => {
   w.send({ type: 'ping', at: 5 })
   expect(await w.next()).toEqual({ type: 'pong', at: 5 })
 })
+
+test('a worker whose token is retired while it says hello is turned away, and doesn’t replace the new one', async () => {
+  const current = worker()
+  await current.next()
+  // The database still knows the token, and it's retired before core hears that.
+  db.machine.updateMany.mockImplementationOnce(async () => {
+    queueMicrotask(() => gateway.disconnectMachine('m1', 'paired again'))
+    return { count: 1 }
+  })
+  const stale = worker()
+  // Closed as unknown, never welcomed: neither one replaced the other.
+  expect(await Promise.race([stale.closed, stale.next()])).toBe(CloseCode.Unauthorized)
+  expect(await current.closed).toBe(CloseCode.Unauthorized)
+})
+
+test('an answer that makes no sense is an error, not a result', async () => {
+  const w = worker()
+  await w.next()
+  const failed = expect(gateway.callMachine('m1', 'state', { externalId: 'lunal-a' }, 1000)).rejects.toMatchObject({
+    name: 'MachineJobError',
+    code: 'unknown',
+  })
+  w.send({ type: 'response', id: (await w.next()).id, ok: true, result: { state: 'FINE' } })
+  await failed
+})

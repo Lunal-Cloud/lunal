@@ -9,6 +9,9 @@
  *   worker ◀── job ── core         one of WorkerJobs, by id
  *   worker ── response ──▶ core    its result or error, same id
  *
+ * Over HTTP, it trades its code for a token (POST /worker/pair), checks that
+ * token (GET /worker/check) and retires it when unpaired (DELETE /worker/token).
+ *
  * The jobs are all there is: core can't run anything on the machine itself.
  * Close codes are the daemon's (CloseCode in daemon-protocol.ts). The daemon
  * in each container connects to core on its own, as on every provider.

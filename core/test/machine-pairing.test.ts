@@ -82,12 +82,13 @@ vi.mock('../src/sandbox/registry.js', () => ({
     })[id],
 }))
 
-const { claimPairing, createPairing, machineStatuses, isMachineToken, waitForPairing } = await import('../src/services/machine-service.js')
+const { claimPairing, createPairing, machineStatuses, isMachineToken, revokeMachineToken, waitForPairing } =
+  await import('../src/services/machine-service.js')
 const credentials = await import('../src/services/credential-service.js')
 
 const machine = { hostname: 'box', cpus: 8, memoryGB: 32 }
-const claim = (code: string, facts = machine) => claimPairing({ code, machine: facts, version: '0.2.0' })
-const codeIn = (command: string) => /connect (\S+)/.exec(command)![1]!
+const claim = (code: string, facts = machine, machineId?: string) => claimPairing({ code, machine: facts, version: '0.2.0', machineId })
+const codeIn = (command: string) => /^echo (\S+)/.exec(command)![1]!
 const newCode = async (userId = 'u1', credentialId?: string) => codeIn((await createPairing(userId, { credentialId })).command)
 
 beforeEach(() => {
@@ -100,7 +101,7 @@ beforeEach(() => {
 
 test('gives the whole command to paste, good for ten minutes', async () => {
   const { command, expiresAt } = await createPairing('u1', {})
-  expect(command).toMatch(/^npx lunal-cli@latest worker connect [2-9A-Z]{5}-[2-9A-Z]{5} --url https:\/\/api\.example\.com$/)
+  expect(command).toMatch(/^echo [2-9A-Z]{5}-[2-9A-Z]{5} \| npx lunal-cli@latest worker connect --url 'https:\/\/api\.example\.com'$/)
   expect(expiresAt.getTime() - Date.now()).toBeGreaterThan(9.9 * 60_000)
   expect(JSON.stringify(store.tables.machinePairing)).not.toContain(codeIn(command))
 })
@@ -219,4 +220,34 @@ test('removing a machine sends its worker away', async () => {
   const { machineId } = await claim(await newCode())
   await credentials.deleteCredential('u1', store.tables.providerCredential[0]!.id as string, vi.fn(), { destroySandboxes: true })
   expect(gateway.disconnectMachine).toHaveBeenCalledWith(machineId, 'machine removed')
+})
+
+test('a paired computer only takes a code for the machine it already is, and another isn’t spent', async () => {
+  const { machineId } = await claim(await newCode())
+  const credentialId = store.tables.providerCredential[0]!.id as string
+  const another = await newCode()
+  await expect(claim(another, machine, machineId)).rejects.toMatchObject({ code: 'already_paired' })
+  await expect(claim(another)).resolves.toMatchObject({ name: 'box 2' })
+  await expect(claim(await newCode('u1', credentialId), machine, 'other')).rejects.toMatchObject({ code: 'already_paired' })
+  await expect(claim(await newCode('u1', credentialId), machine, machineId)).resolves.toMatchObject({ machineId })
+})
+
+test('a retired token no longer counts, and the machine can be paired again', async () => {
+  const { token, machineId } = await claim(await newCode())
+  await revokeMachineToken('nonsense')
+  await revokeMachineToken(`${machineId}.${'x'.repeat(43)}`)
+  expect(await isMachineToken(token)).toBe(true)
+  expect(gateway.disconnectMachine).not.toHaveBeenCalled()
+  await revokeMachineToken(token)
+  expect(await isMachineToken(token)).toBe(false)
+  expect(gateway.disconnectMachine).toHaveBeenCalledWith(machineId, 'unpaired')
+  const again = await claim(await newCode('u1', store.tables.providerCredential[0]!.id as string))
+  expect(again.machineId).toBe(machineId)
+})
+
+test('a new code clears everyone’s pairings of days ago', async () => {
+  await claim(await newCode('u2'))
+  store.tables.machinePairing[0]!.expiresAt = new Date(Date.now() - 2 * 24 * 60 * 60_000)
+  await newCode()
+  expect(store.tables.machinePairing).toMatchObject([{ userId: 'u1' }])
 })

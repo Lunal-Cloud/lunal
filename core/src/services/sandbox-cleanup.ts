@@ -29,17 +29,21 @@ export const markPausedSandboxes = async () => {
       status: 'RUNNING',
       lastActiveAt: { lt: new Date(Date.now() - SETTING_LIMITS.sandboxIdleMinutes.min * MINUTE_MS) },
     },
-    select: { id: true, userId: true, lastActiveAt: true, user: { select: { sandboxIdleMinutes: true } } },
+    include: { user: { select: { sandboxIdleMinutes: true } } },
     take: 200,
   })
 
-  for (const sandbox of candidates) {
-    if (sandbox.lastActiveAt.getTime() > Date.now() - sandbox.user.sandboxIdleMinutes * MINUTE_MS) continue
+  for (const { user, ...sandbox } of candidates) {
+    if (sandbox.lastActiveAt.getTime() > Date.now() - user.sandboxIdleMinutes * MINUTE_MS) continue
     if (isSandboxBusy(sandbox.id)) continue
-    // Stores whatever the provider says: STOPPED, still RUNNING, or gone.
-    await refreshSandbox(sandbox.userId, sandbox.id).catch((error: unknown) =>
-      console.warn('[sandbox] state check failed for', sandbox.id, reason(error)),
-    )
+    try {
+      // Nobody to ask, and it would be logged every minute until the machine is back.
+      if (await outOfReach(sandbox)) continue
+      // Stores whatever the provider says: STOPPED, still RUNNING, or gone.
+      await refreshSandbox(sandbox.userId, sandbox.id)
+    } catch (error) {
+      console.warn('[sandbox] state check failed for', sandbox.id, reason(error))
+    }
   }
 }
 

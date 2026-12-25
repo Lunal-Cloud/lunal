@@ -54,6 +54,7 @@ export class MachineJobError extends Error {
 }
 
 interface Pending {
+  name: WorkerJobName
   resolve(result: unknown): void
   reject(error: Error): void
   timer: NodeJS.Timeout
@@ -102,6 +103,15 @@ const workerMessage = z.union([
   }),
 ])
 
+/** What each job answers. From the machine, so checked like the rest. */
+const jobResults = {
+  create: z.object({ externalId: z.string().max(80) }),
+  state: z.object({ state: z.enum(['RUNNING', 'STOPPED', 'TERMINATED']) }),
+  exec: z.object({ exitCode: z.number().int(), stdout: z.string(), stderr: z.string() }),
+  keepAwake: z.object({}),
+  destroy: z.object({}),
+} satisfies { [J in WorkerJobName]: z.ZodType<WorkerJobs[J]['result']> }
+
 const parse = (data: unknown): unknown => {
   try {
     return JSON.parse(String(data))
@@ -149,8 +159,11 @@ const accept = (socket: WebSocket) => {
     if (!pending) return
     connection.pending.delete(message.data.id)
     clearTimeout(pending.timer)
-    if (message.data.ok) pending.resolve(message.data.result)
-    else pending.reject(new MachineJobError(message.data.error.code, message.data.error.message))
+    if (message.data.ok) {
+      const result = jobResults[pending.name].safeParse(message.data.result)
+      if (result.success) pending.resolve(result.data)
+      else pending.reject(new MachineJobError('unknown', `The machine’s answer to ${pending.name} made no sense.`))
+    } else pending.reject(new MachineJobError(message.data.error.code, message.data.error.message))
   })
 
   socket.on('close', () => {
@@ -176,13 +189,31 @@ const seen = async ({ machineId, tokenHash }: Pick<MachineConnection, 'machineId
   return count > 0
 }
 
+/** Workers being checked, each with whether its token was retired meanwhile (disconnectMachine). */
+const greetings = new Set<{ machineId: string; retired: boolean }>()
+
 /** Checks a hello and registers the worker. Null when it was turned away (the socket is closed). */
 const greet = async (socket: WebSocket, hello: z.infer<typeof helloMessage>) => {
+  const token = parseMachineToken(hello.token)
+  const greeting = { machineId: token?.machineId ?? '', retired: false }
+  greetings.add(greeting)
+  try {
+    return await register(socket, hello, token, greeting)
+  } finally {
+    greetings.delete(greeting)
+  }
+}
+
+const register = async (
+  socket: WebSocket,
+  hello: z.infer<typeof helloMessage>,
+  token: ReturnType<typeof parseMachineToken>,
+  greeting: { retired: boolean },
+) => {
   const refuse = (code: number, reason: string) => {
     socket.close(code, reason)
     return null
   }
-  const token = parseMachineToken(hello.token)
   const machine = token && (await prisma.machine.findUnique({ where: { id: token.machineId } }))
   if (!token || !machine || !sameHash(machine.tokenHash, token.hash)) return refuse(CloseCode.Unauthorized, 'unknown machine')
   if (hello.protocol !== WORKER_PROTOCOL_VERSION) {
@@ -206,16 +237,14 @@ const greet = async (socket: WebSocket, hello: z.infer<typeof helloMessage>) => 
     savedAt: Date.now(),
     pending: new Map(),
   }
-  // Last, and by token: one retired while the database answered is turned away here.
-  if (!(await seen(connection, { ...hello.machine, workerVersion: hello.version })))
+  // Last, and by token: one retired while the database answered is turned away here. `retired` is for
+  // one retired after that answer and before this line. Nothing below waits, so none slips in later.
+  if (!(await seen(connection, { ...hello.machine, workerVersion: hello.version })) || greeting.retired)
     return refuse(CloseCode.Unauthorized, 'unknown machine')
   if (socket.readyState !== socket.OPEN) return null
 
-  const previous = connections.get(machine.id)
-  connections.set(machine.id, connection)
-  previous?.socket.close(CloseCode.Replaced, 'another worker connected')
   const waiting = [...(deadlines.get(machine.id) ?? [])].map(([name, at]) => [name, Math.max(0, at - Date.now())] as const)
-  deadlines.delete(machine.id)
+  // Before it's registered: if this throws, the machine isn't left online with a dead socket.
   send(socket, {
     type: 'welcome',
     machineId: machine.id,
@@ -224,6 +253,10 @@ const greet = async (socket: WebSocket, hello: z.infer<typeof helloMessage>) => 
     remove: hello.containers.filter((id) => !liveIds.has(id)),
     deadlines: Object.fromEntries(waiting),
   })
+  deadlines.delete(machine.id)
+  const previous = connections.get(machine.id)
+  connections.set(machine.id, connection)
+  previous?.socket.close(CloseCode.Replaced, 'another worker connected')
   console.log('[machine] connected', machine.id, `v${hello.version}`)
   return connection
 }
@@ -245,8 +278,14 @@ export const callMachine = <J extends WorkerJobName>(
       connection.pending.delete(id)
       reject(new MachineJobError('timeout', `The machine didn’t finish ${name} in time.`))
     }, timeoutMs)
-    connection.pending.set(id, { resolve: resolve as (result: unknown) => void, reject, timer })
-    send(connection.socket, { type: 'job', id, name, params })
+    connection.pending.set(id, { name, resolve: resolve as (result: unknown) => void, reject, timer })
+    try {
+      send(connection.socket, { type: 'job', id, name, params })
+    } catch {
+      connection.pending.delete(id)
+      clearTimeout(timer)
+      reject(new MachineOfflineError())
+    }
   })
 }
 
@@ -257,8 +296,9 @@ export const rememberDeadline = (machineId: string, externalId: string, timeoutM
   deadlines.set(machineId, waiting)
 }
 
-/** Drops the machine's worker for good: it was removed, or paired again. */
+/** Drops the machine's worker for good, connected or about to be: its token was retired (removed, or paired again). Call it once that's saved. */
 export const disconnectMachine = (machineId: string, reason: string) => {
+  for (const greeting of greetings) if (greeting.machineId === machineId) greeting.retired = true
   connections.get(machineId)?.socket.close(CloseCode.Unauthorized, reason)
 }
 
