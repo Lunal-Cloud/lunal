@@ -16,6 +16,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Self-hosted Postgres on localhost can use more than one connection. The built-in development database still uses one.
 - Pick the region your Vercel and Modal sandboxes start in.
 - Lunal no longer limits how many sandboxes run at once. Only your provider's limit applies.
+- Cleaning up old snapshots takes fewer requests to R2.
 - Task pages stay quick while an agent types, on web and mobile.
 - Large file transfers no longer drop the sandbox's connection.
 - Previews follow relative redirects to the right page.

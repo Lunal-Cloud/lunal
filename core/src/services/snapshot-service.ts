@@ -4,7 +4,7 @@ import { MAX_DAEMON_FILE_BYTES } from '@lunal/shared'
 import type { Prisma, Sandbox, Task } from '../generated/prisma/client.js'
 import { HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
-import { deleteObject, deletePrefix, getObject, listKeys, presignGet, presignPut, putObject, r2Enabled } from '../lib/r2.js'
+import { deleteObjects, deletePrefix, getObject, listKeys, presignGet, presignPut, putObject, r2Enabled } from '../lib/r2.js'
 import { callSandbox } from './daemon-service.js'
 import { getRepoAccess } from './github-service.js'
 import { authEnv, GIT_AUTH, quote, sandboxRepos, tail, type SandboxRepo } from './repo-service.js'
@@ -581,7 +581,8 @@ export const pruneSnapshots = async (userId: string, taskId: string) => {
   const idOf = (key: string) => key.split('/').at(-2)!
   const ids = [...new Set(keys.map(idOf))].sort().reverse()
   const stale = new Set(ids.slice(KEEP_SNAPSHOTS))
-  for (const key of keys) if (stale.has(idOf(key))) await deleteObject(key)
+  const toDelete = keys.filter((key) => stale.has(idOf(key)))
+  if (toDelete.length) await deleteObjects(toDelete)
 }
 
 /** Deletes every snapshot of a task. */
