@@ -13,6 +13,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Windows desktops open in the provider's viewer and move to Lunal's own once it's ready. The page says how it's connected and how the setup is going.
 - Using the Desktop view keeps its sandbox awake, and a big paste no longer disconnects it.
 - Filter the sidebar's threads by environment, with a clearer By environment view.
+- Self-hosted Postgres on localhost can use more than one connection. The built-in development database still uses one.
 - Pick the region your Vercel and Modal sandboxes start in.
 - Lunal no longer limits how many sandboxes run at once. Only your provider's limit applies.
 - Task pages stay quick while an agent types, on web and mobile.
