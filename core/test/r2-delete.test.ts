@@ -33,7 +33,7 @@ test('lists the whole prefix before deleting in signed batches and preserves the
           'a&amp;b+',
         )
       expect(url.searchParams.get('continuation-token')).toBe('a&b+')
-      return page(['task/it&#39;s &amp; x&#13;&#10;'])
+      return page(['task/it&#39;s &amp; &lt;x&gt;&quot;&#13;&#10;'])
     }
     expect(url.searchParams.has('delete')).toBe(true)
     const body = await request.text()
@@ -44,7 +44,7 @@ test('lists the whole prefix before deleting in signed batches and preserves the
   await deletePrefix('task/')
   expect(requests).toEqual(['GET', 'GET', 'POST', 'POST'])
   expect(batches.map((body) => body.match(/<Object>/g)?.length)).toEqual([1000, 1])
-  expect(batches[1]).toContain('<Key>task/it&apos;s &amp; x&#13;&#10;</Key>')
+  expect(batches[1]).toContain('<Key>task/it&apos;s &amp; &lt;x&gt;&quot;&#13;&#10;</Key>')
 })
 
 test.each([
@@ -69,13 +69,52 @@ test('a repeated continuation token never starts a delete', async () => {
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
-test.each([
-  '<DeleteResult><Error><Code>AccessDenied</Code></Error></DeleteResult>',
-  '<DeleteResult><Error xmlns="urn:s3"><Code>AccessDenied</Code></Error></DeleteResult>',
-  '<DeleteResult>',
-])('stops after an unsuccessful batch even with HTTP 200', async (body) => {
-  const fetch = vi.fn().mockResolvedValueOnce(new Response(body)).mockResolvedValueOnce(new Response('<DeleteResult/>'))
+test('reports failed keys and codes after trying every batch, including when R2 returns HTTP 200', async () => {
+  const keys = Array.from({ length: 2001 }, (_, i) => 'task/' + i)
+  keys[9] = 'task/a&b'
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(
+        '<DeleteResult><Error><Code>AccessDenied</Code><Key>task/a&amp;b</Key></Error><Error><Key>task/42</Key><Code>InternalError</Code></Error></DeleteResult>',
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response('<DeleteResult><Error xmlns="urn:s3"><Key>task/1001</Key><Code>AccessDenied</Code></Error></DeleteResult>'),
+    )
+    .mockResolvedValueOnce(new Response('<DeleteResult/>'))
   vi.stubGlobal('fetch', fetch)
-  await expect(deleteObjects(Array.from({ length: 1001 }, (_, i) => String(i)))).rejects.toThrow()
-  expect(fetch).toHaveBeenCalledOnce()
+  await expect(deleteObjects(keys)).rejects.toThrow(/task\/a&b.*AccessDenied.*task\/42.*InternalError.*task\/1001.*AccessDenied/)
+  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(await fetch.mock.calls[2]![0].text()).toContain('<Key>task/2000</Key>')
+})
+
+test.each([
+  ['partial error without key', () => new Response('<DeleteResult><Error><Code>AccessDenied</Code></Error></DeleteResult>')],
+  ['empty error', () => new Response('<DeleteResult><Error/></DeleteResult>')],
+  ['incomplete XML', () => new Response('<DeleteResult>')],
+  ['HTTP error', () => new Response('Bad request', { status: 400 })],
+  ['transport error', () => Promise.reject(new Error('disconnected'))],
+] as const)('tries the next batch after %s and rejects at the end', async (_, response) => {
+  const fetch = vi.fn().mockImplementationOnce(response).mockResolvedValueOnce(new Response('<DeleteResult/>'))
+  vi.stubGlobal('fetch', fetch)
+  await expect(deleteObjects(Array.from({ length: 1001 }, (_, i) => String(i)))).rejects.toThrow(/R2/)
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+test('an empty list sends no delete request', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  await deleteObjects([])
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+test('decodes namespaced errors and keeps the full list when the summary is shortened', async () => {
+  const keys = Array.from({ length: 8 }, (_, i) => 'task/key-' + i)
+  const errors = keys.map((key) => `<s3:Error><s3:Key>${key}</s3:Key><s3:Code>Denied</s3:Code></s3:Error>`).join('')
+  vi.stubGlobal('fetch', async () => new Response(`<s3:DeleteResult xmlns:s3="urn:s3">${errors}</s3:DeleteResult>`))
+  await expect(deleteObjects(keys)).rejects.toMatchObject({
+    errors: keys.map((key) => expect.stringContaining(key)),
+    message: expect.not.stringContaining('key-7'),
+  })
 })

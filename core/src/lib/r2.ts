@@ -108,7 +108,7 @@ const unescapeXml = (text: string) =>
 const DELETE_BATCH_SIZE = 1000
 
 /** Builds an S3/R2 DeleteObjects XML payload and its required Content-MD5 header. */
-export const buildDeleteObjectsPayload = (keys: readonly string[]) => {
+const buildDeleteObjectsPayload = (keys: readonly string[]) => {
   const body = `<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${keys
     .map((key) => `<Object><Key>${escapeXml(key)}</Key></Object>`)
     .join('')}<Quiet>true</Quiet></Delete>`
@@ -116,28 +116,43 @@ export const buildDeleteObjectsPayload = (keys: readonly string[]) => {
   return { body, contentMd5 }
 }
 
-/** Deletes up to 1,000 objects per HTTP request using S3/R2 batch DeleteObjects. */
+/** A successful HTTP response can still contain an Error for each key R2 couldn't delete. */
+const deleteErrors = (body: string) => {
+  const xml = body.replace(/<([/]?)[\w.-]+:/g, '<$1')
+  if (!/<DeleteResult\b[^>]*\/>\s*$|<\/DeleteResult>\s*$/.test(xml)) throw new Error('Incomplete R2 delete result')
+  return xml
+    .split(/<Error\b/)
+    .slice(1)
+    .map((error) => {
+      const key = /<Key>([^<]*)<\/Key>/.exec(error)?.[1]
+      const code = /<Code>([^<]*)<\/Code>/.exec(error)?.[1] ?? 'unknown'
+      return `${key ? JSON.stringify(unescapeXml(key)) : 'unknown key'} (${code})`
+    })
+}
+
+/** Try every batch, then report any failed keys or requests to the cleanup caller. */
 export const deleteObjects = async (keys: readonly string[]) => {
   if (!client || !keys.length) return
   const endpoint = `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET}?delete`
+  const failures: string[] = []
   for (let i = 0; i < keys.length; i += DELETE_BATCH_SIZE) {
     const batch = keys.slice(i, i + DELETE_BATCH_SIZE)
     const { body, contentMd5 } = buildDeleteObjectsPayload(batch)
-    const response = await client.fetch(endpoint, {
-      method: 'POST',
-      body,
-      headers: {
-        'Content-Type': 'application/xml',
-        'Content-MD5': contentMd5,
-      },
-    })
-    if (!response.ok) throw new Error(`R2 batch delete failed (${response.status})`)
-    const xml = await response.text()
-    if (/<(?:\w+:)?Error\b/.test(xml)) {
-      const code = /<Code>([^<]*)<\/Code>/.exec(xml)?.[1] ?? 'unknown'
-      throw new Error(`R2 batch delete error (${code})`)
+    try {
+      const response = await client.fetch(endpoint, {
+        method: 'POST',
+        body,
+        headers: { 'Content-Type': 'application/xml', 'Content-MD5': contentMd5 },
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      failures.push(...deleteErrors(await response.text()))
+    } catch (error) {
+      failures.push(`batch starting at ${JSON.stringify(batch[0])} (${error instanceof Error ? error.message : 'request failed'})`)
     }
-    if (!/<DeleteResult\b[^>]*\/>\s*$|<\/DeleteResult>\s*$/.test(xml)) throw new Error('Incomplete R2 delete result')
+  }
+  if (failures.length) {
+    const summary = failures.slice(0, 5).join(', ')
+    throw new AggregateError(failures, `R2 delete failed for ${summary}${failures.length > 5 ? '…' : ''}`)
   }
 }
 
