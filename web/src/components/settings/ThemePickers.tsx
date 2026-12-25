@@ -135,7 +135,6 @@ function SidebarPreview({ threads }: { threads: SidebarThreads }) {
                 {group.map((width) => (
                   <span key={width} className="flex items-center pl-2.5">
                     {bar(width, 'opacity-25')}
-                    {logos}
                   </span>
                 ))}
               </span>

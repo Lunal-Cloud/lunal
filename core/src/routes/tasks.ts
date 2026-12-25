@@ -73,10 +73,19 @@ const attachments = z
 const chatParams = idParam.extend({ chatId: z.string().min(1).max(64) })
 
 tasksRouter.get('/', async (req, res) => {
-  const { archived, limit } = z
-    .object({ archived: z.enum(['true', 'false']).default('false'), limit: z.coerce.number().int().min(1).max(500).optional() })
+  const { archived, limit, environments } = z
+    .object({
+      archived: z.enum(['true', 'false']).default('false'),
+      limit: z.coerce.number().int().min(1).max(500).optional(),
+      /** Only tasks in these environments: ids, separated by commas. */
+      environments: z
+        .string()
+        .max(10_000)
+        .transform((ids) => ids.split(',').filter(Boolean))
+        .optional(),
+    })
     .parse(req.query)
-  const tasks = await listTasks(req.user!.id, { archived: archived === 'true', limit })
+  const tasks = await listTasks(req.user!.id, { archived: archived === 'true', limit, environmentIds: environments })
   res.json({ data: tasks.map(toTaskSummary) })
 })
 
