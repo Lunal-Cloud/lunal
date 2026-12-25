@@ -76,9 +76,10 @@ export const openDesktopStream = async (
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean)
-  // Bun's WebSocket takes headers.
-  const upstream = new WebSocket(`ws://127.0.0.1:${link.port}/websockify`, {
-    headers: { authorization: link.authorization },
+  const desktopHost = `127.0.0.1:${link.port}`
+  // KasmVNC requires an Origin on the authenticated loopback handshake.
+  const upstream = new WebSocket(`ws://${desktopHost}/websockify`, {
+    headers: { authorization: link.authorization, origin: `http://${desktopHost}` },
     protocols,
   } as unknown as string[])
   upstream.binaryType = 'arraybuffer'
