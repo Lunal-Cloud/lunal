@@ -340,30 +340,32 @@ model TaskChat {
 }
 
 model TaskMessage {
-  id          String           @id @default(cuid())
-  taskId      String
-  task        Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  chatId      String
-  chat        TaskChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
-  role        MessageRole
-  status      MessageStatus    @default(DONE)
+  id           String           @id @default(cuid())
+  taskId       String
+  task         Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  chatId       String
+  chat         TaskChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  role         MessageRole
+  status       MessageStatus    @default(DONE)
   /// Prompt, or the agent's final message.
-  content     String           @default("")
+  content      String           @default("")
+  /// Slack quotes and source identifiers, kept apart from the requester’s prompt.
+  slackContext Json?
   /// What the run is doing right now (starting sandbox, cloning, ...). RUNNING only.
-  phase       String?
+  phase        String?
   /// The CLI's raw event stream, truncated. Agent messages only.
-  output      String?
+  output       String?
   /// What the agent did (text, tool calls), from before runs had the agent stream. Agent messages only.
-  steps       Json?
+  steps        Json?
   /// The agent's run (a RunState from @lunal/shared): its steps, requests and
   /// usage, saved a few times a second while RUNNING. Agent messages only.
-  run         Json?
-  error       String?
-  durationMs  Int?
+  run          Json?
+  error        String?
+  durationMs   Int?
   /// Files sent with a prompt (pictures, documents): a USER message's, or on an
   /// AGENT message, those sent to steer its run (named by its steer steps).
-  attachments TaskAttachment[]
-  createdAt   DateTime         @default(now())
+  attachments  TaskAttachment[]
+  createdAt    DateTime         @default(now())
 
   @@index([taskId, createdAt])
   @@index([chatId, createdAt])
@@ -764,6 +766,9 @@ model SlackTaskRequest {
   input          Json
   versions       Json?
   choices        Json?
+  reviewVersion  Int               @default(0)
+  contextPreview Json?
+  fileReview     Json?
   expiresAt      DateTime
   claimedAt      DateTime?
 
@@ -771,14 +776,25 @@ model SlackTaskRequest {
   @@index([installationId, expiresAt])
 }
 
-/// One Lunal task per Slack conversation thread. The task ID is reserved before
-/// provisioning so concurrent starts cannot start separate sandboxes.
+/// One active Lunal task per Slack conversation thread. Disconnected rows retain their task origin.
 model SlackTaskBinding {
   id               String            @id @default(cuid())
   installationId   String
   installation     SlackInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
   channelId        String
   threadTs         String
+  /// Null after disconnect. The nullable unique key allows historical bindings for a thread.
+  activeThreadTs       String?
+  /// The Slack root of a disconnected task; threadTs then holds an inert unique key for older core versions.
+  disconnectedThreadTs String?
+  /// The original recipient for bot DMs. Older bindings verify it on first use.
+  slackOwnerUserId     String?
+  mutedAt          DateTime?
+  controlVersion   Int               @default(0)
+  cardTs           String?
+  cardLeaseUntil   DateTime?
+  cardFingerprint  String?
+  sourceUrl        String?
   ownerId          String
   owner            User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   taskId           String            @unique
@@ -788,5 +804,7 @@ model SlackTaskBinding {
   createdAt        DateTime          @default(now())
 
   @@unique([installationId, channelId, threadTs])
+  @@unique([installationId, channelId, activeThreadTs])
+  @@index([installationId, channelId, disconnectedThreadTs, createdAt], map: "SlackTaskBinding_thread_history_idx")
   @@unique([chatId, taskId])
 }

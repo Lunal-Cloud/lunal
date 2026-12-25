@@ -60,11 +60,12 @@ export interface SlackChannelInfo {
   isGroup: boolean
   isIm?: boolean
   dmUserId?: string
+  historyVisibility?: 'private' | 'public'
 }
 
-const parseRetryAfter = (header: string | null): number | undefined => {
+export const parseRetryAfter = (header: string | null): number | undefined => {
   if (!header) return undefined
-  const seconds = Number(header)
+  const seconds = header?.trim() ? Number(header) : NaN
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
 }
 
@@ -243,6 +244,9 @@ const mapSlackChannel = (raw: RawSlackChannel): SlackChannelInfo => ({
   isChannel: raw.is_channel === true,
   isGroup: raw.is_group === true,
   ...(raw.is_im && { isIm: true, dmUserId: raw.user }),
+  ...(raw.is_private === true || raw.is_group === true
+    ? { historyVisibility: 'private' as const }
+    : raw.is_channel && raw.is_private === false && { historyVisibility: 'public' as const }),
 })
 
 export const slackConversationsInfo = async (token: string, channelId: string): Promise<SlackChannelInfo> => {
