@@ -12,6 +12,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - The Desktop view shows a Windows or Mac sandbox's own screen, to watch and use. Windows starts with a plain background and no effects, so it lags less.
 - Lunal is easier to use on a phone: every settings page fits, with shorter text, full-width fields and bigger buttons, and the new task page fills the screen.
 - Settings → Plan is tidier, and the student form is easier to fill in.
+- Long chats on web and mobile redraw less often while an agent types.
 - Signing out, or deleting your account, takes you to the website.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
 - Previews preserve the original size of cached pages and return exactly the bytes requested for part of a page.
