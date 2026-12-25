@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { vercelSource } from '../src/sandbox/providers/vercel-source.ts'
+import { VERCEL_REGIONS, vercelRegion, vercelSource } from '../src/sandbox/providers/vercel-source.ts'
 
 const image = 'ghcr.io/rinkitadhana/lunal/sandbox'
 const digest = '@sha256:' + 'a'.repeat(64)
@@ -18,4 +18,13 @@ describe('vercelSource', () => {
     expect(vercelSource(custom)).toEqual({ image: custom })
     expect(vercelSource(image, 'snap')).toEqual({ source: { type: 'snapshot', snapshotId: 'snap' } })
   })
+})
+
+test('a sandbox starts in the region picked, or where its snapshot is', () => {
+  expect(VERCEL_REGIONS[0]!.value).toBe('iad1')
+  expect(vercelRegion(undefined)).toBeUndefined()
+  expect(vercelRegion('fra1')).toBe('fra1')
+  expect(vercelRegion('fra1', ['iad1', 'fra1'])).toBe('fra1')
+  expect(vercelRegion('fra1', ['iad1'])).toBe('iad1')
+  expect(vercelRegion(undefined, ['bom1'])).toBe('bom1')
 })

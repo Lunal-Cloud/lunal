@@ -99,6 +99,13 @@ export const superserveProvider: SandboxProvider = {
       return { exitCode: result.exitCode, stdout: truncateOutput(result.stdout), stderr: truncateOutput(result.stderr) }
     }),
 
+  getBrowserUrl: (credentials, externalId, port) =>
+    call(async () => {
+      const sandbox = await Sandbox.connect(externalId, options(credentials))
+      await sandbox.publishPreviewPort(port, { access: 'public' })
+      return { url: sandbox.getPreviewUrl(port) }
+    }),
+
   keepAwake: (credentials, externalId) =>
     call(async () => {
       const sandbox = await Sandbox.connect(externalId, options(credentials))

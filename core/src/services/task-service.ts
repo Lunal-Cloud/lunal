@@ -41,6 +41,7 @@ import { setupOf } from './sandbox-setup.js'
 import { envFilesCurrent, noteFileVars, noteSharedVars, updateEnvFiles } from './sandbox-vars.js'
 import { toLayoutDto } from './task-layout.js'
 import { reopenTerminals, runStartScripts } from './terminal-resume.js'
+import { contentTypeFor } from '../lib/media-type.js'
 
 /*
  * A task is work with an agent on one or more repos, in one sandbox. It holds
@@ -164,10 +165,15 @@ export const toTaskDto = (
 
 /**
  * Pinned first (in the order they were pinned), then most recent. With a limit, pinned and running
- * tasks all come back and the limit counts only the rest, so a page never hides one of them.
+ * tasks all come back and the limit counts only the rest, so a page never hides one of them. With
+ * environments, only the tasks that run in one of them.
  */
-export const listTasks = async (userId: string, options: { archived: boolean; limit?: number }) => {
-  const where = { userId, archivedAt: options.archived ? { not: null } : null }
+export const listTasks = async (userId: string, options: { archived: boolean; limit?: number; environmentIds?: string[] }) => {
+  const where = {
+    userId,
+    archivedAt: options.archived ? { not: null } : null,
+    ...(options.environmentIds?.length && { environmentId: { in: options.environmentIds } }),
+  }
   const orderBy = [{ pinnedAt: { sort: 'asc' as const, nulls: 'last' as const } }, { updatedAt: 'desc' as const }]
   const include = { chats: { select: { agentCredentialId: true } }, sandbox: { select: { repos: true, repoPath: true } } }
   if (!options.limit) return prisma.task.findMany({ where, orderBy, include, take: 200 })
@@ -245,6 +251,13 @@ const safeName = (name: string) =>
     .replace(/[/\\\0]/g, '_')
     .replace(/^\.+/, '_')
     .slice(0, 200) || 'file'
+
+/** A file sent before, to send again. One stored before mimes were checked goes as plain bytes. */
+export const reusedAttachment = (file: { name: string; mime: string; data: Uint8Array }): PromptAttachment => ({
+  name: file.name,
+  mime: contentTypeFor(file.mime),
+  base64: Buffer.from(file.data).toString('base64'),
+})
 
 const attachmentRows = (attachments: PromptAttachment[] | undefined) =>
   attachments?.length
@@ -461,10 +474,7 @@ export const sendMessage = async (
         select: { name: true, mime: true, data: true },
       })
     : []
-  const files = [
-    ...reused.map((file) => ({ name: file.name, mime: file.mime, base64: Buffer.from(file.data).toString('base64') })),
-    ...(input.attachments ?? []),
-  ]
+  const files = [...reused.map(reusedAttachment), ...(input.attachments ?? [])]
   if (files.length > 10) throw badRequest('too_many_files', 'Up to 10 files at a time.')
   const steered = await startRun(
     userId,

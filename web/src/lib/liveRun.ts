@@ -1,6 +1,6 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { foldRun, type AgentEvent, type RunState } from '@lunal/shared'
-import { getAuthToken } from '@/lib/authToken'
+import { getAuthToken } from './authToken'
 
 /*
  * A chat's run as it happens. Core streams it as server-sent events: the run
@@ -38,7 +38,7 @@ const SILENT_MS = 20_000
 const LINGER_MS = 5 * 60_000
 
 class ChatStream {
-  value: LiveRun | null = null
+  private value: LiveRun | null = null
   private listeners = new Set<() => void>()
   private queue: AgentEvent[] = []
   /** The pending fold: a frame, or a timer in a hidden tab. */
@@ -56,12 +56,15 @@ class ChatStream {
   /** Connected or connecting (until close). */
   private openNow = false
   /** Told when the run ends, with how it ended (null if it had already ended before this connected). */
-  onEnd: ((finished: LiveRun | null) => void) | null = null
+  private onEnd: ((finished: LiveRun | null) => void) | null = null
 
   private readonly url: string
 
-  constructor(url: string) {
+  readonly messageId: string
+
+  constructor(url: string, messageId: string) {
     this.url = url
+    this.messageId = messageId
   }
 
   subscribe = (listener: () => void) => {
@@ -69,10 +72,14 @@ class ChatStream {
     return () => this.listeners.delete(listener)
   }
 
-  get = () => this.value
+  get = () => this.value?.run ?? null
 
   /** Someone wants the stream: opens it if it isn't. */
-  open() {
+  open(onEnd: (finished: LiveRun | null) => void) {
+    this.onEnd = onEnd
+    const previous = streams.get(this.url)
+    if (previous && previous !== this && !previous.users) previous.close()
+    streams.set(this.url, this)
     this.users++
     if (this.lingerTimer) clearTimeout(this.lingerTimer)
     this.lingerTimer = null
@@ -94,13 +101,14 @@ class ChatStream {
     return () => {
       this.users--
       if (this.users > 0) return
-      if (this.ended) return this.close()
+      if (this.ended || streams.get(this.url) !== this) return this.close()
       // Kept a while, for coming back.
       this.lingerTimer = setTimeout(() => this.close(), LINGER_MS)
     }
   }
 
   private close() {
+    if (!this.users && streams.get(this.url) === this) streams.delete(this.url)
     this.openNow = false
     if (this.lingerTimer) clearTimeout(this.lingerTimer)
     this.lingerTimer = null
@@ -161,6 +169,7 @@ class ChatStream {
       let buffer = ''
       for (;;) {
         const { value, done } = await reader.read()
+        if (abort.signal.aborted) return
         if (done) break
         this.heardAt = Date.now()
         buffer += decoder.decode(value, { stream: true })
@@ -195,7 +204,8 @@ class ChatStream {
       this.retries = 0
       this.queue = []
       const live = JSON.parse(data) as LiveRun
-      this.set(live)
+      // The server streams by chat. A reconnect can race the next reply.
+      this.set(live.messageId === this.messageId ? live : null)
     } else if (event === 'event') {
       const agentEvent = JSON.parse(data) as AgentEvent
       this.queue.push(agentEvent)
@@ -216,32 +226,32 @@ class ChatStream {
 
 const streams = new Map<string, ChatStream>()
 
-const streamFor = (taskId: string, chatId: string) => {
-  const key = `${taskId}/${chatId}`
-  let stream = streams.get(key)
-  if (!stream) streams.set(key, (stream = new ChatStream(`/tasks/${taskId}/chats/${chatId}/live`)))
+/** Reuse a lingering connection only while it still belongs to this reply. */
+export const streamFor = (taskId: string, chatId: string, messageId: string) => {
+  const url = `/tasks/${taskId}/chats/${chatId}/live`
+  const stream = streams.get(url)
+  return stream?.messageId === messageId ? stream : new ChatStream(url, messageId)
+}
+
+export type LiveStream = Pick<ChatStream, 'get' | 'subscribe'> | null
+
+/** The page owns the connection, but only the components displaying it subscribe. */
+export const useOpenLiveRun = (
+  taskId: string,
+  chatId: string | undefined,
+  messageId: string | undefined,
+  onEnd: (finished: LiveRun | null) => void,
+): LiveStream => {
+  const stream = useMemo(() => (chatId && messageId ? streamFor(taskId, chatId, messageId) : null), [taskId, chatId, messageId])
+  useEffect(() => {
+    if (!stream) return
+    return stream.open(onEnd)
+  }, [stream, onEnd])
   return stream
 }
 
 const NONE = () => () => {}
-const NOTHING = () => null
 
-/**
- * The chat's run while `active` (the chat is running), live. `onEnd` is told
- * when it finishes (even after the chat was left), with the finished run, to
- * show it complete and fetch the saved result.
- */
-export const useLiveRun = (
-  taskId: string,
-  chatId: string | undefined,
-  active: boolean,
-  onEnd: (finished: LiveRun | null) => void,
-): LiveRun | null => {
-  const stream = chatId && active ? streamFor(taskId, chatId) : null
-  useEffect(() => {
-    if (!stream) return
-    stream.onEnd = onEnd
-    return stream.open()
-  }, [stream, onEnd])
-  return useSyncExternalStore(stream?.subscribe ?? NONE, stream?.get ?? NOTHING)
-}
+/** Return a stable value from pick so unrelated events don't redraw the caller. */
+export const useLivePart = <T>(stream: LiveStream, pick: (run: RunState | null) => T): T =>
+  useSyncExternalStore(stream?.subscribe ?? NONE, () => pick(stream?.get() ?? null))

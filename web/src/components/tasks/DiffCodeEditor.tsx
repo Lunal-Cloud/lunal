@@ -1,7 +1,7 @@
 import { DiffEditor } from '@monaco-editor/react'
 import CodeSkeleton from '@/components/tasks/CodeSkeleton'
 import { useTheme } from 'next-themes'
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useMemo, useRef } from 'react'
 import { addCommands, letGo, publishStatus, useViewOptions } from '@/lib/editorCommands'
 import { setActiveEditor } from '@/lib/editorState'
 import { EDITOR_OPTIONS, languageFor, monaco } from '@/lib/monaco'
@@ -66,6 +66,21 @@ export default function DiffCodeEditor({
     [],
   )
 
+  const options = useMemo(
+    () => ({
+      ...EDITOR_OPTIONS,
+      ...view,
+      readOnly,
+      originalEditable: false,
+      renderSideBySide: sideBySide,
+      useInlineViewWhenSpaceIsLimited: true,
+      renderOverviewRuler: false,
+      diffWordWrap: 'off' as const,
+      hideUnchangedRegions: { enabled: false },
+    }),
+    [view, readOnly, sideBySide],
+  )
+
   return (
     <DiffEditor
       original={original}
@@ -88,17 +103,7 @@ export default function DiffCodeEditor({
         }
       }}
       loading={<CodeSkeleton />}
-      options={{
-        ...EDITOR_OPTIONS,
-        ...view,
-        readOnly,
-        originalEditable: false,
-        renderSideBySide: sideBySide,
-        useInlineViewWhenSpaceIsLimited: true,
-        renderOverviewRuler: false,
-        diffWordWrap: 'off',
-        hideUnchangedRegions: { enabled: false },
-      }}
+      options={options}
     />
   )
 }
