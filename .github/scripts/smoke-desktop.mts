@@ -51,15 +51,18 @@ const within = <T,>(what: string, promise: Promise<T>, ms = 30_000) =>
   Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`Timed out: ${what}`)))])
 
 // As core starts it (core/src/services/desktop-service.ts).
+const smokePassword = 'lunal-desktop-smoke-fixture'
 const screen = Bun.spawn(
   [
     'bash',
     '-c',
-    `printf 'smoke\\nsmoke\\n' | kasmvncpasswd -u smoke -w /tmp/kasmpasswd >/dev/null 2>&1
+    `set -euo pipefail
+printf '%s\\n%s\\n' "$SMOKE_DESKTOP_PASSWORD" "$SMOKE_DESKTOP_PASSWORD" | kasmvncpasswd -u smoke -w /tmp/kasmpasswd
+test -s /tmp/kasmpasswd
 exec Xvnc :99 -geometry 1600x1000 -depth 24 -interface 127.0.0.1 -websocketPort 6901 -httpd /usr/share/kasmvnc/www \\
   -sslOnly 0 -SecurityTypes None -KasmPasswordFile /tmp/kasmpasswd -AlwaysShared -nolisten tcp -videoCodec h264`,
   ],
-  { stdout: 'inherit', stderr: 'inherit' },
+  { stdout: 'inherit', stderr: 'inherit', env: { ...process.env, SMOKE_DESKTOP_PASSWORD: smokePassword } },
 )
 let exited: number | null = null
 void screen.exited.then((code) => (exited = code))
@@ -95,7 +98,7 @@ try {
   const rpc = new Rpc()
   registerDesktopLinks(rpc)
   const port = serveTerminals('smoke-token')
-  const authorization = `Basic ${Buffer.from('smoke:smoke').toString('base64')}`
+  const authorization = `Basic ${Buffer.from(`smoke:${smokePassword}`).toString('base64')}`
   const link = await rpc.call('desktop.link', { port: 6901, authorization, ttlMs: 60_000 })
   assert.ok(link.ok)
   const greeting = (path: string) =>
