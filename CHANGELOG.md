@@ -24,6 +24,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Slack tasks can include permitted thread messages and files you select, with a private review when context is missing.
 - Slack task owners can follow up, stop the current run, mute updates, or disconnect from the task’s status card.
 - Slack task owners can answer agent questions in Slack and open the exact tool approval in Lunal.
+- Slack shows task results and verified GitHub PR status when the conversation's output policy allows it, and retries delayed updates in the background.
 
 ## web 0.1.0-beta.33 - 2026-12-24
 
