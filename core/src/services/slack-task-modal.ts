@@ -56,7 +56,7 @@ export const createSlackTaskRequest = async (installationId: string, requestKey:
 
 export const findSlackTaskBinding = (installationId: string, input: SlackTaskInput) =>
   prisma.slackTaskBinding.findFirst({
-    where: { installationId, channelId: input.channelId, threadTs: input.rootTs },
+    where: { installationId, channelId: input.channelId, OR: [{ threadTs: input.rootTs }, { disconnectedThreadTs: input.rootTs }] },
     orderBy: [{ activeThreadTs: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'desc' }],
   })
 
@@ -284,7 +284,9 @@ export const findSlackTaskRequest = async (id: string, scope: Scope) => {
 export const openSlackTaskModal = async (
   triggerId: string,
   scope: Scope,
-  loadRequest: () => Promise<{ id: string; input: SlackTaskInput; versions?: SlackAuthorizationVersions; bindingId?: string } | null>,
+  loadRequest: () => Promise<
+    { id: string; input: SlackTaskInput; versions?: SlackAuthorizationVersions; bindingId?: string } | { notice: string } | null
+  >,
 ) => {
   const connection = await slackTaskInstallation(scope)
   if (!connection) return
@@ -301,6 +303,8 @@ export const openSlackTaskModal = async (
     const pending = await loadRequest()
     if (!pending) {
       view = info('This request has expired or has already been submitted. Start again in Slack.')
+    } else if ('notice' in pending) {
+      view = info(pending.notice)
     } else {
       requestId = pending.id
       const existing = await findSlackTaskRequest(requestId, scope)

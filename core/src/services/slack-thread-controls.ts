@@ -2,8 +2,8 @@ import { HttpError } from '../lib/http-error.js'
 import { logSlackTaskFailure } from '../lib/slack-task-log.js'
 import { prisma } from '../lib/prisma.js'
 import type { SlackTaskInput, SlackThreadAction } from '../lib/slack-task-input.js'
-import { bindingSlackInput, syncSlackThreadCard } from './slack-thread-card.js'
-import { authorizeSlackTaskInput, slackTaskInstallation } from './slack-task-routing.js'
+import { authorizeBoundSlackInput, bindingSlackInput, syncSlackThreadCard } from './slack-thread-card.js'
+import { slackTaskInstallation } from './slack-task-routing.js'
 import { stopChat } from './task-service.js'
 
 type ControlScope = Pick<SlackTaskInput, 'teamId' | 'appId' | 'userId'> & {
@@ -21,8 +21,8 @@ export const slackThreadControlTarget = async (scope: ControlScope, reference: s
   })
   if (!binding) return null
   const input = { ...bindingSlackInput(binding, scope), sourceTs: scope.cardTs }
-  const authorization = await authorizeSlackTaskInput(input, undefined, true)
-  if (!authorization.allowed || authorization.lunalUserId !== binding.ownerId) return null
+  const authorization = await authorizeBoundSlackInput(binding, input)
+  if (!authorization) return null
   return { binding, input, authorization, expectedMessageId, version: Number(version) }
 }
 
@@ -35,16 +35,23 @@ export const applySlackThreadControl = async (
   if (!target) return null
   const { binding, input, authorization, expectedMessageId, version } = target
   const response = (text: string) => ({ input, connection: authorization, text })
-  if (binding.activeThreadTs === null || binding.controlVersion !== version) {
-    return response('These thread controls changed. Use the latest Lunal card.')
+  const refreshStaleCard = async () => {
+    try {
+      await syncSlackThreadCard(binding.taskId, { showMutedOrDisconnected: true })
+      return response('These thread controls changed. Use the latest Lunal card.')
+    } catch (error) {
+      logSlackTaskFailure('refresh stale thread card', binding.id, error)
+      return response('The controls changed and the card could not refresh. Try the button again in a moment to refresh it.')
+    }
   }
+  if (binding.activeThreadTs === null || binding.controlVersion !== version) return refreshStaleCard()
   if (action === 'lunal_stop') {
     if (!expectedMessageId) return response('The stop action is missing its run. Use the latest Lunal card.')
     const active = await prisma.slackTaskBinding.findFirst({
       where: { id: binding.id, activeThreadTs: binding.threadTs, controlVersion: version },
       select: { id: true },
     })
-    if (!active) return response('These thread controls changed. Use the latest Lunal card.')
+    if (!active) return refreshStaleCard()
     try {
       await stopChat(binding.ownerId, binding.taskId, binding.chatId, expectedMessageId)
       return response('Stop requested for that run.')
@@ -57,13 +64,13 @@ export const applySlackThreadControl = async (
   const updates = {
     lunal_mute: { mutedAt: new Date() },
     lunal_unmute: { mutedAt: null },
-    lunal_disconnect: { activeThreadTs: null },
+    lunal_disconnect: { activeThreadTs: null, disconnectedThreadTs: binding.threadTs, threadTs: `disconnected:${binding.id}` },
   }
   const saved = await prisma.slackTaskBinding.updateMany({
     where: { id: binding.id, activeThreadTs: binding.threadTs, controlVersion: version },
     data: { ...updates[action], controlVersion: { increment: 1 } },
   })
-  if (!saved.count) return response('These thread controls changed. Use the latest Lunal card.')
+  if (!saved.count) return refreshStaleCard()
   const notices = {
     lunal_mute: 'Slack updates are muted. You can still follow up in this thread.',
     lunal_unmute: 'Slack updates are unmuted.',

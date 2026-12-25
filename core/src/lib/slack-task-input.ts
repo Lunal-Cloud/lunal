@@ -43,7 +43,7 @@ export const slackTaskInput = z.object({
   userId: id,
   sourceTs: ts,
   rootTs: ts,
-  source: z.enum(['mention', 'dm', 'shortcut']),
+  source: z.enum(['mention', 'dm', 'shortcut', 'thread_control']),
   text: z.string().max(40_000),
   isDm: z.boolean(),
   files: z.array(slackFileCandidate).max(50).optional(),

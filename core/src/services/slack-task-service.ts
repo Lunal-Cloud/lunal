@@ -336,6 +336,7 @@ const runSlackRequest = async (
               channelId: input.channelId,
               threadTs: input.rootTs,
               activeThreadTs: input.rootTs,
+              slackOwnerUserId: input.userId,
               sourceUrl: origin.threadUrl ?? origin.conversationUrl,
               ownerId: lunalUserId,
               taskId: id,
@@ -442,6 +443,7 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
         await openSlackTaskModal(interaction.trigger_id, scope, async () => {
           const target = await slackThreadControlTarget(controlScope, action.value)
           if (!target || !target.binding.activeThreadTs || target.version !== target.binding.controlVersion) return null
+          if (!target.authorization.canSteer) return { notice: 'Follow-up steering is disabled for this Slack channel.' }
           const pending = await createSlackTaskRequest(
             target.binding.installationId,
             `follow-up:${hashSlackChallengeToken(interaction.trigger_id)}`,
