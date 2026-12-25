@@ -1,6 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { afterEach, expect, test, vi } from 'vitest'
 import { runCommand } from '../src/exec.ts'
 import { withLoginPath } from '../src/login-path.ts'
@@ -29,6 +31,7 @@ test('commands start in a login shell with their own working directory and envir
 })
 
 test('agent starts share a PATH probe, retry failures and drop stale profile and npm entries', async () => {
+  vi.useFakeTimers()
   const home = mkdtempSync(join(tmpdir(), 'lunal-profile-'))
   try {
     vi.stubEnv('HOME', home)
@@ -42,6 +45,9 @@ test('agent starts share a PATH probe, retry failures and drop stale profile and
     vi.stubGlobal('Bun', { spawn: probe })
     await withLoginPath()
     expect(process.env.PATH).toBe('/original')
+    await withLoginPath()
+    expect(probe).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(30_000)
     await Promise.all([withLoginPath(), withLoginPath()])
     await withLoginPath()
     expect(probe).toHaveBeenCalledTimes(2)
@@ -102,5 +108,87 @@ test('a background process holding stdout cannot stall the shared PATH lookup', 
   await pending
   expect(process.env.PATH).toBe('/before')
   await withLoginPath()
+  expect(spawn).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(30_000)
+  await withLoginPath()
   expect(process.env.PATH?.split(delimiter)).toContain('/after')
+})
+
+test.each([0, 1])('a command exiting with %i can change a file sourced by a profile', async (code) => {
+  vi.stubEnv('PATH', '/inherited')
+  const spawn = vi
+    .fn()
+    .mockReturnValueOnce(processResult('\0/old\0/prefix\n'))
+    .mockReturnValueOnce(processResult('', code))
+    .mockReturnValueOnce(processResult('\0/current\0/prefix\n'))
+  vi.stubGlobal('Bun', { spawn })
+  await withLoginPath()
+  await runCommand({ command: 'echo current > ~/.lunal/env', timeoutMs: 1000 })
+  await withLoginPath()
+  expect(process.env.PATH?.split(delimiter)).toContain('/current')
+  expect(process.env.PATH?.split(delimiter)).not.toContain('/old')
+  expect(spawn).toHaveBeenCalledTimes(3)
+})
+
+test('earlier callers wait for the current lookup if the profile changes during a read', async () => {
+  vi.stubEnv('PATH', '/base')
+  vi.stubEnv('PNPM_HOME', '/first')
+  let finish!: () => void
+  const latest = new ReadableStream({
+    start(controller) {
+      finish = () => {
+        controller.enqueue(new TextEncoder().encode('\0/fresh\0/npm\n'))
+        controller.close()
+      }
+    },
+  })
+  const spawn = vi
+    .fn()
+    .mockReturnValueOnce(processResult('\0/obsolete\0/npm\n'))
+    .mockReturnValueOnce({ stdout: latest, exited: Promise.resolve(0) })
+  vi.stubGlobal('Bun', { spawn })
+  const settled = vi.fn()
+  const first = withLoginPath().then(() => settled(process.env.PATH))
+  vi.stubEnv('PNPM_HOME', '/second')
+  const next = withLoginPath()
+  await setImmediate()
+  expect(settled).not.toHaveBeenCalled()
+  finish()
+  await Promise.all([first, next])
+  expect(settled).toHaveBeenCalledWith(process.env.PATH)
+  expect(process.env.PATH?.split(delimiter)).toContain('/fresh')
+  expect(process.env.PATH?.split(delimiter)).toContain('/second')
+  expect(spawn).toHaveBeenCalledTimes(2)
+})
+
+test('refreshes the shell after a command and only reuses npm for unchanged login settings', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'lunal-login-'))
+  try {
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('PATH', '/usr/bin:/bin')
+    const profile = join(home, '.bash_profile')
+    writeFileSync(profile, 'set -u\nsource "$HOME/extra"\nnpm() { echo probe >> "$HOME/calls"; echo "$NPM_CONFIG_PREFIX"; }\n')
+    writeFileSync(join(home, 'extra'), 'export NPM_CONFIG_PREFIX="$HOME/one"\n')
+    vi.stubGlobal('Bun', {
+      spawn: (argv: string[], options: { env: NodeJS.ProcessEnv }) =>
+        processResult(
+          execFileSync('bash', ['--noprofile', '-c', argv[2]!], {
+            env: { ...options.env, BASH_ENV: profile },
+            encoding: 'utf8',
+          }),
+        ),
+    })
+    await withLoginPath()
+    await runCommand({ command: 'true', timeoutMs: 1000 })
+    await withLoginPath()
+    expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'one/bin'))
+    expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\n')
+    await runCommand({ command: 'echo \'export NPM_CONFIG_PREFIX="$HOME/two"\' > "$HOME/extra"', timeoutMs: 1000 })
+    await withLoginPath()
+    expect(process.env.PATH?.split(delimiter)).toContain(join(home, 'two/bin'))
+    expect(process.env.PATH?.split(delimiter)).not.toContain(join(home, 'one/bin'))
+    expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('probe\nprobe\n')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 })

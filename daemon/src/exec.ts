@@ -1,5 +1,6 @@
 import type { ExecResult } from '@lunal/shared'
 import * as p from './params.ts'
+import { markPathStale } from './login-path.ts'
 import type { Rpc } from './rpc.ts'
 
 /** Most output kept per stream: a noisy command can't blow up memory or the message. */
@@ -49,6 +50,7 @@ export const runCommand = async (input: {
     return { exitCode: timedOut ? null : code, stdout, stderr, timedOut }
   } finally {
     clearTimeout(timer)
+    markPathStale()
   }
 }
 
