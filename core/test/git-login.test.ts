@@ -11,7 +11,7 @@ const encodePathForWget = (path: string) => {
   const wget = lines.findIndex((line) => line.includes('wget -qO-'))
   assert.ok(enc >= 0 && wget > enc, 'wget encode block missing from helperScript')
   const script = [`path=${quote(path)}`, ...lines.slice(enc, wget), 'printf "%s" "$enc"'].join('\n')
-  return execFileSync('sh', ['-c', script], { encoding: 'utf8' }).trim()
+  return execFileSync('sh', ['-c', script], { encoding: 'utf8' })
 }
 
 test('wget fallback encodes path bytes as uppercase %XX', () => {
@@ -24,4 +24,8 @@ test('wget fallback leaves unreserved path characters plain', () => {
 
 test('wget fallback encodes plus signs without changing slashes', () => {
   assert.equal(encodePathForWget('/a/+b'), '/a/%2Bb')
+})
+
+test('the whole helper parses as sh', () => {
+  execFileSync('sh', ['-n'], { input: helperScript('https://api.example', 'test-token') })
 })
