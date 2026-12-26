@@ -6,18 +6,22 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
 
+## web 0.1.0-beta.36 - 2026-12-26
+
+- The students page at lunal.cloud/students is easier to follow: who can get the free year, what you need, two ways to verify, and how to renew.
+- Searching old threads for a word in a message is faster on large histories.
+- Self-hosted Postgres on localhost can use more than one connection. The built-in development database still uses one.
+- Cleaning up old snapshots takes fewer requests to R2.
+
 ## web 0.1.0-beta.35 - 2026-12-25
 
 - The Desktop view is smoother and uses less data: up to 60 frames a second, sent as video where the sandbox and your browser can.
 - The Desktop view and terminals connect straight to the sandbox on more providers, instead of going through Lunal's server.
 - Windows desktops open in the provider's viewer and move to Lunal's own once it's ready. The page says how it's connected and how the setup is going.
 - Using the Desktop view keeps its sandbox awake, and a big paste no longer disconnects it.
-- Searching old threads for a word in a message is faster on large histories.
 - Filter the sidebar's threads by environment, with a clearer By environment view.
-- Self-hosted Postgres on localhost can use more than one connection. The built-in development database still uses one.
 - Pick the region your Vercel and Modal sandboxes start in.
 - Lunal no longer limits how many sandboxes run at once. Only your provider's limit applies.
-- Cleaning up old snapshots takes fewer requests to R2.
 - Task pages stay quick while an agent types, on web and mobile.
 - Large file transfers no longer drop the sandbox's connection.
 - Previews follow relative redirects to the right page.
