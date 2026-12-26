@@ -6,6 +6,14 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
 
+## cli 0.2.0 - 2026-12-26
+
+- `lunal-cli worker` runs your Lunal tasks on a Linux machine you own, each in its own Docker container. `connect` pairs the machine, `start` runs it again, `status` shows its containers and `remove` deletes them and unpairs it. Add `--service` to keep it running in the background.
+
+## web 0.1.0-beta.36 - 2026-12-26
+
+- Run tasks on your own Linux machine. Choose Add machine in Sandboxes and run the command it shows: each task gets its own Docker container there, and no ports need opening. Idle ones stop and keep their files.
+
 ## web 0.1.0-beta.35 - 2026-12-25
 
 - The Desktop view is smoother and uses less data: up to 60 frames a second, sent as video where the sandbox and your browser can.
