@@ -474,7 +474,7 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
       case 'lunal_unmute':
       case 'lunal_disconnect': {
         const result = await applySlackThreadControl(controlScope, action.action_id, action.value)
-        if (result) await privateSlackReply(result.connection, result.input, result.text)
+        if (result?.connection) await privateSlackReply(result.connection, result.input, result.text)
         return
       }
     }
