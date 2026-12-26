@@ -1,3 +1,5 @@
+import type { SlackMessageContext } from '@lunal/shared'
+import { promptWithSlackContext } from '../lib/slack-context-prompt.js'
 import {
   emptyRun,
   finalReply,
@@ -15,6 +17,8 @@ import {
   type SteerShown,
 } from '@lunal/shared'
 import { randomUUID } from 'node:crypto'
+import { slackEnabled } from '../config/env.js'
+import { logSlackTaskFailure } from '../lib/slack-task-log.js'
 import { OUTDATED, checkCommand, installCommand, presentCommand, updateCommand, updateEnv, weekOf } from '../agents/install.js'
 import type { Prisma, ProviderCredential } from '../generated/prisma/client.js'
 import { HttpError } from '../lib/http-error.js'
@@ -163,7 +167,16 @@ const apply = (run: LiveRun, event: AgentEvent) => {
   if (event.type === 'models') void saveModels(run, event.models)
   if (event.type === 'commands') void saveCommands(run, event.commands)
   if (event.type === 'run.end') return finish(run)
+  if (event.type === 'request.open' || event.type === 'request.close') refreshSlackInput(run, event.type === 'request.open')
   scheduleSave(run)
+}
+
+const refreshSlackInput = (run: LiveRun, create: boolean) => {
+  if (!slackEnabled) return
+  // The card reads the live run. Load its service after initialization.
+  void import('./slack-thread-card.js')
+    .then(({ syncSlackThreadCard }) => syncSlackThreadCard(run.taskId, { chatId: run.chatId, create }))
+    .catch((error: unknown) => logSlackTaskFailure('waiting for input', run.taskId, error))
 }
 
 /** Keeps the account's latest usage limits on the agent key, for Settings to show. */
@@ -352,7 +365,7 @@ export const chatHistory = async (chatId: string, leaveOut: string[]) => {
     where: { chatId, id: { notIn: leaveOut }, content: { not: '' } },
     orderBy: { createdAt: 'desc' },
     take: HISTORY_MESSAGES,
-    select: { role: true, content: true, run: true },
+    select: { role: true, content: true, run: true, slackContext: true },
   })
   let text = ''
   for (const message of messages) {
@@ -360,10 +373,11 @@ export const chatHistory = async (chatId: string, leaveOut: string[]) => {
     const steers =
       message.role === 'AGENT'
         ? ((message.run as RunState | null)?.steps ?? []).flatMap((step) =>
-            step.kind === 'steer' && step.text.trim() ? [`User: ${step.text.trim()}\n\n`] : [],
+            step.kind === 'steer' && step.text.trim() ? [`User: ${promptWithSlackContext(step.text.trim(), step.slackContext)}\n\n`] : [],
           )
         : []
-    const lines = `${steers.join('')}${message.role === 'USER' ? 'User' : 'Assistant'}: ${message.content.trim()}\n\n`
+    const content = promptWithSlackContext(message.content.trim(), message.slackContext as unknown as SlackMessageContext | null)
+    const lines = `${steers.join('')}${message.role === 'USER' ? 'User' : 'Assistant'}: ${content}\n\n`
     if (text.length + lines.length > HISTORY_CHARS) break
     text = lines + text
   }
@@ -734,23 +748,62 @@ export const resumeAgentRun = async (input: {
   run.started = true
   if (!(await waitForDaemon(input.sandboxId, 60_000))) await ensureDaemon(input.userId, input.sandboxId).catch(() => {})
   await catchUp(run)
+  if (!run.ended && run.state.waiting.length) refreshSlackInput(run, true)
 }
 
 /** Stops the chat's run. False when there's none. */
-export const stopAgentRun = async (chatId: string) => {
+export const stopAgentRun = async (chatId: string, expectedMessageId?: string) => {
   const run = liveRunForChat(chatId)
-  if (!run) return false
+  if (!run || (expectedMessageId && run.messageId !== expectedMessageId)) return false
   notifyDaemon(run.sandboxId, 'agent.input', { chatId, input: { type: 'stop', runId: run.runId } })
   // Ended here at once, not when the agent gets round to it: what it sends while it winds down is dropped.
   await apply(run, { type: 'run.end', runId: run.runId, at: Date.now(), result: 'stopped' })
   return true
 }
 
-/** Answers a request the agent made in the chat's run. */
-export const replyToAgent = (chatId: string, requestId: string, reply: RequestReply) => {
+/** The active request snapshot goes to Slack without reading a stale persisted run. */
+export const activeAgentRequests = (chatId: string) => {
   const run = liveRunForChat(chatId)
-  if (!run || !run.state.waiting.some((request) => request.id === requestId)) return false
-  return notifyDaemon(run.sandboxId, 'agent.input', { chatId, input: { type: 'reply', runId: run.runId, requestId, reply } })
+  if (!run || run.ended || run.state.status !== 'running') return null
+  return { runId: run.runId, messageId: run.messageId, waiting: run.state.waiting }
+}
+
+export const replyToAgent = async (
+  chatId: string,
+  requestId: string,
+  reply: RequestReply,
+  options: { runId?: string; clarificationOnly?: boolean } = {},
+) => {
+  const run = liveRunForChat(chatId)
+  if (!run || run.ended || run.state.status !== 'running' || (options.runId && options.runId !== run.runId)) return false
+  const request = run.state.waiting.find((waiting) => waiting.id === requestId)
+  if (!request) return false
+  if (request.kind !== reply.kind || (options.clarificationOnly && request.kind === 'permission')) {
+    throw new HttpError(400, 'request_reply_mismatch', 'This answer does not match the pending request.')
+  }
+  if (request.kind === 'choice' && reply.kind === 'choice') {
+    if (
+      !reply.chosen.length ||
+      reply.chosen.length > (request.multiple ? 50 : 1) ||
+      new Set(reply.chosen).size !== reply.chosen.length ||
+      reply.chosen.some((id) => !request.options.some((option) => option.id === id))
+    ) {
+      throw new HttpError(400, 'request_reply_mismatch', 'Select an available answer.')
+    }
+  }
+  const params = { chatId, runId: run.runId, requestId, reply }
+  try {
+    const result = await callDaemon(run.sandboxId, 'agent.reply', params, { timeoutMs: 5000 })
+    return result.accepted
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.code !== 'daemon_unknown_method') throw error
+    if (options.clarificationOnly) {
+      throw new HttpError(409, 'slack_reply_unavailable', 'This sandbox can only accept answers in Lunal. Open the task to respond.')
+    }
+    // Older daemons still consume the first answer in their driver. Fall back
+    // only when the RPC was explicitly unsupported, never after a timeout.
+    return notifyDaemon(run.sandboxId, 'agent.input', { chatId, input: { type: 'reply', runId: run.runId, requestId, reply } })
+  }
 }
 
 /**

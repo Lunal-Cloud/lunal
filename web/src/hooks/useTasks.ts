@@ -8,7 +8,7 @@ import {
   type QueryKey,
 } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import type { AccessMode, RequestReply, RunState } from '@lunal/shared'
+import type { AccessMode, RequestReply, RunState, SlackMessageContext } from '@lunal/shared'
 import { retryWhileWaking, wakingRetryDelay } from '@/lib/waking'
 import api from '@/lib/api'
 import { showInThreadFilter } from '@/lib/threadFilter'
@@ -52,6 +52,7 @@ export interface TaskMessage {
   role: 'USER' | 'AGENT'
   status: 'RUNNING' | 'DONE' | 'FAILED'
   content: string
+  slackContext?: SlackMessageContext
   /** What a running reply is doing right now. */
   phase: string | null
   output: string | null
@@ -83,6 +84,7 @@ export interface TaskChat {
 }
 
 export interface Task extends TaskSummary {
+  slackOrigin?: { url: string; connected: boolean } | null
   baseBranch: string | null
   sandboxCredentialId: string
   agentCredentialId: string
@@ -213,8 +215,8 @@ export const useRefreshTask = (taskId: string) => {
 /** Answers what the agent is waiting on in a chat. */
 export const useReplyToAgent = (taskId: string) =>
   useMutation({
-    mutationFn: async (input: { chatId: string; requestId: string; reply: RequestReply }) =>
-      api.post(`/tasks/${taskId}/chats/${input.chatId}/reply`, { requestId: input.requestId, reply: input.reply }),
+    mutationFn: async (input: { chatId: string; runId?: string; requestId: string; reply: RequestReply }) =>
+      api.post(`/tasks/${taskId}/chats/${input.chatId}/reply`, { requestId: input.requestId, runId: input.runId, reply: input.reply }),
   })
 
 /*

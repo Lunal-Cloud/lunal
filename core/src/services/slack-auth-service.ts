@@ -124,8 +124,10 @@ export const authorizeSlackAction = async (input: AuthorizeSlackActionInput): Pr
 
   const capabilities = slackCapabilitiesFromScopes(normalizeSlackScopes(installation.grantedScopes))
   let channelPolicyVersion: number | null = null
+  let canSteer = false
 
   if (input.isDm) {
+    canSteer = true
     if (expected?.channelPolicyVersion !== undefined && expected.channelPolicyVersion !== null) {
       return deny('stale_version', 'Channel authorization cannot be reused for a direct message.')
     }
@@ -134,6 +136,9 @@ export const authorizeSlackAction = async (input: AuthorizeSlackActionInput): Pr
     }
     if (!capabilities.dms) {
       return deny('missing_scope', 'This workspace installation is missing required DM scopes.')
+    }
+    if (input.requireContext && !installation.threadContextEnabled) {
+      return deny('dm_disabled', 'Thread context import is disabled for direct messages.')
     }
     if (input.requireFileImport) {
       if (!installation.fileImportEnabled) {
@@ -165,6 +170,7 @@ export const authorizeSlackAction = async (input: AuthorizeSlackActionInput): Pr
       return deny('stale_version', 'This Slack channel policy changed after this request was authorized.')
     }
     channelPolicyVersion = rule.policyVersion
+    canSteer = rule.allowSteering
 
     const effectiveContext = rule.threadContextEnabled ?? installation.threadContextEnabled
     if (input.requireContext) {
@@ -208,6 +214,7 @@ export const authorizeSlackAction = async (input: AuthorizeSlackActionInput): Pr
     slackUserId: link.slackUserId,
     lunalUserId: link.user.id,
     capabilities,
+    canSteer,
     versions: {
       installationId: installation.id,
       installationVersion: installation.version,

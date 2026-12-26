@@ -37,15 +37,19 @@ export interface SlackAvailableChannelView {
 
 export const computeScopeWarnings = (installation: {
   grantedScopes: readonly string[]
+  dmEnabled: boolean
   threadContextEnabled: boolean
   fileImportEnabled: boolean
 }): string[] => {
   const warnings: string[] = []
   const caps = slackCapabilitiesFromScopes(normalizeSlackScopes(installation.grantedScopes))
-  if (installation.threadContextEnabled && !caps.publicChannelHistory && !caps.privateChannelHistory) {
-    warnings.push(
-      'Thread context is enabled, but neither channels:history nor groups:history is granted. Reauthorize Slack with those scopes to resume context import.',
-    )
+  if (
+    installation.threadContextEnabled &&
+    !caps.publicChannelHistory &&
+    !caps.privateChannelHistory &&
+    !(installation.dmEnabled && caps.dms)
+  ) {
+    warnings.push('Thread context is enabled, but no permitted conversation has a history scope.')
   }
   if (installation.fileImportEnabled && !caps.fileImport) {
     warnings.push('File import is enabled, but files:read is not granted. Reauthorize Slack with files:read to resume file import.')
@@ -208,10 +212,11 @@ export const updateSlackWorkspacePolicy = async (
     const current = await tx.slackInstallation.findUniqueOrThrow({ where: { id: installationId } })
     const caps = slackCapabilitiesFromScopes(normalizeSlackScopes(current.grantedScopes))
 
-    if (patch.threadContextEnabled === true && !caps.publicChannelHistory && !caps.privateChannelHistory) {
+    const canImportDmContext = (patch.dmEnabled ?? current.dmEnabled) && caps.dms
+    if (patch.threadContextEnabled === true && !caps.publicChannelHistory && !caps.privateChannelHistory && !canImportDmContext) {
       throw badRequest(
         'missing_optional_scope',
-        'Enabling thread context requires the channels:history or groups:history scope. Reauthorize Slack with those scopes first.',
+        'Enable bot DMs or reauthorize Slack with channels:history or groups:history before turning on thread context.',
       )
     }
     if (patch.fileImportEnabled === true && !caps.fileImport) {
@@ -519,6 +524,20 @@ export const upsertSlackChannelRule = async (
     return rule
   })
 
+  if (saved.enabled && input.allowSteering !== undefined) {
+    const { syncSlackThreadCard } = await import('./slack-thread-card.js')
+    const { logSlackTaskFailure } = await import('../lib/slack-task-log.js')
+    const bindings = await prisma.slackTaskBinding.findMany({
+      where: { installationId, channelId: saved.slackChannelId, activeThreadTs: { not: null }, cardTs: { not: null } },
+      select: { taskId: true },
+    })
+    // Update controls for muted threads too, without resuming automatic updates.
+    for (const { taskId } of bindings) {
+      void syncSlackThreadCard(taskId, { showMutedOrDisconnected: true }).catch((error) =>
+        logSlackTaskFailure('steering policy refresh', taskId, error),
+      )
+    }
+  }
   return toSlackChannelRuleView(saved)
 }
 
