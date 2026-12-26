@@ -1,8 +1,10 @@
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { npmRoot } from '../windows.ts'
+import { promisify } from 'node:util'
+import { configuredNpmPrefix, npmConfigKey } from '../npm-config.ts'
+import { commandLine, npmRoot } from '../windows.ts'
 
 /*
  * Agents that run from an SDK installed in the sandbox with npm (Cursor, Pi).
@@ -11,13 +13,39 @@ import { npmRoot } from '../windows.ts'
  * still running keep the one they have.
  */
 
+const execFileAsync = promisify(execFile)
 const loaded = new Map<string, Promise<unknown>>()
+let globalRoot: { key: string; promise: Promise<string> } | undefined
+
+const readGlobalRoot = async (env: Record<string, string | undefined>) => {
+  const [file, ...args] = commandLine(['npm', 'root', '-g'], env.PATH)
+  const { stdout } = await execFileAsync(file!, args, { env, encoding: 'utf8', timeout: 10_000 })
+  const root = stdout.trim()
+  return isAbsolute(root) ? root : ''
+}
+
+const resolveGlobalRoot = async (env: Record<string, string | undefined>) => {
+  const { prefix, dynamic } = await configuredNpmPrefix(env)
+  if (prefix) return npmRoot(join(prefix, 'lib', 'node_modules'))
+  // Two agents can expand the same npmrc to different directories.
+  if (dynamic) return readGlobalRoot(env).catch(() => '')
+  const key = npmConfigKey(env)
+  if (globalRoot?.key === key) return globalRoot.promise
+  const promise = readGlobalRoot(env)
+    .catch(() => '')
+    .then((root) => {
+      if (!root && globalRoot?.promise === promise) globalRoot = undefined
+      return root
+    })
+  globalRoot = { key, promise }
+  return promise
+}
 
 export const loadSdk = async <Sdk>(env: Record<string, string | undefined>, path: string, missing: string): Promise<Sdk> => {
   const updated = env.LUNAL_SDK_ROOT && join(npmRoot(env.LUNAL_SDK_ROOT), path)
   let entry = updated && existsSync(updated) ? updated : ''
   if (!entry) {
-    const root = (spawnSync('npm', ['root', '-g'], { env, encoding: 'utf8' }).stdout ?? '').trim()
+    const root = await resolveGlobalRoot(env)
     entry = root && join(root, path)
     if (!entry || !existsSync(entry)) throw new Error(missing)
   }
