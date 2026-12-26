@@ -31,6 +31,7 @@ export class GitHubError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly retryAfterMs?: number,
   ) {
     super(message)
     this.name = 'GitHubError'
@@ -52,7 +53,14 @@ export const githubRequest = async <T>(path: string, token: string, options: { m
   })
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { message?: string } | null
-    throw new GitHubError(response.status, payload?.message ?? response.statusText)
+    const retryAfter = response.headers.get('retry-after')
+    const reset = response.headers.get('x-ratelimit-remaining') === '0' ? response.headers.get('x-ratelimit-reset') : null
+    const delay = retryAfter ? Number(retryAfter) * 1000 : reset ? Number(reset) * 1000 - Date.now() : undefined
+    throw new GitHubError(
+      response.status,
+      payload?.message ?? response.statusText,
+      delay !== undefined && Number.isFinite(delay) ? Math.max(0, delay) : undefined,
+    )
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }

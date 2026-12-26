@@ -54,7 +54,7 @@ const getConnection = (userId: string) => prisma.gitHubConnection.findUnique({ w
  * tokens are single-use, so a concurrent request may have refreshed first;
  * on failure we re-read and use whatever that request stored.
  */
-const userToken = async (userId: string): Promise<string> => {
+export const userToken = async (userId: string): Promise<string> => {
   const connection = await getConnection(userId)
   if (!connection) throw conflict('github_not_connected', 'Connect GitHub first.')
 

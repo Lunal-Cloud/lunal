@@ -319,7 +319,7 @@ export const piDriver: DriverFactory = (setup) => {
       void session?.abort().catch(() => {})
     },
     reply(requestId, reply) {
-      requests.answer(requestId, reply)
+      return requests.answer(requestId, reply)
     },
     close() {
       requests.drop()
