@@ -128,7 +128,7 @@ try {
   const owner = await makeUser(person)
   const neighbor = await makeUser(otherPerson)
   let channelError
-  let failCardUpdate = false
+  let failMutedCardUpdate = false
   let historyResponse
   let rateLimitHistory = false
   const downloadableFile = 'FVALID62'
@@ -195,8 +195,8 @@ try {
       assert.equal(body.users, person)
       return Response.json({ ok: true, channel: { id: dmId } })
     }
-    if (name === 'chat.update' && failCardUpdate) {
-      failCardUpdate = false
+    if (name === 'chat.update' && failMutedCardUpdate && body.text?.startsWith('Slack updates muted')) {
+      failMutedCardUpdate = false
       return Response.json({ ok: false, error: 'ratelimited' }, { status: 429, headers: { 'Retry-After': '1' } })
     }
     if (name === 'conversations.open') {
@@ -631,17 +631,20 @@ try {
   assert.equal((await prisma.taskMessage.findUniqueOrThrow({ where: { id: nextRun.id } })).status, 'RUNNING')
 
   const muted = control(button('lunal_mute'))
-  failCardUpdate = true
+  failMutedCardUpdate = true
   assert.equal(await post('interactions', muted), 200)
   await until(() => findReply('Slack updates are muted.', channelId, rootTs))
   assert.ok((await readTask(rootTs)).mutedAt)
   assert.equal((await readTask(rootTs)).controlVersion, 1)
   assert.equal(await post('interactions', muted), 200)
-  // Slack can redeliver the same click. A new click on the old card requests a refresh.
+  const mutedEdits = () => cardEdits().filter(({ body }) => body.text.startsWith('Slack updates muted')).length
+  const cardJob = { key: `card:${active.taskId}` }
+  // First wait for the rate-limited edit and its successful retry.
+  await until(async () => mutedEdits() === 2 && (await prisma.slackDelivery.findUnique({ where: cardJob }))?.finishedAt)
+  // A new click on the old card forces a redraw even when the fingerprint matches.
   assert.equal(await post('interactions', control(muted.actions[0])), 200)
   await until(() => findReply('Use the latest Lunal card.', channelId, rootTs))
-  await until(() => cardEdits().filter(({ body }) => body.text.startsWith('Slack updates muted')).length >= 2)
-  assert.ok(cardEdits().filter(({ body }) => body.text.startsWith('Slack updates muted')).length >= 2)
+  await until(async () => mutedEdits() === 3 && (await prisma.slackDelivery.findUnique({ where: cardJob }))?.finishedAt)
   assert.equal((await readTask(rootTs)).controlVersion, 1)
   assert.equal(await post('interactions', control(button('lunal_stop'))), 200)
   await until(async () => (await prisma.taskMessage.findUniqueOrThrow({ where: { id: nextRun.id } })).status === 'DONE')
