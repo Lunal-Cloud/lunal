@@ -71,9 +71,11 @@ app.use(
 app.use('/api/webhooks', rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false }), webhooksRouter)
 
 const json = express.json({ limit: '100kb' })
-// Saving an edited file (up to 1 MB of text) is the one large body.
+// An edited file or the full list of confirmed Replace All paths can exceed 100 KB.
 const fileJson = express.json({ limit: '2mb' })
-const isFileSave = (req: express.Request) => req.method === 'PUT' && /^\/tasks\/[^/]+\/files\/content$/.test(req.path)
+const isFileSave = (req: express.Request) =>
+  (req.method === 'PUT' && /^\/tasks\/[^/]+\/files\/content$/.test(req.path)) ||
+  (req.method === 'POST' && /^\/tasks\/[^/]+\/files\/replace\/?$/.test(req.path))
 // A prompt can carry files (10 MB, as base64).
 const promptJson = express.json({ limit: '15mb' })
 const isPrompt = (req: express.Request) => req.method === 'POST' && /^\/tasks(\/[^/]+\/messages)?\/?$/.test(req.path)

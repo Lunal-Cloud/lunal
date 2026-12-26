@@ -22,6 +22,7 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 - Large file transfers no longer drop the sandbox's connection.
 - Previews follow relative redirects to the right page.
 - Replace All keeps a reference to a missing capture group as it was typed.
+- Replace All and bulk Git actions finish faster on large projects. Replace All only edits confirmed files and shows which ones it couldn't save.
 - Attachments with an invalid file type are refused instead of failing later.
 - Instabox snapshots are ready to use as soon as they're saved, and Blaxel sandboxes are kept awake more reliably.
 
