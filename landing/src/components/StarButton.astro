@@ -10,17 +10,17 @@ const format = new Intl.NumberFormat('en', { notation: 'compact' })
 ---
 
 <a
-  class="star-button inline-flex h-[2.125rem] min-w-[2.125rem] items-center justify-center gap-[0.4rem] rounded-[0.45rem] bg-[color-mix(in_srgb,var(--ink)_7%,var(--paper))] shadow-[inset_0_0_0_1px_var(--border)] px-3 text-[14px] font-semibold whitespace-nowrap text-ink transition-[background-color,transform] duration-150 ease-smooth hover:bg-[color-mix(in_srgb,var(--ink)_11%,var(--paper))] active:scale-[0.97] max-narrow:gap-1 max-narrow:px-2"
+  class="star-button relative inline-flex h-[2.125rem] min-w-[2.125rem] items-center justify-center gap-[0.4rem] rounded-[0.45rem] bg-[color-mix(in_srgb,var(--ink)_7%,var(--paper))] shadow-[inset_0_0_0_1px_var(--border)] px-3 text-[14px] font-semibold whitespace-nowrap text-ink transition-[background-color,transform] duration-150 ease-smooth hover:bg-[color-mix(in_srgb,var(--ink)_11%,var(--paper))] active:scale-[0.97] max-narrow:gap-1 max-narrow:px-2"
   href={github}
   target="_blank"
   rel="noopener"
-  aria-label="Star Lunal on GitHub"
 >
   <span class="slot relative size-4 flex-none">
     <Icon name="github" class="mark absolute inset-0 size-4" />
     <Icon name="star" class="star absolute inset-0 size-4" />
   </span>
-  <span class="max-narrow:hidden">Star</span>
+  <span class="max-narrow:sr-only">Star</span>
+  <span class="sr-only">Lunal on GitHub</span>
   <span
     class="ml-0.5 inline-flex items-center pl-2 text-muted tabular-nums shadow-[inset_0.5px_0_0_color-mix(in_srgb,var(--ink)_18%,transparent)] max-narrow:ml-0 max-narrow:pl-1 max-narrow:text-[12px]"
     data-stars

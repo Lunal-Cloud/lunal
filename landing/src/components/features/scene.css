@@ -8,7 +8,9 @@
   --fx-add: light-dark(#18794a, #72d39c);
   --fx-del: light-dark(#b9393b, #ff8f8f);
   --fx-info: light-dark(#2f6fe0, #86b4ff);
-  --fx-live: light-dark(#1f9256, #5fd08f);
+  --fx-live: light-dark(#18794a, #5fd08f);
+  /* --faint, but readable as text. */
+  --fx-faint: light-dark(#6e6e6e, #8b8b92);
   --fx-wash: color-mix(in srgb, var(--ink) 5.5%, transparent);
   --fx-wash-strong: color-mix(in srgb, var(--ink) 9%, transparent);
   --fx-float: 0 0 0 0.5px var(--border-strong), 0 2px 4px rgb(0 0 0 / 0.04), 0 22px 44px -16px rgb(0 0 0 / 0.2);
@@ -44,7 +46,7 @@
 }
 .fx-ink { color: var(--ink); font-weight: 550; }
 .fx-muted { color: var(--muted); }
-.fx-faint { color: var(--faint); }
+.fx-faint { color: var(--fx-faint); }
 .fx-mono { font-family: var(--fx-mono); font-size: 0.92em; }
 .fx-add { color: var(--fx-add); }
 .fx-del { color: var(--fx-del); }

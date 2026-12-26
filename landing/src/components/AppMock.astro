@@ -144,7 +144,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     </nav>
     <div class="groups">
       <section>
-        <h3 class="group">Threads</h3>
+        <p class="group">Threads</p>
         <ul class="threads" data-running>
           {
             threads.map((thread, index) => (
@@ -173,12 +173,13 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     <button type="button" class="icon-btn expand" data-expand aria-label="Show sidebar"><JiggIcon name="panelLeftExpand" class="ico" /></button>
     <section class="main">
       <header class="bar task-only">
-        <div class="tabs" role="tablist" aria-label="Chats" data-chat-tabs>
+        <!-- Not tablists: those may hold only tabs, not close buttons. -->
+        <div class="tabs" role="group" aria-label="Chats" data-chat-tabs>
           {
             threads.map((thread, t) =>
               thread.chats.map((chat, c) => (
                 <div class:list={['tab', { on: t === 0 && c === 0 }]} data-tab={chat.id} data-of={thread.id} hidden={t !== 0}>
-                  <button type="button" role="tab" data-select-chat={chat.id}>
+                  <button type="button" class="tab-btn" aria-pressed={String(t === 0 && c === 0) as 'true' | 'false'} data-select-chat={chat.id}>
                     {thread.chats.length > 0 && chat.running ? <span class="spin" /> : <AgentMark mark={mark(chat.agent)} size={14} />}
                     <span class="label">{chat.title}</span>
                   </button>
@@ -191,16 +192,16 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
           }
           <button type="button" class="icon-btn add" data-new-chat aria-label="New chat"><JiggIcon name="add" class="ico" /></button>
         </div>
-        <div class="tabs" role="tablist" aria-label="Open files" data-file-tabs hidden></div>
-        <div class="tabs" role="tablist" aria-label="Browser tabs" data-browser-tabs hidden>
+        <div class="tabs" role="group" aria-label="Open files" data-file-tabs hidden></div>
+        <div class="tabs" role="group" aria-label="Browser tabs" data-browser-tabs hidden>
           <div class="tab on">
-            <button type="button" role="tab"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('globe')} /><span class="label">Checkout · localhost</span></button>
+            <button type="button" class="tab-btn" aria-pressed="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" set:html={jigg('globe')} /><span class="label">Checkout · localhost</span></button>
           </div>
         </div>
         <div class="seg" role="tablist" aria-label="View">
           {
             views.map((view) => (
-              <button type="button" role="tab" class:list={['seg-btn', { on: view.id === 'chat' }]} data-set-view={view.id} aria-label={view.label} title={view.label}>
+              <button type="button" role="tab" class:list={['seg-btn', { on: view.id === 'chat' }]} aria-selected={view.id === 'chat' ? 'true' : 'false'} data-set-view={view.id} aria-label={view.label} title={view.label}>
                 <JiggIcon name={view.icon} class="ico" />
               </button>
             ))
@@ -377,8 +378,8 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
               </div>
               {!pageInfo.agent && (
                 <div class="track" role="tablist" aria-label="Sandboxes">
-                  <button type="button" role="tab" class="on">Providers</button>
-                  <button type="button" role="tab">Settings</button>
+                  <button type="button" role="tab" class="on" aria-selected="true">Providers</button>
+                  <button type="button" role="tab" aria-selected="false">Settings</button>
                 </div>
               )}
               <ul class:list={['card', 'rows', { tight: !pageInfo.agent }]}>
@@ -486,7 +487,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
         <div class="seg" role="tablist" aria-label="Sidebar">
           {
             sideTabs.map((tab) => (
-              <button type="button" role="tab" class:list={['seg-btn', { on: tab.id === 'files' }]} data-set-side={tab.id} aria-label={tab.label} title={tab.label}>
+              <button type="button" role="tab" class:list={['seg-btn', { on: tab.id === 'files' }]} aria-selected={tab.id === 'files' ? 'true' : 'false'} data-set-side={tab.id} aria-label={tab.label} title={tab.label}>
                 <JiggIcon name={tab.icon} class="ico" />
               </button>
             ))
@@ -549,6 +550,11 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     const $$ = <T extends Element = HTMLElement>(selector: string) => [...app.querySelectorAll<T>(selector)]
     const clone = (selector: string) => ($<HTMLTemplateElement>(selector).content.firstElementChild!.cloneNode(true) as Element)
 
+    const selectTab = (tab: Element, on: boolean) => {
+      tab.classList.toggle('on', on)
+      tab.setAttribute('aria-selected', String(on))
+    }
+
     const state = {
       thread: 'flaky',
       chatOf: {} as Rec,
@@ -583,7 +589,11 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
 
     function showChat(id: string) {
       state.chatOf[state.thread] = id
-      for (const tab of $$('[data-tab]')) tab.classList.toggle('on', tab.dataset.tab === id)
+      for (const tab of $$('[data-tab]')) {
+        const on = tab.dataset.tab === id
+        tab.classList.toggle('on', on)
+        tab.querySelector('[data-select-chat]')!.setAttribute('aria-pressed', String(on))
+      }
       for (const chat of $$('[data-chat]')) chat.hidden = chat.dataset.chat !== id
       refreshClosers()
       const scroll = app.querySelector(`[data-chat="${id}"] .scroll`)
@@ -607,7 +617,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
       tab.dataset.of = threadId
       const select = document.createElement('button')
       select.type = 'button'
-      select.setAttribute('role', 'tab')
+      select.className = 'tab-btn'
       select.dataset.selectChat = id
       const label = document.createElement('span')
       label.className = 'label'
@@ -720,9 +730,13 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
       for (const button of $$('[data-menu]')) button.setAttribute('aria-expanded', 'false')
     }
     function syncMenus() {
-      for (const item of $$('[data-pick-agent]')) item.classList.toggle('on', item.dataset.pickAgent === state.agent)
-      for (const item of $$('[data-pick-effort]')) item.classList.toggle('on', item.dataset.pickEffort === state.effort)
-      for (const item of $$('[data-pick-access]')) item.classList.toggle('on', item.dataset.pickAccess === state.access)
+      const check = (item: Element, on: boolean) => {
+        item.classList.toggle('on', on)
+        item.setAttribute('aria-checked', String(on))
+      }
+      for (const item of $$('[data-pick-agent]')) check(item, item.dataset.pickAgent === state.agent)
+      for (const item of $$('[data-pick-effort]')) check(item, item.dataset.pickEffort === state.effort)
+      for (const item of $$('[data-pick-access]')) check(item, item.dataset.pickAccess === state.access)
     }
     syncMenus()
 
@@ -730,7 +744,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     function setView(view: string) {
       app.dataset.view = view
       for (const pane of $$('[data-pane]')) pane.hidden = pane.dataset.pane !== view
-      for (const button of $$('[data-set-view]')) button.classList.toggle('on', button.dataset.setView === view)
+      for (const button of $$('[data-set-view]')) selectTab(button, button.dataset.setView === view)
       $('[data-chat-tabs]').hidden = view !== 'chat'
       $('[data-file-tabs]').hidden = view !== 'editor'
       $('[data-browser-tabs]').hidden = view !== 'browser'
@@ -740,7 +754,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     function setSide(tab: string) {
       app.dataset.side = tab
       for (const pane of $$('[data-side-pane]')) pane.hidden = pane.dataset.sidePane !== tab
-      for (const button of $$('[data-set-side]')) button.classList.toggle('on', button.dataset.setSide === tab)
+      for (const button of $$('[data-set-side]')) selectTab(button, button.dataset.setSide === tab)
       if (tab === 'terminal') startTerminal()
       if (tab === 'search') $<HTMLInputElement>('[data-search-input]').focus({ preventScroll: true })
     }
@@ -770,7 +784,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
           const name = path.split('/').pop()!
           const tab = document.createElement('div')
           tab.className = `tab${path === state.activeFile ? ' on' : ''}`
-          tab.innerHTML = `<button type="button" role="tab" title="${path}"></button><button type="button" class="close" aria-label="Close ${name}"></button>`
+          tab.innerHTML = `<button type="button" class="tab-btn" aria-pressed="${path === state.activeFile}" title="${path}"></button><button type="button" class="close" aria-label="Close ${name}"></button>`
           const [select, close] = tab.querySelectorAll('button')
           const label = document.createElement('span')
           label.className = 'label'
@@ -957,7 +971,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
       }
       const track = hit('.track button')
       if (track) {
-        for (const button of track.parentElement!.children) button.classList.toggle('on', button === track)
+        for (const button of track.parentElement!.children) selectTab(button, button === track)
         return
       }
 
@@ -989,14 +1003,14 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     --a-tray: #f0f0f0;
     --a-fg: #171717;
     --a-text: #404040;
-    --a-muted: #737373;
-    --a-subtle: #8f8f8f;
+    --a-muted: #666666;
+    --a-subtle: #6e6e6e;
     --a-faint: #b5b5b5;
     --a-border: #e6e6e8;
     --a-border-strong: #d4d4d8;
     --a-wash: rgba(0, 0, 0, 0.04);
     --a-wash-strong: rgba(0, 0, 0, 0.07);
-    --a-live: #1e8a4f;
+    --a-live: #167345;
     --a-changed: #b25e00;
     --a-info: #2456d6;
     --a-danger: #d92d20;
@@ -1008,6 +1022,8 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     /* Laid out at the app's real size, then drawn at 80% so it reads as a
        screenshot of a laptop window. */
     zoom: 0.8;
+    /* 24px once zoomed, the WCAG minimum. */
+    --a-target: 30px;
     display: flex;
     height: 900px;
     overflow: hidden;
@@ -1085,8 +1101,8 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     display: grid;
     flex: none;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: var(--a-target);
+    height: var(--a-target);
     border-radius: 8px;
     color: var(--a-muted);
     transition:
@@ -1235,7 +1251,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     white-space: nowrap;
   }
   [data-preview] .when {
-    color: var(--a-faint);
+    color: var(--a-muted);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
   }
@@ -1388,7 +1404,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     background: var(--a-wash-strong);
     color: var(--a-fg);
   }
-  [data-preview] .tab > button[role='tab'] {
+  [data-preview] .tab > .tab-btn {
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -1398,7 +1414,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     font-weight: 500;
     white-space: nowrap;
   }
-  [data-preview] .tab:has(.close:not([hidden])) > button[role='tab'] {
+  [data-preview] .tab:has(.close:not([hidden])) > .tab-btn {
     padding-right: 2rem;
   }
   [data-preview] .tab .ico {
@@ -1413,12 +1429,14 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
   [data-preview] .tab .close {
     position: absolute;
     top: 50%;
-    right: 4px;
+    right: 1px;
     display: grid;
     place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
+    width: var(--a-target);
+    height: var(--a-target);
+    border: 3px solid transparent;
+    border-radius: 9px;
+    background-clip: padding-box;
     opacity: 0;
     transform: translateY(-50%);
     transition: opacity 150ms;
@@ -1428,7 +1446,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     opacity: 1;
   }
   [data-preview] .tab .close:hover {
-    background: color-mix(in srgb, var(--a-danger) 14%, transparent);
+    background-color: color-mix(in srgb, var(--a-danger) 14%, transparent);
     color: var(--a-danger);
   }
   [data-preview] .seg {
@@ -1525,14 +1543,14 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
   [data-preview] .answer .faded {
     color: var(--a-muted);
   }
-  [data-preview] .answer h4 {
+  [data-preview] .answer .h {
     margin: 1.4em 0 0;
     color: var(--a-fg);
     font-size: 1em;
     font-weight: 600;
     letter-spacing: -0.01em;
   }
-  [data-preview] .answer h4:first-child {
+  [data-preview] .answer .h:first-child {
     margin-top: 0;
   }
   [data-preview] .answer ul {
@@ -1602,11 +1620,6 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     gap: 2px;
     height: 30px;
     margin: 0.5rem 0 0 -6px;
-    opacity: 0.6;
-    transition: opacity 150ms;
-  }
-  [data-preview] .agent:hover .actions {
-    opacity: 1;
   }
   [data-preview] .actions .ico {
     width: 15px;
@@ -1616,7 +1629,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
+    height: var(--a-target);
     padding: 0 8px;
     border-radius: 8px;
     color: var(--a-muted);
@@ -1733,7 +1746,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     outline: none;
   }
   [data-preview] textarea::placeholder {
-    color: var(--a-faint);
+    color: var(--a-subtle);
   }
   [data-preview] textarea:focus-visible {
     outline: none;
@@ -1752,8 +1765,8 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     display: grid;
     flex: none;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: var(--a-target);
+    height: var(--a-target);
     border-radius: 8px;
     color: var(--a-muted);
   }
@@ -1765,7 +1778,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
+    height: var(--a-target);
     padding: 0 8px;
     border-radius: 8px;
     color: var(--a-muted);
@@ -1994,7 +2007,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     line-height: 1.3;
   }
   [data-preview] .item small {
-    color: #8a857c;
+    color: #757067;
   }
   [data-preview] .thumb {
     width: 2.25rem;
@@ -2462,7 +2475,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     align-items: center;
     gap: 0.375rem;
     width: calc(100% - 0.75rem);
-    height: 1.75rem;
+    height: var(--a-target);
     margin: 0 0.375rem;
     padding: 0 0.5rem 0 calc(0.5rem + var(--depth) * 0.875rem);
     border-radius: 6px;
@@ -2620,7 +2633,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
     align-items: center;
     gap: 0.4rem;
     width: calc(100% - 0.75rem);
-    height: 1.75rem;
+    height: var(--a-target);
     margin: 0 0.375rem;
     padding: 0 0.5rem;
     border-radius: 6px;
