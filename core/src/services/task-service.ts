@@ -635,7 +635,7 @@ const setPhase = async (messageId: string, phase: string) => {
 /** Says what setup is doing: on the message being answered, or nowhere when nobody's waiting on one. */
 type Phase = (phase: string) => Promise<unknown>
 
-const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | null }, phase: Phase): Promise<Sandbox> => {
+export const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | null }, phase: Phase): Promise<Sandbox> => {
   if (task.sandboxId) {
     // Its daemon is connected: it's up, without asking the provider (a slow call on every message).
     if (daemonStatus(task.sandboxId).connected) {
@@ -662,9 +662,15 @@ const ensureSandbox = async (userId: string, task: Task & { sandbox?: Sandbox | 
     // Where a provider opens ports only when a sandbox is made: for terminals straight from the daemon.
     ports: [DAEMON_TERMINAL_PORT],
   })
-  if (environment) await noteSharedVars(sandbox.id, environmentVars(environment))
-  // The saved work (snapshotId) stays until it's restored into this one.
-  await prisma.task.update({ where: { id: task.id }, data: { sandboxId: sandbox.id } })
+  // The saved work (snapshotId) stays until it's restored into this one. If the task was
+  // deleted while the VM was starting, don't leave the new sandbox behind.
+  try {
+    if (environment) await noteSharedVars(sandbox.id, environmentVars(environment))
+    await prisma.task.update({ where: { id: task.id }, data: { sandboxId: sandbox.id } })
+  } catch (error) {
+    await destroySandbox(userId, sandbox.id).catch(() => {})
+    throw error
+  }
   return sandbox
 }
 
