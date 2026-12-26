@@ -38,7 +38,12 @@ import { createTask, sendMessage } from './task-service.js'
 import { collectSlackContext, selectedSlackContext, slackThreadPermalink, type SlackContextPreview } from './slack-task-context.js'
 import { importSlackFiles } from './slack-task-files.js'
 import { syncSlackThreadCard } from './slack-thread-card.js'
-import { applySlackThreadControl, slackThreadControlTarget } from './slack-thread-controls.js'
+import {
+  applySlackThreadControl,
+  refreshStaleSlackCard,
+  slackControlOwnerNotice,
+  slackThreadControlTarget,
+} from './slack-thread-controls.js'
 
 type ReviewAction = 'lunal_retry_files' | 'lunal_continue_with_files'
 type ReviewButton = { action_id: 'lunal_choose_route' | ReviewAction; value: string; label: string }
@@ -442,7 +447,11 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
       case 'lunal_follow_up': {
         await openSlackTaskModal(interaction.trigger_id, scope, async () => {
           const target = await slackThreadControlTarget(controlScope, action.value)
-          if (!target || !target.binding.activeThreadTs || target.version !== target.binding.controlVersion) return null
+          if (!target) return null
+          if ('denied' in target) return { notice: slackControlOwnerNotice }
+          if (!target.binding.activeThreadTs || target.version !== target.binding.controlVersion) {
+            return { notice: await refreshStaleSlackCard(target.binding) }
+          }
           if (!target.authorization.canSteer) return { notice: 'Follow-up steering is disabled for this Slack channel.' }
           const pending = await createSlackTaskRequest(
             target.binding.installationId,

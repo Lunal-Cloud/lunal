@@ -1077,13 +1077,16 @@ const endRun = (
       return true
     })
     .then(async (ended) => {
-      if (!ended) return
-      // Anyone still waiting for this reply's run to start: it won't now.
-      closeAwaiting(chatId)
       dropHeldSteers(messageId)
+      if (!ended) {
+        const chat = await prisma.taskChat.findUnique({ where: { id: chatId }, select: { status: true } })
+        if (chat?.status !== 'RUNNING') closeAwaiting(chatId)
+        return
+      }
+      closeAwaiting(chatId)
       await settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED')
+      refreshSlackThreadCard(taskId, chatId)
     })
-    .then(() => refreshSlackThreadCard(taskId, chatId))
     .catch(() => {
       // The task or chat may have been deleted meanwhile.
       closeAwaiting(chatId)

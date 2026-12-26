@@ -8,7 +8,7 @@ import { logSlackTaskFailure } from '../lib/slack-task-log.js'
 import { authorizeSlackAction } from './slack-auth-service.js'
 import { authorizeSlackTaskInput, withSlackTaskToken } from './slack-task-routing.js'
 
-type SyncOptions = { chatId?: string; create?: boolean; showMutedOrDisconnected?: boolean }
+type SyncOptions = { chatId?: string; create?: boolean; showMutedOrDisconnected?: boolean; force?: boolean }
 const deliveries = new Map<string, Promise<void>>()
 const plain = (text: string) => ({ type: 'plain_text', text })
 
@@ -112,7 +112,7 @@ const sync = async (taskId: string, options: SyncOptions) => {
               ? 'Completed'
               : 'Ready'
   const fingerprint = [binding.controlVersion, state, authorization.canSteer, canStop ? reply.id : ''].join(':')
-  if (binding.cardTs && binding.cardFingerprint === fingerprint) return
+  if (!options.force && binding.cardTs && binding.cardFingerprint === fingerprint) return
 
   // Authorization and binding revisions can change while reading the status.
   const latest = await authorizeSlackAction({
