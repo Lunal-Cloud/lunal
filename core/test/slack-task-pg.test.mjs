@@ -191,6 +191,10 @@ try {
         permalink: `https://fixture.slack.com/archives/${channelId}/p${ts.replace('.', '')}`,
       })
     }
+    if (name === 'conversations.open') {
+      assert.equal(body.users, person)
+      return Response.json({ ok: true, channel: { id: dmId } })
+    }
     if (name === 'chat.update' && failCardUpdate) {
       failCardUpdate = false
       return Response.json({ ok: false, error: 'ratelimited' }, { status: 429, headers: { 'Retry-After': '1' } })

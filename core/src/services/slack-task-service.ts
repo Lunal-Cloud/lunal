@@ -41,7 +41,14 @@ import { liveRunForChat } from './agent-run-service.js'
 import { daemonStatus } from './daemon-gateway.js'
 import { enqueueSlackDelivery, SlackDaemonNotLocal } from './slack-delivery.js'
 import { syncSlackThreadCard } from './slack-thread-card.js'
-import { applySlackThreadControl, slackThreadControlTarget } from './slack-thread-controls.js'
+import {
+  applySlackThreadControl,
+  refreshStaleSlackCard,
+  slackControlOwnerNotice,
+  slackThreadControlTarget,
+} from './slack-thread-controls.js'
+
+import { openSlackClarification } from './slack-clarifications.js'
 
 import { openSlackClarification } from './slack-clarifications.js'
 
@@ -480,7 +487,11 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
       case 'lunal_follow_up': {
         await openSlackTaskModal(interaction.trigger_id, scope, async () => {
           const target = await slackThreadControlTarget(controlScope, action.value)
-          if (!target || !target.binding.activeThreadTs || target.version !== target.binding.controlVersion) return null
+          if (!target) return null
+          if ('denied' in target) return { notice: slackControlOwnerNotice }
+          if (!target.binding.activeThreadTs || target.version !== target.binding.controlVersion) {
+            return { notice: await refreshStaleSlackCard(target.binding) }
+          }
           if (!target.authorization.canSteer) return { notice: 'Follow-up steering is disabled for this Slack channel.' }
           const pending = await createSlackTaskRequest(
             target.binding.installationId,
@@ -496,7 +507,7 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
       case 'lunal_unmute':
       case 'lunal_disconnect': {
         const result = await applySlackThreadControl(controlScope, action.action_id, action.value)
-        if (result) await privateSlackReply(result.connection, result.input, result.text)
+        if (result?.connection) await privateSlackReply(result.connection, result.input, result.text)
         return
       }
     }

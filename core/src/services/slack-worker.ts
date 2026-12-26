@@ -22,7 +22,8 @@ export const startSlackWorker = () =>
         await dispatchSlackTaskInteraction(interaction)
       }
     } else if (kind === 'card') {
-      await deliverSlackThreadCard((body as { taskId: string }).taskId, {})
+      const { taskId, force } = body as { taskId: string; force?: boolean }
+      await deliverSlackThreadCard(taskId, { force })
     } else if (kind === 'pull_requests') {
       await refreshSlackPullRequests((body as { taskId: string }).taskId)
     }

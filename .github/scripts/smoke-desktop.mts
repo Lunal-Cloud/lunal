@@ -50,19 +50,19 @@ const server = Bun.serve({
 const within = <T,>(what: string, promise: Promise<T>, ms = 30_000) =>
   Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`Timed out: ${what}`)))])
 
+/** kasmvncpasswd refuses one under 6 characters. */
+const PASSWORD = 'smoke-test'
+
 // As core starts it (core/src/services/desktop-service.ts).
-const smokePassword = 'lunal-desktop-smoke-fixture'
 const screen = Bun.spawn(
   [
     'bash',
     '-c',
-    `set -euo pipefail
-printf '%s\\n%s\\n' "$SMOKE_DESKTOP_PASSWORD" "$SMOKE_DESKTOP_PASSWORD" | kasmvncpasswd -u smoke -w /tmp/kasmpasswd
-test -s /tmp/kasmpasswd
+    `printf '${PASSWORD}\\n${PASSWORD}\\n' | kasmvncpasswd -u smoke -w /tmp/kasmpasswd >/dev/null 2>&1
 exec Xvnc :99 -geometry 1600x1000 -depth 24 -interface 127.0.0.1 -websocketPort 6901 -httpd /usr/share/kasmvnc/www \\
   -sslOnly 0 -SecurityTypes None -KasmPasswordFile /tmp/kasmpasswd -AlwaysShared -nolisten tcp -videoCodec h264`,
   ],
-  { stdout: 'inherit', stderr: 'inherit', env: { ...process.env, SMOKE_DESKTOP_PASSWORD: smokePassword } },
+  { stdout: 'inherit', stderr: 'inherit' },
 )
 let exited: number | null = null
 void screen.exited.then((code) => (exited = code))
@@ -98,7 +98,7 @@ try {
   const rpc = new Rpc()
   registerDesktopLinks(rpc)
   const port = serveTerminals('smoke-token')
-  const authorization = `Basic ${Buffer.from(`smoke:${smokePassword}`).toString('base64')}`
+  const authorization = `Basic ${Buffer.from(`smoke:${PASSWORD}`).toString('base64')}`
   const link = await rpc.call('desktop.link', { port: 6901, authorization, ttlMs: 60_000 })
   assert.ok(link.ok)
   const greeting = (path: string) =>

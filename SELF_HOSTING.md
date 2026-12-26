@@ -33,6 +33,13 @@ cd web && pnpm run build:cloudflare && npx wrangler deploy
 
 Set `VITE_API_URL` (core's URL plus `/api`) and `VITE_CLERK_PUBLISHABLE_KEY` at build time. The hosted values are in `web/.env.production`.
 
+Optional: Clerk through the app's own domain, so a sign-in started in an app's built-in browser (X, Instagram) that comes back to another one starts again there instead of ending on a Clerk error. It needs a production Clerk instance. In this order:
+
+1. Set `CLERK_PUBLISHABLE_KEY` in `web/wrangler.jsonc`, deploy, and add the secret: `npx wrangler secret put CLERK_SECRET_KEY`.
+2. At Google, GitHub and Apple, add the callback `https://<app>/__clerk/v1/oauth_callback`.
+3. In Clerk → Domains → Frontend API, set the proxy URL to `https://<app>/__clerk`.
+4. Build the app with `VITE_CLERK_PROXY_URL=https://<app>/__clerk`, and the website with `PUBLIC_CLERK_PROXY_URL` set to the same. People signed in to the web app may have to sign in again.
+
 **Landing (website).** Optional. An Astro site on Cloudflare Workers (`landing/wrangler.jsonc`), built with `pnpm run build:cloudflare` in `landing/`.
 
 **Sandbox image.** `.github/workflows/sandbox-image.yml` builds and publishes [`core/sandbox-image/Dockerfile`](core/sandbox-image/Dockerfile). Set `SANDBOX_IMAGE` to use your own build instead of the public one.

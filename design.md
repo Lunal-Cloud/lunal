@@ -226,6 +226,7 @@ What the app actually does. Where these differ from the general notes below, **t
 **Sign-in page**
 - Above the card, outside it and left-aligned with the card's edge: the logo (44px) with **Lunal** (22px semibold) to its right, sitting on the logo's bottom edge, and below them the tagline "Run your coding agents in the cloud." in `--fg-muted`. The card has no header of its own.
 - Under the Sign in / Sign up switch: **Continue with Apple**, **Continue with Google**, **Continue with GitHub** (secondary buttons, 18px marks; Apple's and GitHub's in the text color), then "or" and the email form.
+- A sign-in that comes back to another browser than it started in (from X's or Instagram's built-in one) starts again by itself, once, behind the loader (`components/auth/RestartSignIn.tsx`). If that doesn't work either: the card, with the toast "Sign-in didn't finish. Please try again."
 - No theme switch on this page: it follows the system or the saved choice.
 - Top right: GitHub Sponsors, Discord and the GitHub repo as 32px icon links (16px glyph, `--fg-muted`, hover `--surface-hover` and `--foreground`), opening in a new tab.
 

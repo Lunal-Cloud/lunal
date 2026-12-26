@@ -15,7 +15,7 @@ import { authorizeSlackTaskInput, withSlackTaskToken } from './slack-task-routin
 import { activeAgentRequests } from './agent-run-service.js'
 import { sendSlackWaitingNotices, slackRequestFingerprint } from './slack-input-notices.js'
 
-type SyncOptions = { chatId?: string }
+type SyncOptions = { chatId?: string; force?: boolean }
 const plain = (text: string) => ({ type: 'plain_text', text })
 
 export const bindingSlackInput = (
@@ -148,7 +148,7 @@ export const deliverSlackThreadCard = async (taskId: string, options: SyncOption
   const fingerprint = hashSlackChallengeToken(
     JSON.stringify([summary, binding.controlVersion, state, authorization.canSteer, canStop && !binding.mutedAt ? reply.id : '']),
   )
-  if (binding.cardTs && binding.cardFingerprint === fingerprint) {
+  if (!options.force && binding.cardTs && binding.cardFingerprint === fingerprint) {
     await notify()
     return
   }
@@ -252,7 +252,7 @@ export const syncSlackThreadCard = async (taskId: string, options: SyncOptions =
   if (!slackEnabled) return
   const binding = await prisma.slackTaskBinding.findUnique({ where: { taskId }, select: { chatId: true } })
   if (!binding || (options.chatId && options.chatId !== binding.chatId)) return
-  await enqueueSlackDelivery('card', `card:${taskId}`, `card:${taskId}`, { taskId }, { coalesce: true })
+  await enqueueSlackDelivery('card', `card:${taskId}`, `card:${taskId}`, { taskId, force: options.force }, { coalesce: true })
 }
 
 export const refreshSlackThreadCard = (taskId: string, chatId: string) => {

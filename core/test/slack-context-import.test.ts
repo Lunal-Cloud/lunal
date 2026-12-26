@@ -38,7 +38,7 @@ describe('collectSlackContext', () => {
       vi.fn(async () =>
         page([
           { ts: input.rootTs, text: 'x'.repeat(15_000), user: 'UAUTHOR' },
-          { ts: input.sourceTs, thread_ts: input.rootTs, text: 'Selected <@UAUTHOR>', user: 'USECOND' },
+          { ts: input.sourceTs, thread_ts: input.rootTs, text: 'Selected <@UAUTHOR|CEO Jane>', user: 'USECOND' },
         ]),
       ),
     )

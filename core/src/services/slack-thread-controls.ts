@@ -25,8 +25,23 @@ export const slackThreadControlTarget = async (scope: ControlScope, reference: s
   if (!binding) return null
   const input = { ...bindingSlackInput(binding, scope), sourceTs: scope.cardTs }
   const authorization = await authorizeBoundSlackInput(binding, input)
-  if (!authorization) return null
+  if (!authorization) return { denied: true as const, input, connection }
   return { binding, input, authorization, expectedMessageId, version: Number(version) }
+}
+
+export const slackControlOwnerNotice = 'Only the linked Lunal task owner can use these controls.'
+
+export const refreshStaleSlackCard = async (
+  binding: { taskId: string; id: string },
+  notice = 'These thread controls changed. Use the latest Lunal card.',
+) => {
+  try {
+    await syncSlackThreadCard(binding.taskId, { force: true })
+    return notice
+  } catch (error) {
+    logSlackTaskFailure('refresh stale thread card', binding.id, error)
+    return 'The Slack card could not refresh. Try the button again in a moment.'
+  }
 }
 
 export const applySlackThreadControl = async (
@@ -36,17 +51,10 @@ export const applySlackThreadControl = async (
 ) => {
   const target = await slackThreadControlTarget(scope, reference)
   if (!target) return null
+  if ('denied' in target) return target.input.isDm ? null : { ...target, text: slackControlOwnerNotice }
   const { binding, input, authorization, expectedMessageId, version } = target
   const response = (text: string) => ({ input, connection: authorization, text })
-  const refreshStaleCard = async () => {
-    try {
-      await syncSlackThreadCard(binding.taskId, {})
-      return response('These thread controls changed. Use the latest Lunal card.')
-    } catch (error) {
-      logSlackTaskFailure('refresh stale thread card', binding.id, error)
-      return response('The controls changed and the card could not refresh. Try the button again in a moment to refresh it.')
-    }
-  }
+  const refreshStaleCard = async (notice?: string) => response(await refreshStaleSlackCard(binding, notice))
   if (binding.activeThreadTs === null || binding.controlVersion !== version) return refreshStaleCard()
   if (action === 'lunal_stop') {
     if (!expectedMessageId) return response('The stop action is missing its run. Use the latest Lunal card.')
@@ -66,7 +74,7 @@ export const applySlackThreadControl = async (
       await stopChat(binding.ownerId, binding.taskId, binding.chatId, expectedMessageId)
       return response('Stop requested for that run.')
     } catch (error) {
-      if (error instanceof HttpError && error.code === 'slack_run_changed') return response(error.message)
+      if (error instanceof HttpError && error.code === 'slack_run_changed') return refreshStaleCard(error.message)
       throw error
     }
   }
