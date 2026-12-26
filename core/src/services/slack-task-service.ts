@@ -50,8 +50,6 @@ import {
 
 import { openSlackClarification } from './slack-clarifications.js'
 
-import { openSlackClarification } from './slack-clarifications.js'
-
 type ReviewAction = 'lunal_retry_files' | 'lunal_continue_with_files'
 type ReviewButton = { action_id: 'lunal_choose_route' | ReviewAction; value: string; label: string }
 type FileReview = {
