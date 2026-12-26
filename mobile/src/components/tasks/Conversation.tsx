@@ -1,6 +1,6 @@
 import { FlashList, type FlashListRef } from '@shopify/flash-list'
 import type { RunState } from '@lunal/shared'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, StyleSheet, View } from 'react-native'
 import Animated, { FadeInDown, FadeOut, useAnimatedStyle } from 'react-native-reanimated'
 import { useLift } from '@/components/AboveKeyboard'
@@ -27,7 +27,7 @@ export default function Conversation({
   taskId,
   chatId,
   messages,
-  active,
+  messageId,
   steers,
   emptyAgent,
 }: {
@@ -35,7 +35,7 @@ export default function Conversation({
   chatId: string
   messages: TaskMessage[]
   /** The chat's reply is running on the server: follow it live. */
-  active: boolean
+  messageId: string | undefined
   steers: PendingSteer[]
   /** The agent whose mark stands in an empty chat. */
   emptyAgent: string | undefined
@@ -43,12 +43,15 @@ export default function Conversation({
   const c = useColors()
   const list = useRef<FlashListRef<Row>>(null)
   const refresh = useRefreshTask(taskId)
-  const live = useLiveRun(taskId, chatId, active, refresh)
+  const active = !!messageId
+  const live = useLiveRun(taskId, chatId, messageId, refresh)
   const [open, setOpen] = useState<ReadonlySet<string>>(NONE)
   const [far, setFar] = useState(false)
 
-  const shown = steers.length ? steersIn([...messages.map((message) => message.run), live?.run]) : null
-  const rows = timelineRows(messages, live, open, shown ? steers.filter((steer) => !shown.has(`steer-${steer.id}`)) : steers)
+  const rows = useMemo(() => {
+    const shown = steers.length ? steersIn([...messages.map((message) => message.run), live?.run]) : null
+    return timelineRows(messages, live, open, shown ? steers.filter((steer) => !shown.has(`steer-${steer.id}`)) : steers)
+  }, [messages, live, open, steers])
 
   // A finished run tells the hand, if you're watching it.
   const wasLive = useRef(false)
@@ -66,14 +69,24 @@ export default function Conversation({
     list.current?.scrollToEnd({ animated: true })
   }, [lastSent, steers.length])
 
-  const toggle = (id: string) =>
-    setOpen((all) => {
-      const next = new Set(all)
-      if (!next.delete(id)) next.add(id)
-      return next
-    })
-  const onScroll = ({ nativeEvent: { contentSize, contentOffset, layoutMeasurement } }: NativeSyntheticEvent<NativeScrollEvent>) =>
-    setFar(contentSize.height - contentOffset.y - layoutMeasurement.height > 320)
+  const toggle = useCallback(
+    (id: string) =>
+      setOpen((all) => {
+        const next = new Set(all)
+        if (!next.delete(id)) next.add(id)
+        return next
+      }),
+    [],
+  )
+  const keyExtractor = useCallback((row: Row) => row.key, [])
+  const getItemType = useCallback((row: Row) => row.type, [])
+  const renderItem = useCallback(({ item }: { item: Row }) => <TimelineRow row={item} onToggle={toggle} />, [toggle])
+  const onScroll = useCallback(
+    ({ nativeEvent: { contentSize, contentOffset, layoutMeasurement } }: NativeSyntheticEvent<NativeScrollEvent>) => {
+      setFar(contentSize.height - contentOffset.y - layoutMeasurement.height > 320)
+    },
+    [],
+  )
 
   // The keyboard pushes the top of this out of sight: the mark stays in the middle of the rest.
   const { lift, lifted } = useLift()
@@ -93,9 +106,9 @@ export default function Conversation({
       <FlashList
         ref={list}
         data={rows}
-        keyExtractor={(row) => row.key}
-        getItemType={(row) => row.type}
-        renderItem={({ item }) => <TimelineRow row={item} onToggle={toggle} />}
+        keyExtractor={keyExtractor}
+        getItemType={getItemType}
+        renderItem={renderItem}
         maintainVisibleContentPosition={FOLLOW}
         drawDistance={400}
         onScroll={onScroll}

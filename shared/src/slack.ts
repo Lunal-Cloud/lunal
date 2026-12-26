@@ -63,6 +63,7 @@ export type SlackAuthorizationDecision =
       slackUserId: string
       lunalUserId: string
       capabilities: SlackCapabilityFlags
+      canSteer: boolean
       versions: SlackAuthorizationVersions
     }
   | {
@@ -144,5 +145,5 @@ export interface SlackMessageContext {
   threadTs: string
   threadUrl?: string
   conversationUrl?: string
-  messages: Array<{ ts: string; text: string }>
+  messages: Array<{ ts: string; text: string; speaker?: string }>
 }

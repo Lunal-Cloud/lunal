@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { slackApiRequest, SlackError } from '../lib/slack-client.js'
+import { contentTypeFor } from '../lib/media-type.js'
+import { parseRetryAfter, slackApiRequest, SlackError } from '../lib/slack-client.js'
 import { redactSlackPrivateValues, type SlackFileCandidate, type SlackTaskInput } from '../lib/slack-task-input.js'
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_BYTES, taskAttachments } from '../lib/task-attachments.js'
 import { authorizeSlackImport, slackImportFailure, type SlackTaskAuthorization } from './slack-task-context.js'
@@ -11,7 +12,7 @@ const fileResponse = z.object({
     name: z.string(),
     mimetype: z.string().optional(),
     size: z.number().int().nonnegative(),
-    mode: z.literal('hosted'),
+    mode: z.enum(['hosted', 'snippet']),
     is_external: z.literal(false).optional(),
     url_private_download: z.string().optional(),
     url_private: z.string().optional(),
@@ -40,7 +41,7 @@ const fileUrl = (raw: string | undefined) => {
 const safeFileName = (name: string) =>
   redactSlackPrivateValues(name)
     // oxlint-disable-next-line eslint/no-control-regex -- Strip control characters from provider filenames.
-    .replace(/[/\\\x00-\x1f\x7f]/g, '_')
+    .replace(/[/\\\x00-\x1f\x7f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '_')
     .trim()
     .replace(/^\.+/, '_')
     .slice(0, 200) || 'file'
@@ -53,8 +54,8 @@ export const downloadSlackFile = async (token: string, url: URL, limit: number, 
     signal,
   })
   if (!response.ok) {
-    const retryAfter = Number(response.headers.get('retry-after') ?? NaN)
-    throw new SlackError('download_failed', response.status, undefined, Number.isFinite(retryAfter) ? retryAfter : undefined)
+    const retryAfter = parseRetryAfter(response.headers.get('retry-after'))
+    throw new SlackError('download_failed', response.status, undefined, retryAfter)
   }
   if (!response.body) throw new SlackError('download_failed', 502)
   const reader = response.body.getReader()
@@ -116,7 +117,7 @@ export const importSlackFiles = async (input: SlackTaskInput, authorization: Sla
       if (bytes.byteLength !== file.size) throw new SlackError('file_changed', 409)
       remaining -= bytes.byteLength
       included.push(candidate)
-      attachments.push({ name: safeFileName(file.name), mime: file.mimetype ?? '', base64: bytes.toString('base64') })
+      attachments.push({ name: safeFileName(file.name), mime: contentTypeFor(file.mimetype ?? ''), base64: bytes.toString('base64') })
     } catch (error) {
       if (error instanceof SlackError && error.isRevokedToken) throw error
       if (error instanceof SlackError && error.code === 'file_too_large') {

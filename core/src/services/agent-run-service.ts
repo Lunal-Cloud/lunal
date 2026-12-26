@@ -373,7 +373,7 @@ export const chatHistory = async (chatId: string, leaveOut: string[]) => {
     const steers =
       message.role === 'AGENT'
         ? ((message.run as RunState | null)?.steps ?? []).flatMap((step) =>
-            step.kind === 'steer' && step.text.trim() ? [`User: ${step.text.trim()}\n\n`] : [],
+            step.kind === 'steer' && step.text.trim() ? [`User: ${promptWithSlackContext(step.text.trim(), step.slackContext)}\n\n`] : [],
           )
         : []
     const content = promptWithSlackContext(message.content.trim(), message.slackContext as unknown as SlackMessageContext | null)

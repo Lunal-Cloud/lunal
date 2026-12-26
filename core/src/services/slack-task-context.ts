@@ -6,6 +6,7 @@ import {
   redactSlackPrivateValues,
   slackFileCandidates,
   slackMessage,
+  slackMessageAuthor,
   type SlackFileCandidate,
   type SlackTaskInput,
 } from '../lib/slack-task-input.js'
@@ -18,6 +19,7 @@ export type SlackContextPreview = {
   files: SlackFileCandidate[]
   omissions: string[]
   retryAt?: number
+  retryable?: boolean
   routeHint?: SlackTaskSelection
 }
 
@@ -41,7 +43,11 @@ export const authorizeSlackImport = (
 export const slackImportFailure = (error: unknown, subject: string) => {
   if (error instanceof SlackError && (error.status === 429 || error.code === 'ratelimited')) {
     const seconds = Math.max(1, Math.ceil(error.retryAfterSec ?? 60))
-    return { message: `${subject}: Slack is rate-limiting requests. Retry in ${seconds}s.`, retryAt: Date.now() + seconds * 1000 }
+    return {
+      message: `${subject}: Slack is rate-limiting requests. Retry in ${seconds}s.`,
+      retryAt: Date.now() + seconds * 1000,
+      retryable: true,
+    }
   }
   const code = error instanceof SlackError ? error.code : ''
   if (code === 'missing_scope' || code === 'not_allowed_token_type') {
@@ -52,7 +58,7 @@ export const slackImportFailure = (error: unknown, subject: string) => {
   }
   return {
     message: `${subject}: Slack could not provide it.`,
-    ...((!(error instanceof SlackError) || error.status >= 500) && { retryAt: Date.now() }),
+    retryable: !(error instanceof SlackError) || error.status >= 500,
   }
 }
 
@@ -71,92 +77,219 @@ export const slackContextVisibility = (authorization: SlackTaskAuthorization) =>
   return visibility === undefined ? undefined : visibility === 'private'
 }
 
+type Quote = { ts: string; text: string; author?: SlackTaskInput['sourceAuthor'] }
+const mention = /<@([UW][A-Z0-9]+)(?:\|([^<>]+))?>/g
+
+const clean = (name: string) =>
+  redactSlackPrivateValues(name)
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100)
+
+const nameQuotes = (quotes: Quote[], knownNames = new Map<string, string>()) => {
+  let nextMember = 1
+  const member = (id: string) => {
+    const name = knownNames.get(id) || `Slack member ${nextMember++}`
+    knownNames.set(id, name)
+    return name
+  }
+  for (const { author } of quotes) {
+    if (author?.id && author.name && !knownNames.has(author.id)) knownNames.set(author.id, clean(author.name))
+  }
+  return quotes.map(({ ts, text, author }) => ({
+    ts,
+    text: redactSlackPrivateValues(text).replace(mention, (_match, id: string) => `@${member(id)}`),
+    speaker: author?.id ? member(author.id) : author?.name ? clean(author.name) : author?.bot ? 'Slack app' : 'Slack author',
+  }))
+}
+
+const selectedQuote = (input: SlackTaskInput): Quote => ({ ts: input.sourceTs, text: input.text, author: input.sourceAuthor })
+export const selectedSlackContext = (input: SlackTaskInput): SlackMessageContext | undefined =>
+  input.source === 'shortcut' && input.text
+    ? {
+        channelId: input.channelId,
+        threadTs: input.rootTs,
+        messages: nameQuotes([selectedQuote(input)]).map((quote) => ({ ...quote, text: quote.text.slice(0, MAX_THREAD_CHARS) })),
+      }
+    : undefined
+
+type SlackMessage = z.infer<typeof slackMessage>
+const threadMessages = (page: z.infer<typeof threadPage>, input: SlackTaskInput) => {
+  const messages = new Map<string, SlackMessage>()
+  const removed = new Set<string>()
+  // Some responses include the parent in addition to the requested replies.
+  for (const raw of page.messages.slice(0, THREAD_FETCH_LIMIT + 1)) {
+    const parsed = slackMessage.safeParse(raw)
+    if (!parsed.success) continue
+    const item = parsed.data
+    if (item.subtype === 'message_deleted' || item.subtype === 'tombstone') {
+      removed.add(item.deleted_ts ?? item.ts)
+      continue
+    }
+    if (
+      ((item.ts === input.rootTs && !item.thread_ts) || item.thread_ts === input.rootTs) &&
+      (input.source === 'shortcut' || item.ts <= input.sourceTs)
+    )
+      messages.set(item.ts, item)
+  }
+  for (const ts of removed) messages.delete(ts)
+  return { messages, removed }
+}
+
+const pageIncomplete = (page: z.infer<typeof threadPage>) => Boolean(page.has_more || page.response_metadata?.next_cursor)
+
+const readSlackNames = async (quotes: Quote[], input: SlackTaskInput, authorization: SlackTaskAuthorization) => {
+  const names = new Map<string, string>()
+  if (!authorization.installation.grantedScopes?.includes('users:read')) return names
+  const ids = new Set<string>()
+  for (const { author } of quotes) {
+    if (author?.id && /^[UW]/.test(author.id)) ids.add(author.id)
+  }
+  for (const { text } of quotes) {
+    if (ids.size >= 8) break
+    for (const [, id] of text.matchAll(mention)) {
+      if (id) ids.add(id)
+      if (ids.size >= 8) break
+    }
+  }
+  if (!ids.size) return names
+  const allowed = await authorizeSlackImport(input, authorization.versions, 'context', slackContextVisibility(authorization))
+  if (!allowed.allowed) return names
+  await Promise.all(
+    [...ids].slice(0, 8).map(async (id) => {
+      try {
+        const { user } = await withSlackTaskToken(authorization, (token) =>
+          slackApiRequest<{ user?: { id?: string; name?: string; profile?: { display_name?: string } } }>('users.info', token, {
+            timeoutMs: 1500,
+            params: { user: id },
+          }),
+        )
+        const name = user?.profile?.display_name || user?.name
+        if (user?.id === id && typeof name === 'string' && name.trim()) names.set(id, clean(name))
+      } catch {
+        // The quote still has locally distinguishable speaker labels.
+      }
+    }),
+  )
+  return names
+}
+
 export const collectSlackContext = async (input: SlackTaskInput, authorization: SlackTaskAuthorization): Promise<SlackContextPreview> => {
   const context: SlackMessageContext = { channelId: input.channelId, threadTs: input.rootTs, messages: [] }
   const preview: SlackContextPreview = { context, files: [], omissions: [] }
   const files = new Map((input.files ?? []).map((file) => [file.id, file]))
-  const messages = new Map<string, string>()
+  const messages = new Map<string, Quote>()
   if (input.source === 'shortcut') {
-    messages.set(input.sourceTs, input.text)
+    messages.set(input.sourceTs, selectedQuote(input))
     if (input.unreadableContent) preview.omissions.push('The selected Slack message could not be read.')
   }
   if (input.hasAttachments && !files.size) preview.omissions.push('Slack did not provide selectable files on the initiating message.')
 
-  // A standalone entry already supplies the initiating text. A shortcut can be on
-  // a root with replies even when its payload does not carry a thread timestamp.
+  let canReadNames = false
+  const reportFailure = (error: unknown, subject: string) => {
+    const failure = slackImportFailure(error, subject)
+    preview.omissions.push(failure.message)
+    if (failure.retryAt) preview.retryAt = Math.max(preview.retryAt ?? 0, failure.retryAt)
+    if (failure.retryable) preview.retryable = true
+  }
+  const fetchPage = async (oldest?: string, latest?: string) => {
+    const result = await withSlackTaskToken(authorization, (token) =>
+      slackApiRequest('conversations.replies', token, {
+        timeoutMs: 3500,
+        params: {
+          channel: input.channelId,
+          ts: input.rootTs,
+          oldest,
+          latest,
+          inclusive: 'true',
+          limit: String(oldest ? 2 : THREAD_FETCH_LIMIT),
+        },
+      }),
+    )
+    return threadPage.parse(result)
+  }
+  const omitSelected = () => {
+    messages.delete(input.sourceTs)
+    files.clear()
+  }
+
   if (input.source === 'shortcut' || input.rootTs !== input.sourceTs) {
     const allowed = await authorizeSlackImport(input, authorization.versions, 'context', slackContextVisibility(authorization))
     if (!allowed.allowed) {
       preview.omissions.push(allowed.message)
     } else {
+      canReadNames = true
       try {
-        const result = await withSlackTaskToken(authorization, (token) =>
-          slackApiRequest('conversations.replies', token, {
-            timeoutMs: 3500,
-            params: {
-              channel: input.channelId,
-              ts: input.rootTs,
-              latest: input.source === 'shortcut' ? undefined : input.sourceTs,
-              inclusive: 'true',
-              limit: String(THREAD_FETCH_LIMIT),
-            },
-          }),
-        )
-        const page = threadPage.parse(result)
-        const withinPage = page.has_more || Boolean(page.response_metadata?.next_cursor)
-        const thread = new Map<string, z.infer<typeof slackMessage>>()
-        for (const raw of page.messages.slice(0, THREAD_FETCH_LIMIT)) {
-          const parsed = slackMessage.safeParse(raw)
-          if (!parsed.success) continue
-          const item = parsed.data
-          if (
-            ((item.ts === input.rootTs && !item.thread_ts) || item.thread_ts === input.rootTs) &&
-            (input.source === 'shortcut' || item.ts <= input.sourceTs) &&
-            item.subtype !== 'message_deleted' &&
-            item.subtype !== 'tombstone'
-          ) {
-            thread.set(item.ts, item)
+        const page = await fetchPage(undefined, input.source === 'shortcut' ? undefined : input.sourceTs)
+        const partial = pageIncomplete(page)
+        const { messages: thread, removed } = threadMessages(page, input)
+        if (partial && input.source === 'shortcut' && !thread.has(input.sourceTs) && !removed.has(input.sourceTs)) {
+          const current = await authorizeSlackImport(input, authorization.versions, 'context', slackContextVisibility(authorization))
+          if (current.allowed) {
+            try {
+              // A page that didn't reach the selection tells us nothing about whether it still exists.
+              const selectedPage = await fetchPage(input.sourceTs, input.sourceTs)
+              const selected = threadMessages(selectedPage, input)
+              const match = selected.messages.get(input.sourceTs)
+              if (match) thread.set(input.sourceTs, match)
+              else if (selected.removed.has(input.sourceTs) || !pageIncomplete(selectedPage)) removed.add(input.sourceTs)
+              else preview.omissions.push('Slack did not return the selected message in the bounded lookup.')
+            } catch (error) {
+              if (error instanceof SlackError && ['thread_not_found', 'message_not_found'].includes(error.code)) removed.add(input.sourceTs)
+              else reportFailure(error, 'Selected Slack message verification')
+            }
           }
         }
-        if (!thread.has(input.rootTs)) preview.omissions.push('The thread’s root message was deleted or is unavailable.')
-        if (!withinPage && !thread.has(input.sourceTs)) {
-          preview.omissions.push('The initiating Slack message is no longer available in the thread.')
-          if (input.source === 'shortcut') messages.delete(input.sourceTs)
-          files.clear()
+        if (!thread.has(input.rootTs)) {
+          preview.omissions.push(
+            removed.has(input.rootTs)
+              ? 'The thread’s root message was deleted.'
+              : 'Slack did not return the root message in the available thread page.',
+          )
+        }
+        if (removed.has(input.sourceTs) || (!partial && !thread.has(input.sourceTs))) {
+          preview.omissions.push('The initiating Slack message was deleted or is no longer available in the thread.')
+          omitSelected()
         }
         const recent = [...thread.values()]
           .filter(({ ts }) => ts !== input.rootTs && ts !== input.sourceTs)
           .sort((left, right) => right.ts.localeCompare(left.ts))
-        const candidates = [thread.get(input.rootTs), thread.get(input.sourceTs), ...recent.slice(0, MAX_REPLIES)]
-        if (withinPage || recent.length > MAX_REPLIES) preview.omissions.push('Some replies were outside Lunal’s thread import limit.')
-        for (const message of candidates) {
+        if (partial || recent.length > MAX_REPLIES) preview.omissions.push('Some replies were outside Lunal’s thread import limit.')
+        for (const message of new Set([thread.get(input.rootTs), thread.get(input.sourceTs), ...recent.slice(0, MAX_REPLIES)])) {
           if (!message) continue
           if (message.ts !== input.sourceTs || input.source === 'shortcut') {
             const extracted = extractSlackMessageText(message)
             if (extracted.unreadableContent) preview.omissions.push('A Slack message could not be read.')
-            if (extracted.text) messages.set(message.ts, extracted.text)
+            if (extracted.text) messages.set(message.ts, { ts: message.ts, text: extracted.text, author: slackMessageAuthor(message) })
           }
           for (const file of slackFileCandidates(message.files)) files.set(file.id, file)
         }
       } catch (error) {
-        const failure = slackImportFailure(error, 'Thread history')
-        preview.omissions.push(failure.message)
-        preview.retryAt = failure.retryAt
-        if (error instanceof SlackError && ['thread_not_found', 'message_not_found'].includes(error.code)) {
-          messages.delete(input.sourceTs)
-          files.clear()
-        }
+        reportFailure(error, 'Thread history')
+        if (error instanceof SlackError && ['thread_not_found', 'message_not_found'].includes(error.code)) omitSelected()
       }
     }
   }
 
-  const prioritized = new Set([input.rootTs, input.sourceTs, ...messages.keys()])
+  const ordered = [...new Set([input.sourceTs, input.rootTs, ...messages.keys()])].flatMap((ts) => {
+    const quote = messages.get(ts)
+    return quote?.text ? [{ ...quote, text: quote.text.slice(0, MAX_THREAD_CHARS) }] : []
+  })
+  const quotes = nameQuotes(ordered, canReadNames ? await readSlackNames(ordered, input, authorization) : undefined)
   let remaining = MAX_THREAD_CHARS
-  for (const ts of prioritized) {
-    const text = redactSlackPrivateValues(messages.get(ts) ?? '')
-    if (text.length > remaining) preview.omissions.push('Some messages were shortened or omitted to fit the context limit.')
-    if (text && remaining) context.messages.push({ ts, text: text.slice(0, remaining) })
-    remaining -= Math.min(text.length, remaining)
+  for (const quote of quotes) {
+    // Preserve room for the root when a large selected reply comes first, and never
+    // let the root consume the selected reply's space.
+    const limit =
+      quote.ts === input.sourceTs && input.sourceTs !== input.rootTs && messages.has(input.rootTs)
+        ? Math.min(remaining, MAX_THREAD_CHARS / 2)
+        : remaining
+    if ((messages.get(quote.ts)?.text.length ?? 0) > limit || quote.text.length > limit) {
+      preview.omissions.push('Some messages were shortened or omitted to fit the context limit.')
+    }
+    if (limit) context.messages.push({ ...quote, text: quote.text.slice(0, limit) })
+    remaining -= Math.min(quote.text.length, limit)
   }
   context.messages.sort((left, right) => left.ts.localeCompare(right.ts))
   if (files.size > MAX_FILE_CHOICES) preview.omissions.push('Some files were outside the file picker limit.')

@@ -6,12 +6,13 @@ import { desktopPassword } from '../lib/crypto.js'
 import { conflict, HttpError } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { taskSandbox } from './task-service.js'
-import { DESKTOP_PORT, DESKTOP_USER, desktopLinkPrefix } from './desktop-access.js'
+import { DESKTOP_PORT, DESKTOP_USER, desktopAuthorization, desktopLinkPrefix, LINK_TTL_MS } from './desktop-access.js'
 import { DESKTOP_DIR as DIR, installCommand } from './desktop-install.js'
 import { previewOrigin } from '../lib/preview-url.js'
-import { notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
-import { callSandbox } from './daemon-service.js'
-import { endSandboxScreen, getSandboxScreen } from './sandbox-service.js'
+import { callDaemon, daemonStatus, notifyDaemon, onDaemonEvent } from './daemon-gateway.js'
+import { BINARY, callSandbox, INSTALL_DIR, prepareScreen } from './daemon-service.js'
+import { AUTHORIZATION_VAR, SCREEN_DOWNLOADING, startScreen, STOP_SCREEN } from './windows-screen.js'
+import { daemonSocketUrl, endSandboxScreen, getSandboxBrowserUrl, getSandboxScreen, sandboxToucher } from './sandbox-service.js'
 
 export { DESKTOP_PORT }
 
@@ -28,14 +29,22 @@ export { DESKTOP_PORT }
  *        └─ the daemon ─ our preview gateway (checks the ticket, adds the
  *           password) ─ KasmVNC's viewer, framed in the web app
  *
- * KasmVNC sends only what changed, in parallel, at a quality that drops while
- * things move and sharpens when they stop, which keeps it smooth on small VMs.
+ * Where the provider has a public URL for the daemon's port, the picture and
+ * the input skip core: the viewer (still served through the gateway) connects
+ * to the daemon itself, which adds the password (daemon/src/desktop-direct.ts).
+ *
+ * KasmVNC sends the screen as H.264 video where it can (the libraries for it
+ * are installed and the browser plays it): a fraction of the data of images
+ * when things move. Otherwise as images of only what changed, at a quality that
+ * drops while things move and sharpens when they stop.
  *
  * The sandbox image has it installed (off until first opened: a couple of
  * seconds to start); other images install it on first use, about a minute.
  *
- * Windows and macOS sandboxes have a screen of their own, always on: there the
- * provider's viewer is framed instead, and none of the above runs.
+ * Windows and macOS sandboxes have a screen of their own, always on, and none of
+ * the above runs. Windows' is sent as video by a program of ours on the same
+ * port, with its own viewer (windows-screen.ts); macOS' (and Windows' when that
+ * can't run) comes in the provider's viewer, framed instead.
  */
 
 /** The starting size; the viewer resizes the screen to fit its panel. */
@@ -125,8 +134,11 @@ if ! running xvnc && xdpyinfo >/dev/null 2>&1; then
 fi
 running xvnc || rm -f /tmp/.X${DISPLAY.slice(1)}-lock /tmp/.X11-unix/X${DISPLAY.slice(1)}
 printf '%s\\n%s\\n' "$DESKTOP_PASSWORD" "$DESKTOP_PASSWORD" | kasmvncpasswd -u ${DESKTOP_USER} -w $D/kasmpasswd >/dev/null 2>&1
+# Its other codecs are too slow without a GPU. Off (images) without the libraries, which older installs lack.
+VIDEO=""
+ls /usr/lib/*/libavcodec.so.* /usr/lib/*/libavformat.so.* /usr/lib/*/libswscale.so.* >/dev/null 2>&1 && VIDEO="-videoCodec h264"
 start xvnc Xvnc ${DISPLAY} -geometry ${WIDTH}x${HEIGHT} -depth 24 -interface 127.0.0.1 -websocketPort ${DESKTOP_PORT} \\
-  -httpd /usr/share/kasmvnc/www -sslOnly 0 -SecurityTypes None -KasmPasswordFile $D/kasmpasswd -AlwaysShared -nolisten tcp
+  -httpd /usr/share/kasmvnc/www -sslOnly 0 -SecurityTypes None -KasmPasswordFile $D/kasmpasswd -AlwaysShared -nolisten tcp $VIDEO
 for i in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 xdpyinfo >/dev/null 2>&1 || { echo "The desktop server didn't start: $(tail -c 300 $D/xvnc.log)" >&2; exit 1; }
 # Desktops started before we used XFCE ran fluxbox: replace it.
@@ -199,15 +211,48 @@ const liveSandbox = async (userId: string, taskId: string) => {
 }
 
 export interface DesktopSession {
-  /** KasmVNC's viewer, on the sandbox's own origin, to frame. Works for 12 hours, reconnects included. */
+  /** KasmVNC's viewer (or on Windows, ours), on the sandbox's own origin, to frame. Works for 12 hours, reconnects included. */
   url: string
+  /** The same viewer streaming straight from the sandbox, where that's possible: quicker. `url` is for when it can't connect. */
+  directUrl?: string
   /** The provider's viewer instead, of the machine's own screen: it doesn't report to the page framing it. */
   hosted?: true
+  /** With `hosted`: Lunal's viewer will do, once what it needs has downloaded (see readyScreen). */
+  soon?: true
 }
 
 const SCREEN_LINK_MS = 12 * 60 * 60_000
 /** Windows or macOS: the screen is the machine's own. */
 const ownScreen = (sandbox: { os: string | null }) => !!sandbox.os && sandbox.os !== 'linux'
+
+/**
+ * The viewer's own "medium" picture (KasmVNC 1.5.2, app/ui.js), at up to 60
+ * frames a second: its presets hold that one to 24, and only "custom" (10)
+ * takes a rate, along with each of the preset's values.
+ */
+const PICTURE = {
+  video_quality: '10',
+  framerate_image_mode: '60',
+  framerate_streaming_mode: '60',
+  jpeg_video_quality: '7',
+  webp_video_quality: '7',
+  dynamic_quality_min: '4',
+  dynamic_quality_max: '9',
+  treat_lossless: '7',
+  max_video_resolution_x: '960',
+  max_video_resolution_y: '540',
+  video_time: '5',
+  video_area: '65',
+  video_scaling: '0',
+  video_out_time: '3',
+}
+
+/**
+ * And its video, which it picks itself where there is any. The quality is
+ * x264's CRF counted down from 51, so 18: text stays sharp, where the viewer's
+ * own 43 sends far more for no visible gain. A whole picture once in 60 frames.
+ */
+const VIDEO = { video_stream_quality: '33', gop: '60' }
 
 /** The viewer's settings, as URL parameters. */
 const viewerParams = (prefix: string) =>
@@ -222,9 +267,56 @@ const viewerParams = (prefix: string) =>
     clipboard_down: '1',
     clipboard_seamless: '1',
     enable_webp: '1',
+    ...PICTURE,
+    ...VIDEO,
     // Minutes without input before it lets go of the stream.
     idle_disconnect: '480',
   })
+
+/** How long opening the desktop waits to know if there's a way straight to it. It's found out meanwhile, for the next time. */
+const DIRECT_WAIT_MS = 2000
+
+/** The desktop's stream straight from the sandbox's daemon, a WebSocket, or null when there's no way to it (or none known yet). */
+const directStream = async (userId: string, sandboxId: string) => {
+  const daemon = daemonStatus(sandboxId)
+  if (!daemon.connected || !daemon.terminalPort) return null
+  try {
+    const [base, link] = await Promise.all([
+      Promise.race([
+        getSandboxBrowserUrl(userId, sandboxId, daemon.terminalPort),
+        new Promise<null>((resolve) => setTimeout(resolve, DIRECT_WAIT_MS, null)),
+      ]),
+      callDaemon(
+        sandboxId,
+        'desktop.link',
+        { port: DESKTOP_PORT, authorization: desktopAuthorization(sandboxId), ttlMs: LINK_TTL_MS },
+        { timeoutMs: 5000 },
+      ),
+    ])
+    return base && daemonSocketUrl(base, link.path)
+  } catch {
+    // An older daemon, or a provider that wouldn't say: through core, as ever.
+    return null
+  }
+}
+
+/** Starts finding out if there's a way straight to the sandbox, so it's likely known once the desktop is up. */
+const lookForDirect = (userId: string, sandboxId: string) => {
+  const { connected, terminalPort } = daemonStatus(sandboxId)
+  if (connected && terminalPort) void getSandboxBrowserUrl(userId, sandboxId, terminalPort).catch(() => {})
+}
+
+/** KasmVNC's viewer's settings for a stream. */
+const kasmParams = (stream: string) => {
+  const url = new URL(stream)
+  const secure = url.protocol === 'wss:'
+  return {
+    host: url.hostname,
+    port: url.port || (secure ? '443' : '80'),
+    encrypt: secure ? '1' : '0',
+    path: `${url.pathname}${url.search}`.slice(1),
+  }
+}
 
 /** Lunal's wallpaper and logo for the desktop, read once. */
 let brandFiles: Promise<{ name: string; base64: string }[]> | null = null
@@ -287,13 +379,76 @@ export const serveAgentDesktops = () =>
     )
   })
 
-/** Starts the task's desktop if needed and returns the link to its viewer. */
-export const startDesktop = async (userId: string, taskId: string): Promise<DesktopSession> => {
+/** Gets a Windows sandbox's own screen streaming. 'soon' while what it needs downloads, 'no' when it can't be. */
+const bringUpScreen = async (userId: string, sandboxId: string): Promise<'ready' | 'soon' | 'no'> => {
+  let soon = false
+  try {
+    const started = await exec(userId, sandboxId, startScreen(`${INSTALL_DIR}/${BINARY}.exe`), 30_000, {
+      [AUTHORIZATION_VAR]: desktopAuthorization(sandboxId),
+    })
+    if (started.stdout.includes('READY')) return 'ready'
+    soon = started.stdout.includes(SCREEN_DOWNLOADING)
+    console.log('[desktop] windows screen not up', sandboxId, (started.stdout || started.stderr).trim().slice(-600))
+  } catch (error) {
+    console.warn('[desktop] windows screen failed', sandboxId, errorReason(error))
+  }
+  // Still downloading, or a sandbox from before it was: ready for a later start.
+  void prepareScreen(sandboxId).catch(() => {})
+  return soon ? 'soon' : 'no'
+}
+
+/** The link to a Windows sandbox's own screen, in our viewer, once it's streaming. */
+const windowsScreen = async (userId: string, sandboxId: string): Promise<DesktopSession | 'soon' | 'no'> => {
+  lookForDirect(userId, sandboxId)
+  const up = await bringUpScreen(userId, sandboxId)
+  if (up !== 'ready') return up
+  const url = `${previewOrigin(sandboxId, DESKTOP_PORT)}${desktopLinkPrefix(userId, sandboxId)}/`
+  const direct = await directStream(userId, sandboxId)
+  return { url, ...(direct && { directUrl: `${url}?${new URLSearchParams({ direct })}` }) }
+}
+
+/**
+ * For a page showing a Windows screen in its provider's viewer meanwhile
+ * (`soon`): the link to it in ours, or null when it isn't ready yet.
+ */
+export const readyScreen = async (userId: string, taskId: string) => {
   const sandbox = await liveSandbox(userId, taskId)
-  if (ownScreen(sandbox)) return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true }
+  if (sandbox.os !== 'windows') return null
+  const session = await windowsScreen(userId, sandbox.id)
+  return typeof session === 'string' ? null : session
+}
+
+/**
+ * Starts the task's desktop if needed and returns the link to its viewer.
+ * `video`: the caller can show a Windows screen in our viewer (it takes a
+ * browser that decodes video itself); without it, that comes in the provider's.
+ */
+export const startDesktop = async (userId: string, taskId: string, { video = false } = {}): Promise<DesktopSession> => {
+  const sandbox = await liveSandbox(userId, taskId)
+  if (ownScreen(sandbox)) {
+    const own = video && sandbox.os === 'windows' ? await windowsScreen(userId, sandbox.id) : 'no'
+    if (typeof own !== 'string') return own
+    return { url: await getSandboxScreen(userId, sandbox.id, SCREEN_LINK_MS), hosted: true, ...(own === 'soon' && { soon: true }) }
+  }
+  lookForDirect(userId, sandbox.id)
   await bringUp(userId, sandbox.id)
   const prefix = desktopLinkPrefix(userId, sandbox.id)
-  return { url: `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}/vnc.html?${viewerParams(prefix)}` }
+  const viewer = `${previewOrigin(sandbox.id, DESKTOP_PORT)}${prefix}/vnc.html`
+  const params = viewerParams(prefix)
+  const url = `${viewer}?${params}`
+  const direct = await directStream(userId, sandbox.id)
+  if (!direct) return { url }
+  for (const [name, value] of Object.entries(kasmParams(direct))) params.set(name, value)
+  return { url, directUrl: `${viewer}?${params}` }
+}
+
+/**
+ * Someone is on the task's desktop, says the page showing it: the only word of
+ * it for a Mac, whose screen comes from its provider. Never brings a sandbox back.
+ */
+export const desktopInUse = async (userId: string, taskId: string) => {
+  const task = await prisma.task.findFirst({ where: { id: taskId, userId }, include: { sandbox: true } })
+  if (task?.sandbox?.status === 'RUNNING') (await sandboxToucher(userId, task.sandbox.id))()
 }
 
 /**
@@ -303,7 +458,10 @@ export const startDesktop = async (userId: string, taskId: string): Promise<Desk
  */
 export const stopDesktop = async (userId: string, taskId: string) => {
   const sandbox = await liveSandbox(userId, taskId)
-  if (ownScreen(sandbox)) return endSandboxScreen(userId, sandbox.id)
+  if (ownScreen(sandbox)) {
+    if (sandbox.os === 'windows') await exec(userId, sandbox.id, STOP_SCREEN, 30_000)
+    return endSandboxScreen(userId, sandbox.id)
+  }
   const result = await exec(
     userId,
     sandbox.id,

@@ -45,6 +45,8 @@ export const api = import.meta.env.PUBLIC_API_URL || 'https://api.lunal.cloud/ap
 // and back; signed in goes straight to Polar's checkout. The key is public, as
 // in web/.env.production.
 export const clerkKey = import.meta.env.PUBLIC_CLERK_PUBLISHABLE_KEY || 'pk_live_Y2xlcmsubHVuYWwuY2xvdWQk'
+// Set it when the app's VITE_CLERK_PROXY_URL is, to the same address, or the sign-in isn't shared.
+export const clerkProxyUrl = import.meta.env.PUBLIC_CLERK_PROXY_URL || ''
 
 // The Self-host price the page is built with, in cents: the charged price
 // (Polar's) and the crossed-out one (the database's selfhost.originalCents).

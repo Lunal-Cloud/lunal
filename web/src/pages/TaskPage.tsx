@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'framer-motion'
 import { LuArrowDown } from 'react-icons/lu'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import type { FindState } from '@/components/layout/CommandPalette'
 import { clearWordHighlights, highlightWords } from '@/lib/searchHighlight'
@@ -31,12 +31,13 @@ import { Loading } from '@/components/ui/Spinner'
 import AgentSteps from '@/components/tasks/AgentSteps'
 import AccessChip from '@/components/tasks/AccessChip'
 import RequestCard from '@/components/tasks/run/RequestCard'
+import SlackQuotes from '@/components/tasks/SlackQuotes'
 import { linkedTaskRequest, taskRequestLink, type TaskRequestLink } from '@/lib/taskRequestLink'
 import { preloadFileIcons } from '@/lib/fileIcons'
 import UsageButton from '@/components/agents/UsageButton'
 import Skeleton from '@/components/ui/Skeleton'
 import RunView, { SteerBubble } from '@/components/tasks/run/RunView'
-import type { RunState } from '@lunal/shared'
+import type { RequestReply, RunState, UserRequest } from '@lunal/shared'
 import BrowserView from '@/components/tasks/BrowserView'
 import ChatTabs from '@/components/tasks/ChatTabs'
 import { OpenInBrowserContext } from '@/components/tasks/openInBrowser'
@@ -80,7 +81,7 @@ import { effortChoices, resolveModel } from '@/hooks/useProviders'
 import { useAccessMode } from '@/lib/accessMode'
 import { accessPicker, agentPicker } from '@/lib/commandPickers'
 import { apiErrorMessage, apiErrorCode } from '@/lib/apiError'
-import { useLiveRun } from '@/lib/liveRun'
+import { type LiveStream, useLivePart, useOpenLiveRun } from '@/lib/liveRun'
 import { duration } from '@/lib/time'
 import { readSidebarWidth } from '@/lib/sidebarWidth'
 import { matches, PHONE } from '@/lib/media'
@@ -216,12 +217,15 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
   const [desktopOn, setDesktopOn] = useState(saved?.desktop ?? false)
   /** A local link clicked in the chat, for a browser tab to open. */
   const [browserRequest, setBrowserRequest] = useState<{ address: string; nonce: number; tab: string } | null>(null)
-  const showView = (next: View) => {
-    setView(next)
-    if (next === 'editor') setEditorOpened(true)
-    if (next === 'browser' && !browserTabs.length) newBrowserTab()
-    if (next === 'desktop') setDesktopOpened(true)
-  }
+  const showView = useCallback(
+    (next: View) => {
+      setView(next)
+      if (next === 'editor') setEditorOpened(true)
+      if (next === 'browser' && !browserTabs.length) newBrowserTab()
+      if (next === 'desktop') setDesktopOpened(true)
+    },
+    [browserTabs.length, newBrowserTab],
+  )
 
   const openInBrowser = useCallback(
     (address: string) => {
@@ -234,10 +238,14 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
   )
 
   const tabs = useEditorTabs(saved ? { tabs: saved.files, active: saved.activeFile } : undefined)
-  const open = (target: string, options?: OpenOptions) => {
-    tabs.open(target, options)
-    showView('editor')
-  }
+  const openTab = tabs.open
+  const open = useCallback(
+    (target: string, options?: OpenOptions) => {
+      openTab(target, options)
+      showView('editor')
+    },
+    [openTab, showView],
+  )
 
   const [sidebar, setSidebarState] = useState(() =>
     saved ? { ...saved.sidebar, open: saved.sidebar.open && matches(WIDE) } : readSidebar(),
@@ -351,11 +359,11 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
    */
   const [steering, setSteering] = useState<Record<string, PendingSteer[]>>({})
   /** The steers each chat's runs show, by step id. */
-  const steersInRuns = (chatId: string, extra?: RunState | null) =>
+  const steersInRuns = (chatId: string) =>
     new Set(
-      [...task.messages.filter((m) => m.chatId === chatId).map((m) => m.run), extra].flatMap((run) =>
-        (run?.steps ?? []).flatMap((step) => (step.kind === 'steer' ? [step.id] : [])),
-      ),
+      task.messages
+        .filter((message) => message.chatId === chatId)
+        .flatMap((message) => (message.run?.steps ?? []).flatMap((step) => (step.kind === 'steer' ? [step.id] : []))),
     )
   /** Each chat keeps its own unsent draft. */
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -401,20 +409,11 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
   const lastReply = messages.findLast((m) => m.role === 'AGENT')
   // Live as soon as the server has the reply, while its sandbox and agent are still readied too: the
   // stream waits for the run to start, so a background tab (where polling stops) doesn't miss it.
-  const live = useLiveRun(
-    task.id,
-    chat?.id,
-    running && lastReply?.status === 'RUNNING' && !lastReply.id.startsWith('pending-'),
-    refreshTask,
-  )
-  const activeRun = live?.run ?? (lastReply?.status === 'RUNNING' ? lastReply.run : null)
-  const waiting = activeRun?.status === 'running' ? activeRun.waiting : []
-  const focusLink = dismissedRequestLink ? null : requestLink
-  const focusedRequest = focusLink ? linkedTaskRequest(focusLink, chat?.id, live?.run ?? null) : undefined
-  const displayedRequest = focusLink ? focusedRequest : waiting[0]
-  const waitingForLink = focusLink && focusLink.chatId === chat?.id && running && !live && (!lastReply || focusLink.runId === lastReply.id)
-  const shownSteers = chat ? steersInRuns(chat.id, live?.run) : new Set<string>()
-  const pendingSteers = (chat && steering[chat.id]?.filter((item) => !shownSteers.has(`steer-${item.id}`))) || []
+  const liveMessageId = running && lastReply?.status === 'RUNNING' && !lastReply.id.startsWith('pending-') ? lastReply.id : undefined
+  const stream = useOpenLiveRun(task.id, chat?.id, liveMessageId, refreshTask)
+  const chatSteers = chat ? steering[chat.id] : undefined
+  const shownSteers = chat && chatSteers?.length ? steersInRuns(chat.id) : null
+  const pendingSteers = chatSteers?.filter((item) => !shownSteers?.has(`steer-${item.id}`))
   // A chat that stopped with steers its runs never showed (its agent never started, or it was stopped first):
   // they didn't reach the agent, so their text goes back in the box.
   useEffect(() => {
@@ -600,7 +599,8 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
   }
 
   // Pictures the agent made in the sandbox show in its replies; a click opens them in the editor.
-  const taskFiles = { taskId: task.id, root: task.workPath ?? task.sandbox?.workPath, open: (path: string) => open(path) }
+  const workRoot = task.workPath ?? task.sandbox?.workPath
+  const taskFiles = useMemo(() => ({ taskId: task.id, root: workRoot, open }), [task.id, workRoot, open])
 
   return (
     <OpenInBrowserContext.Provider value={openInBrowser}>
@@ -711,20 +711,14 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
                           key={message.id}
                           taskId={task.id}
                           message={message}
-                          live={live?.messageId === message.id ? live.run : null}
+                          stream={message.id === liveMessageId ? stream : null}
                         />
                       ),
                     )}
-                    {pendingSteers.length > 0 && (
-                      <li className="-mt-6 flex animate-fade-up flex-col gap-3">
+                    {pendingSteers && pendingSteers.length > 0 && (
+                      <li className="-mt-6 flex animate-fade-up flex-col gap-3 empty:hidden">
                         {pendingSteers.map((item) => (
-                          <SteerBubble
-                            key={item.id}
-                            taskId={task.id}
-                            text={item.text}
-                            files={item.files}
-                            note={item.sent ? 'Goes to the agent once it starts' : 'Sending…'}
-                          />
+                          <PendingSteerBubble key={item.id} taskId={task.id} item={item} stream={stream} />
                         ))}
                       </li>
                     )}
@@ -763,35 +757,21 @@ function TaskView({ task, saved, requestLink }: { task: Task; saved: TaskLayout 
                           This task's sandbox was cleaned up after going unused. Your work is saved, and your next message restores it.
                         </p>
                       )}
-                      {focusLink && !focusedRequest && (
-                        <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 text-sm">
-                          <span role="status">
-                            {waitingForLink ? 'Looking for the linked request…' : 'The linked request is no longer pending.'}
-                          </span>
-                          <Button size="sm" variant="ghost" onClick={() => dismissRequestLink(true)}>
-                            Back to chat
-                          </Button>
-                        </div>
-                      )}
-                      {chat && displayedRequest && activeRun && (
-                        <RequestCard
-                          key={`${activeRun.id}:${displayedRequest.id}`}
-                          request={displayedRequest}
-                          focusRequest={Boolean(focusedRequest)}
-                          more={waiting.length - 1}
-                          onReply={(reply) =>
-                            replyToAgent
-                              .mutateAsync({
-                                chatId: chat.id,
-                                runId: activeRun.id,
-                                requestId: displayedRequest.id,
-                                reply,
-                              })
-                              .catch((error: unknown) => {
-                                toast.error("Couldn't answer the agent", { description: apiErrorMessage(error) })
-                                throw error
-                              })
-                          }
+                      {((requestLink && !dismissedRequestLink) || (chat && lastReply?.status === 'RUNNING')) && (
+                        <LiveRequestCard
+                          stream={stream}
+                          fallbackRun={lastReply?.status === 'RUNNING' ? lastReply.run : null}
+                          liveMessageId={liveMessageId}
+                          chatId={chat?.id}
+                          focusLink={dismissedRequestLink ? null : requestLink}
+                          onDismiss={() => dismissRequestLink(true)}
+                          onReply={(runId, requestId, reply) => {
+                            if (!chat) return Promise.resolve()
+                            return replyToAgent.mutateAsync({ chatId: chat.id, runId, requestId, reply }).catch((error: unknown) => {
+                              toast.error("Couldn't answer the agent", { description: apiErrorMessage(error) })
+                              throw error
+                            })
+                          }}
                         />
                       )}
                       <Composer
@@ -1196,7 +1176,7 @@ const sentAt = (iso: string) => {
     : `${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`
 }
 
-function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage }) {
+const UserMessage = memo(function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage }) {
   const long = message.content.split('\n').length > LONG_MESSAGE_LINES || message.content.length > LONG_MESSAGE_CHARS
   const [open, setOpen] = useState(false)
   const folded = long && !open
@@ -1224,29 +1204,7 @@ function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage
             {open ? 'Show less' : 'Show more'}
           </button>
         )}
-        {message.slackContext && (
-          <details className="max-w-full self-stretch rounded-lg border border-line px-3 py-2 text-sm">
-            <summary className="cursor-pointer text-fg-muted">
-              Slack context{message.slackContext.messages.length > 0 && ` (${message.slackContext.messages.length} messages)`}
-            </summary>
-            {(message.slackContext.threadUrl || message.slackContext.conversationUrl) && (
-              <a
-                className="my-2 block text-brand hover:underline"
-                href={message.slackContext.threadUrl || message.slackContext.conversationUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {message.slackContext.threadUrl ? 'Open Slack thread' : 'Open Slack conversation'}
-              </a>
-            )}
-            {message.slackContext.messages.map(({ ts, text }) => (
-              <blockquote key={ts} className="mb-2 border-l border-line pl-2">
-                <time className="text-xs text-fg-muted">{sentAt(new Date(Number(ts) * 1000).toString())}</time>
-                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
-              </blockquote>
-            ))}
-          </details>
-        )}
+        {message.slackContext && <SlackQuotes context={message.slackContext} />}
         {/* On hover (always, on touch): when it was sent, and copy it. */}
         <div className="flex h-[30px] items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 touch:opacity-100">
           <time
@@ -1261,7 +1219,7 @@ function UserMessage({ taskId, message }: { taskId: string; message: TaskMessage
       </div>
     </li>
   )
-}
+})
 
 /** A saved run whose message ended without it hearing (core lost it): settled the way the message was. */
 const settled = (run: RunState, message: TaskMessage): RunState =>
@@ -1269,11 +1227,66 @@ const settled = (run: RunState, message: TaskMessage): RunState =>
     ? run
     : { ...run, status: message.status === 'FAILED' ? 'failed' : 'done', endedAt: run.startedAt + (message.durationMs ?? 0), waiting: [] }
 
-function AgentMessage({ taskId, message, live }: { taskId: string; message: TaskMessage; live: RunState | null }) {
+const EMPTY_WAITING: UserRequest[] = []
+
+/** The saved history is checked once by the page. Only a new acknowledgement changes this bubble. */
+function PendingSteerBubble({ taskId, item, stream }: { taskId: string; item: PendingSteer; stream: LiveStream }) {
+  const shown = useLivePart(stream, (run) => run?.steps.some((step) => step.kind === 'steer' && step.id === `steer-${item.id}`))
+  if (shown) return null
+  return (
+    <SteerBubble taskId={taskId} text={item.text} files={item.files} note={item.sent ? 'Goes to the agent once it starts' : 'Sending…'} />
+  )
+}
+
+function LiveRequestCard({
+  stream,
+  fallbackRun,
+  liveMessageId,
+  chatId,
+  focusLink,
+  onDismiss,
+  onReply,
+}: {
+  stream: LiveStream
+  fallbackRun: RunState | null
+  liveMessageId: string | undefined
+  chatId: string | undefined
+  focusLink: TaskRequestLink | null
+  onDismiss: () => void
+  onReply: (runId: string, requestId: string, reply: RequestReply) => Promise<unknown>
+}) {
+  const live = useLivePart(stream, (run) => run)
+  const run = live ?? fallbackRun
+  const waiting = run?.status === 'running' ? run.waiting : EMPTY_WAITING
+  const request = focusLink ? linkedTaskRequest(focusLink, chatId, run) : waiting[0]
+  if (focusLink && !request) {
+    const loading = !live && !fallbackRun && chatId === focusLink.chatId && liveMessageId === focusLink.runId
+    return (
+      <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2 text-sm">
+        <span role="status">{loading ? 'Looking for the linked request…' : 'The linked request is no longer pending.'}</span>
+        <Button size="sm" variant="ghost" onClick={onDismiss}>
+          Back to chat
+        </Button>
+      </div>
+    )
+  }
+  if (!run || !request) return null
+  return (
+    <RequestCard
+      key={`${run.id}:${request.id}`}
+      request={request}
+      focusRequest={Boolean(focusLink)}
+      more={waiting.length - 1}
+      onReply={(reply) => onReply(run.id, request.id, reply)}
+    />
+  )
+}
+
+const AgentMessage = memo(function AgentMessage({ taskId, message, stream }: { taskId: string; message: TaskMessage; stream: LiveStream }) {
   const [showOutput, setShowOutput] = useState(false)
   const [showSteps, setShowSteps] = useState(false)
 
-  const run = live ?? message.run
+  const run = useLivePart(stream, (live) => live) ?? message.run
   if (run) {
     return (
       <li aria-live={run.status === 'running' ? 'polite' : undefined}>
@@ -1352,7 +1365,7 @@ function AgentMessage({ taskId, message, live }: { taskId: string; message: Task
       )}
     </li>
   )
-}
+})
 
 function RunningMessage({ message }: { message: TaskMessage }) {
   const [now, setNow] = useState(() => Date.now())

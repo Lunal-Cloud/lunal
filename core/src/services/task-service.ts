@@ -43,6 +43,7 @@ import { setupOf } from './sandbox-setup.js'
 import { envFilesCurrent, noteFileVars, noteSharedVars, updateEnvFiles } from './sandbox-vars.js'
 import { toLayoutDto } from './task-layout.js'
 import { reopenTerminals, runStartScripts } from './terminal-resume.js'
+import { contentTypeFor } from '../lib/media-type.js'
 
 /*
  * A task is work with an agent on one or more repos, in one sandbox. It holds
@@ -185,10 +186,15 @@ export const toTaskDto = (
 
 /**
  * Pinned first (in the order they were pinned), then most recent. With a limit, pinned and running
- * tasks all come back and the limit counts only the rest, so a page never hides one of them.
+ * tasks all come back and the limit counts only the rest, so a page never hides one of them. With
+ * environments, only the tasks that run in one of them.
  */
-export const listTasks = async (userId: string, options: { archived: boolean; limit?: number }) => {
-  const where = { userId, archivedAt: options.archived ? { not: null } : null }
+export const listTasks = async (userId: string, options: { archived: boolean; limit?: number; environmentIds?: string[] }) => {
+  const where = {
+    userId,
+    archivedAt: options.archived ? { not: null } : null,
+    ...(options.environmentIds?.length && { environmentId: { in: options.environmentIds } }),
+  }
   const orderBy = [{ pinnedAt: { sort: 'asc' as const, nulls: 'last' as const } }, { updatedAt: 'desc' as const }]
   const include = { chats: { select: { agentCredentialId: true } }, sandbox: { select: { repos: true, repoPath: true } } }
   if (!options.limit) return prisma.task.findMany({ where, orderBy, include, take: 200 })
@@ -269,6 +275,13 @@ const safeName = (name: string) =>
     .replace(/[/\\\0]/g, '_')
     .replace(/^\.+/, '_')
     .slice(0, 200) || 'file'
+
+/** A file sent before, to send again. One stored before mimes were checked goes as plain bytes. */
+export const reusedAttachment = (file: { name: string; mime: string; data: Uint8Array }): PromptAttachment => ({
+  name: file.name,
+  mime: contentTypeFor(file.mime),
+  base64: Buffer.from(file.data).toString('base64'),
+})
 
 const attachmentRows = (attachments: PromptAttachment[] | undefined) =>
   attachments?.length
@@ -436,6 +449,7 @@ export const sendMessage = async (
     access?: AccessMode
     agentCredentialId?: string
     attachments?: PromptAttachment[]
+    slackContext?: SlackMessageContext
     /** Files already sent in this task to send again (an edited message keeps its pictures). */
     reuseAttachments?: string[]
     /** Picked by the client for a message that steers a running chat, so it can find it in the run. */
@@ -494,10 +508,7 @@ export const sendMessage = async (
         select: { name: true, mime: true, data: true },
       })
     : []
-  const files = [
-    ...reused.map((file) => ({ name: file.name, mime: file.mime, base64: Buffer.from(file.data).toString('base64') })),
-    ...(input.attachments ?? []),
-  ]
+  const files = [...reused.map(reusedAttachment), ...(input.attachments ?? [])]
   if (files.length > 10) throw badRequest('too_many_files', 'Up to 10 files at a time.')
   const steered = await startRun(
     userId,
@@ -507,6 +518,7 @@ export const sendMessage = async (
     input.access ?? 'full',
     files.length ? files : undefined,
     input.steerId,
+    input.slackContext,
   )
   return { task: await getTask(userId, taskId), steered }
 }
@@ -538,6 +550,7 @@ const startRun = async (
   access: AccessMode,
   attachments?: PromptAttachment[],
   steerId: string = crypto.randomUUID(),
+  slackContext?: SlackMessageContext,
 ): Promise<boolean> => {
   for (let attempt = 0; ; attempt++) {
     const arrived = Date.now()
@@ -548,8 +561,18 @@ const startRun = async (
     if (count) {
       // Saved while the run begins; the reply is only written after it, so it comes after it.
       const sent = prisma.taskMessage
-        .create({ data: { taskId, chatId, role: 'USER', content: prompt, ...attachmentRows(attachments) }, select: { id: true } })
-        .then(({ id }) => ({ id, content: prompt }))
+        .create({
+          data: {
+            taskId,
+            chatId,
+            role: 'USER',
+            content: prompt,
+            ...(slackContext && { slackContext: { ...slackContext } }),
+            ...attachmentRows(attachments),
+          },
+          select: { id: true },
+        })
+        .then(({ id }) => ({ id, content: prompt, slackContext }))
       await beginRun(userId, taskId, chatId, sent, access, arrived)
       return false
     }
@@ -559,7 +582,7 @@ const startRun = async (
       orderBy: { createdAt: 'desc' },
       select: { id: true },
     })
-    if (reply && (await steerRun(userId, chatId, reply.id, steerId, prompt, attachments)) !== 'ended') return true
+    if (reply && (await steerRun(userId, chatId, reply.id, steerId, prompt, attachments, slackContext)) !== 'ended') return true
     if (attempt >= 40) throw conflict('chat_running', 'The agent is finishing up. Send it again in a moment.')
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
@@ -573,6 +596,7 @@ const steerRun = async (
   steerId: string,
   prompt: string,
   attachments?: PromptAttachment[],
+  slackContext?: SlackMessageContext,
 ) => {
   const saved = attachments?.length
     ? await prisma.$transaction(
@@ -588,12 +612,13 @@ const steerRun = async (
   const forget = () => (saved.length ? prisma.taskAttachment.deleteMany({ where: { id: { in: saved.map((file) => file.id) } } }) : null)
   const outcome = await steerChat(chatId, replyId, {
     steerId,
-    shown: { text: prompt, ...(saved.length && { files: saved }) },
+    shown: { text: prompt, ...(saved.length && { files: saved }), ...(slackContext && { slackContext }) },
     parts: async (sandboxId): Promise<PromptPart[]> => {
       const { images, paths } = saved.length
         ? await promptFiles(userId, sandboxId, { id: { in: saved.map((file) => file.id) } }, steerId)
         : { images: [], paths: [] }
-      const text = paths.length ? `${prompt}\n\nAttached files:\n${paths.map((path) => `- ${path}`).join('\n')}` : prompt
+      const framed = promptWithSlackContext(prompt, slackContext)
+      const text = paths.length ? `${framed}\n\nAttached files:\n${paths.map((path) => `- ${path}`).join('\n')}` : framed
       return [{ kind: 'text', text }, ...images.map((image) => ({ kind: 'image' as const, ...image }))]
     },
   }).catch(async (error: unknown) => {
@@ -610,7 +635,9 @@ const beginRun = async (
   userId: string,
   taskId: string,
   chatId: string,
-  sending: { id: string; content: string } | Promise<{ id: string; content: string }>,
+  sending:
+    | { id: string; content: string; slackContext?: SlackMessageContext }
+    | Promise<{ id: string; content: string; slackContext?: SlackMessageContext }>,
   access: AccessMode,
   arrived = Date.now(),
 ) => {
@@ -1050,13 +1077,16 @@ const endRun = (
       return true
     })
     .then(async (ended) => {
-      if (!ended) return
-      // Anyone still waiting for this reply's run to start: it won't now.
-      closeAwaiting(chatId)
       dropHeldSteers(messageId)
+      if (!ended) {
+        const chat = await prisma.taskChat.findUnique({ where: { id: chatId }, select: { status: true } })
+        if (chat?.status !== 'RUNNING') closeAwaiting(chatId)
+        return
+      }
+      closeAwaiting(chatId)
       await settleTask(taskId, outcome.status === 'DONE' ? 'IDLE' : 'FAILED')
+      refreshSlackThreadCard(taskId, chatId)
     })
-    .then(() => refreshSlackThreadCard(taskId, chatId))
     .catch(() => {
       // The task or chat may have been deleted meanwhile.
       closeAwaiting(chatId)

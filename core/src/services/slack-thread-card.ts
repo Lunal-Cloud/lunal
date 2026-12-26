@@ -11,24 +11,42 @@ import { authorizeSlackTaskInput, withSlackTaskToken } from './slack-task-routin
 import { activeAgentRequests } from './agent-run-service.js'
 import { sendSlackWaitingNotices, slackRequestFingerprint } from './slack-input-notices.js'
 
-type SyncOptions = { chatId?: string; create?: boolean; showMutedOrDisconnected?: boolean }
+type SyncOptions = { chatId?: string; create?: boolean; showMutedOrDisconnected?: boolean; force?: boolean }
 const deliveries = new Map<string, Promise<void>>()
 const plain = (text: string) => ({ type: 'plain_text', text })
 
 export const bindingSlackInput = (
-  binding: Pick<SlackTaskBinding, 'channelId' | 'threadTs'>,
+  binding: Pick<SlackTaskBinding, 'channelId' | 'threadTs' | 'disconnectedThreadTs'>,
   scope: Pick<SlackTaskInput, 'teamId' | 'userId' | 'appId'>,
 ): SlackTaskInput => ({
   teamId: scope.teamId,
   userId: scope.userId,
   appId: scope.appId,
   channelId: binding.channelId,
-  rootTs: binding.threadTs,
-  sourceTs: binding.threadTs,
+  rootTs: binding.disconnectedThreadTs ?? binding.threadTs,
+  sourceTs: binding.disconnectedThreadTs ?? binding.threadTs,
   isDm: binding.channelId.startsWith('D'),
-  source: 'shortcut',
+  source: 'thread_control',
   text: '',
 })
+
+/** Existing DM bindings predate the recipient snapshot. Verify them once before reusing the conversation. */
+export const authorizeBoundSlackInput = async (
+  binding: Pick<SlackTaskBinding, 'id' | 'ownerId' | 'slackOwnerUserId'>,
+  input: SlackTaskInput,
+) => {
+  if (input.isDm && binding.slackOwnerUserId && binding.slackOwnerUserId !== input.userId) return null
+  const authorized = await authorizeSlackTaskInput(input, undefined, false, input.isDm && !binding.slackOwnerUserId)
+  if (!authorized.allowed || authorized.lunalUserId !== binding.ownerId) return null
+  if (input.isDm && !binding.slackOwnerUserId) {
+    const pinned = await prisma.slackTaskBinding.updateMany({
+      where: { id: binding.id, OR: [{ slackOwnerUserId: null }, { slackOwnerUserId: input.userId }] },
+      data: { slackOwnerUserId: input.userId },
+    })
+    if (!pinned.count) return null
+  }
+  return authorized
+}
 
 const button = (binding: SlackTaskBinding, action_id: SlackThreadAction, label: string, messageId?: string) => ({
   type: 'button',
@@ -65,8 +83,8 @@ const sync = async (taskId: string, options: SyncOptions) => {
     userId: link.slackUserId,
     appId: binding.installation.appId ?? undefined,
   })
-  const authorization = await authorizeSlackTaskInput(input)
-  if (!authorization.allowed || authorization.lunalUserId !== binding.ownerId) return
+  const authorization = await authorizeBoundSlackInput(binding, input)
+  if (!authorization) return
   const chat = await prisma.taskChat.findFirst({
     where: { id: binding.chatId, taskId, task: { userId: binding.ownerId } },
     select: {
@@ -110,8 +128,8 @@ const sync = async (taskId: string, options: SyncOptions) => {
               : reply?.status === 'DONE'
                 ? 'Completed'
                 : 'Ready'
-  const fingerprint = [binding.controlVersion, state, canStop ? reply.id : ''].join(':')
-  if (binding.cardTs && binding.cardFingerprint === fingerprint) {
+  const fingerprint = [binding.controlVersion, state, authorization.canSteer, canStop ? reply.id : ''].join(':')
+  if (!options.force && binding.cardTs && binding.cardFingerprint === fingerprint) {
     await notify()
     return
   }
@@ -136,7 +154,7 @@ const sync = async (taskId: string, options: SyncOptions) => {
   const title = binding.cardTs ? state : `Lunal task started. ${state}.`
   const elements: object[] = [{ type: 'button', action_id: 'lunal_open_task', text: plain('Open in Lunal'), url }]
   if (active) {
-    elements.push(button(binding, 'lunal_follow_up', 'Follow up'))
+    if (authorization.canSteer) elements.push(button(binding, 'lunal_follow_up', 'Follow up'))
     if (canStop) elements.push(button(binding, 'lunal_stop', 'Stop', reply.id))
     elements.push(
       binding.mutedAt ? button(binding, 'lunal_unmute', 'Unmute') : button(binding, 'lunal_mute', 'Mute'),

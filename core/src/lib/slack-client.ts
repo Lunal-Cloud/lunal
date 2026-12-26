@@ -63,9 +63,9 @@ export interface SlackChannelInfo {
   historyVisibility?: 'private' | 'public'
 }
 
-const parseRetryAfter = (header: string | null): number | undefined => {
+export const parseRetryAfter = (header: string | null): number | undefined => {
   if (!header) return undefined
-  const seconds = Number(header ?? NaN)
+  const seconds = header?.trim() ? Number(header) : NaN
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
 }
 

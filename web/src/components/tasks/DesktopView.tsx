@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Dialog from '@/components/ui/Dialog'
 import { fieldClass } from '@/components/ui/classes'
 import { IconDesktop, IconFullScreen, IconPaste, IconPower, IconReload } from '@/icons'
@@ -12,8 +12,25 @@ import { confirm } from '@/components/ui/ConfirmDialog'
 type Status =
   | { state: 'idle' }
   | { state: 'starting' }
-  | { state: 'connecting' | 'connected'; url: string; hosted: boolean }
+  | { state: 'connecting' | 'connected'; url: string; hosted: boolean; fallback?: string; providers?: boolean; soon?: boolean }
   | { state: 'closed'; message: string }
+
+/** How long a stream straight from the sandbox gets to connect before going through Lunal instead. */
+const DIRECT_TIMEOUT_MS = 12_000
+
+/** How often a Windows screen shown by its provider meanwhile is looked for in our viewer, and how many times. */
+const SOON_EVERY_MS = 8000
+const SOON_TRIES = 75
+
+interface Session {
+  url: string
+  directUrl?: string
+  hosted?: boolean
+  soon?: boolean
+}
+
+/** How often a Mac's screen being used is passed on. */
+const ACTIVE_EVERY_MS = 60_000
 
 /** What KasmVNC's viewer tells the page that frames it. */
 type ViewerMessage = { action?: string; value?: unknown }
@@ -21,12 +38,14 @@ type ViewerMessage = { action?: string; value?: unknown }
 /**
  * The task sandbox's desktop (XFCE, a browser, files, a terminal), streamed by
  * KasmVNC through the sandbox's daemon. Its own viewer runs framed, on the
- * sandbox's preview origin, so the desktop's code never runs on ours. Stays mounted while hidden, so switching
- * views keeps the connection.
+ * sandbox's preview origin, so the desktop's code never runs on ours. The
+ * stream comes straight from the sandbox where it can, else through Lunal.
+ * Stays mounted while hidden, so switching views keeps the connection.
  *
- * A Windows or macOS sandbox shows the machine's own screen instead, in its
- * provider's viewer ("hosted"): it's always on, so there's nothing to stop,
- * and the viewer has its own tools and says nothing to this page.
+ * A Windows or macOS sandbox shows the machine's own screen instead: it's always
+ * on, so there's nothing to stop. Windows' comes in our own viewer, which talks
+ * to this page like KasmVNC's. Where that doesn't work, and on macOS, it's in
+ * the provider's ("hosted"), which has its own tools and says nothing here.
  */
 export default function DesktopView({
   task,
@@ -52,15 +71,24 @@ export default function DesktopView({
   const ownScreen = os === 'windows' || os === 'macos'
   const origin = url ? new URL(url).origin : null
 
-  const start = async () => {
+  const connect = (session: Session) =>
+    setStatus({
+      state: 'connecting',
+      url: session.directUrl ?? session.url,
+      hosted: !!session.hosted,
+      // Straight from the sandbox: this if that doesn't connect, or drops.
+      fallback: session.directUrl && session.url,
+      providers: ownScreen && !session.hosted,
+      soon: session.soon,
+    })
+
+  /** `video`: false to have a Windows screen in its provider's viewer. */
+  const start = async (video = 'VideoDecoder' in window) => {
     setStatus({ state: 'starting' })
     try {
       // Starts the desktop the first time (a few seconds); instant after that.
-      const session = (await api.post(`/tasks/${task.id}/desktop`, undefined, { timeout: 330_000 })).data.data as {
-        url: string
-        hosted?: boolean
-      }
-      setStatus({ state: 'connecting', url: session.url, hosted: !!session.hosted })
+      const session = (await api.post(`/tasks/${task.id}/desktop`, { video }, { timeout: 330_000 })).data.data as Session
+      connect(session)
       onPower(true)
     } catch (error) {
       setStatus({ state: 'closed', message: apiErrorMessage(error, "Couldn't start the desktop.") })
@@ -101,6 +129,28 @@ export default function DesktopView({
     }
   }
 
+  const fallback = shown?.fallback
+  /** Our viewer of a Windows screen, which its provider's can stand in for. */
+  const providers = shown?.providers ?? false
+  const startRef = useRef(start)
+  startRef.current = start
+  /** Through Lunal instead, and past that in the provider's viewer. False when there's nothing left to try. */
+  const fallBack = useCallback(() => {
+    if (fallback) {
+      setStatus({ state: 'connecting', url: fallback, hosted: false, providers })
+      return true
+    }
+    if (!providers) return false
+    void startRef.current(false)
+    return true
+  }, [fallback, providers])
+  const connecting = status.state === 'connecting'
+  useEffect(() => {
+    if (!connecting || !(fallback || providers)) return
+    const timer = setTimeout(fallBack, DIRECT_TIMEOUT_MS)
+    return () => clearTimeout(timer)
+  }, [connecting, fallback, providers, fallBack])
+
   // The viewer reports its connection; anything else posting here is ignored.
   useEffect(() => {
     if (!origin || hosted) return
@@ -110,16 +160,56 @@ export default function DesktopView({
       if (action === 'connection_state') {
         if (value === 'connected') setStatus((s) => (s.state === 'connecting' ? { ...s, state: 'connected' } : s))
         // It retries on its own after a drop; show that it's working on it.
+        if (value === 'reconnecting' && fallBack()) return
         if (value === 'connecting') setStatus((s) => (s.state === 'connected' ? { ...s, state: 'connecting' } : s))
       } else if (action === 'disconnectrx') {
-        setStatus({ state: 'closed', message: 'Lost the connection to the desktop.' })
+        if (!fallBack()) setStatus({ state: 'closed', message: 'Lost the connection to the desktop.' })
       } else if (action === 'fullscreen') {
         void frameRef.current?.requestFullscreen()
       }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [origin, hosted])
+  }, [origin, hosted, fallBack])
+
+  // A new Windows sandbox is still downloading what our viewer needs: its provider's shows it meanwhile, and ours takes over.
+  const soon = shown?.soon ?? false
+  const connectRef = useRef(connect)
+  connectRef.current = connect
+  useEffect(() => {
+    if (!soon) return
+    let ended = false
+    let tries = 0
+    let timer: ReturnType<typeof setTimeout>
+    const look = async () => {
+      const session = (await api
+        .post(`/tasks/${task.id}/desktop/screen`, {}, { timeout: 60_000 })
+        .then(({ data }) => data.data)
+        .catch(() => null)) as Session | null
+      if (ended) return
+      if (session) connectRef.current(session)
+      else if (++tries < SOON_TRIES) timer = setTimeout(look, SOON_EVERY_MS)
+      else setStatus((s) => ('soon' in s ? { ...s, soon: false } : s))
+    }
+    timer = setTimeout(look, SOON_EVERY_MS)
+    return () => {
+      ended = true
+      clearTimeout(timer)
+    }
+  }, [soon, task.id])
+
+  // A Mac's screen comes from its provider, so only this page can tell that someone is on it: with nothing
+  // said, Lunal takes the Mac for idle, saves its work and removes it. (Windows' provider sees its use itself.)
+  const watched = status.state === 'connected' && os === 'macos' && visible
+  useEffect(() => {
+    if (!watched) return
+    const report = () => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus() || document.activeElement !== frameRef.current) return
+      api.post(`/tasks/${task.id}/desktop/active`).catch(() => {})
+    }
+    const timer = setInterval(report, ACTIVE_EVERY_MS)
+    return () => clearInterval(timer)
+  }, [watched, task.id])
 
   // Back on screen: give the desktop the keyboard.
   useEffect(() => {
@@ -137,7 +227,7 @@ export default function DesktopView({
   const busy = status.state === 'starting' || status.state === 'connecting'
   const tone = connected ? 'bg-success' : busy ? 'bg-warning animate-pulse' : status.state === 'closed' ? 'bg-danger' : 'bg-fg-faint'
   const label = connected
-    ? 'Connected'
+    ? `Connected, ${hosted ? 'in the provider’s viewer' : fallback ? 'straight from the sandbox' : 'through Lunal'}`
     : status.state === 'starting'
       ? 'Starting'
       : busy
@@ -158,6 +248,7 @@ export default function DesktopView({
         >
           <span className={`size-2 rounded-full ${tone}`} />
         </span>
+        {connected && soon && <span className="text-[12px] text-fg-subtle">Getting a faster screen ready…</span>}
         <span className="flex-1" />
         {connected && (
           <>
@@ -250,6 +341,8 @@ export default function DesktopView({
             onLoad={() => hosted && setStatus((s) => (s.state === 'connecting' ? { ...s, state: 'connected' } : s))}
             // Clipboard: copy and paste sync with the desktop where the browser allows it.
             allow="clipboard-read; clipboard-write; fullscreen; keyboard-map"
+            // An even size: the desktop takes it, and its video can't show an odd one's last row or column.
+            style={{ width: 'round(down, 100%, 2px)', height: 'round(down, 100%, 2px)' }}
             className={`absolute inset-0 size-full border-0 ${connected ? '' : 'invisible'}`}
           />
         )}

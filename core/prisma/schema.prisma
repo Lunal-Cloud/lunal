@@ -369,6 +369,7 @@ model TaskMessage {
 
   @@index([taskId, createdAt])
   @@index([chatId, createdAt])
+  @@index([content(ops: raw("gin_trgm_ops"))], map: "TaskMessage_content_trgm_idx", type: Gin)
 }
 
 /// A file sent with a prompt: pictures go to the agent as pictures, other
@@ -784,7 +785,11 @@ model SlackTaskBinding {
   channelId        String
   threadTs         String
   /// Null after disconnect. The nullable unique key allows historical bindings for a thread.
-  activeThreadTs   String?
+  activeThreadTs       String?
+  /// The Slack root of a disconnected task; threadTs then holds an inert unique key for older core versions.
+  disconnectedThreadTs String?
+  /// The original recipient for bot DMs. Older bindings verify it on first use.
+  slackOwnerUserId     String?
   mutedAt          DateTime?
   controlVersion   Int               @default(0)
   cardTs           String?
@@ -800,8 +805,9 @@ model SlackTaskBinding {
   createdAt        DateTime          @default(now())
   inputNotices     SlackInputNotice[]
 
+  @@unique([installationId, channelId, threadTs])
   @@unique([installationId, channelId, activeThreadTs])
-  @@index([installationId, channelId, threadTs, createdAt], map: "SlackTaskBinding_thread_history_idx")
+  @@index([installationId, channelId, disconnectedThreadTs, createdAt], map: "SlackTaskBinding_thread_history_idx")
   @@unique([chatId, taskId])
 }
 

@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { IconCheck } from '@/icons'
 import { matches, TOUCH } from '@/lib/media'
 import { cx } from './cx'
 
@@ -128,7 +129,7 @@ export default function Menu({
     // touch screen, where focusing the field would open the keyboard over the list.
     ;(
       (!matches(TOUCH) && panelRef.current?.querySelector<HTMLElement>('[data-autofocus]')) ||
-      panelRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
+      panelRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')
     )?.focus({ preventScroll: true })
     const shut = () => {
       setOpenState(false)
@@ -161,7 +162,7 @@ export default function Menu({
     // Home and End move the caret in a search field.
     if ((event.key === 'Home' || event.key === 'End') && (event.target as HTMLElement).tagName === 'INPUT') return
     event.preventDefault()
-    const items = [...(panelRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])]
+    const items = [...(panelRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
     const index = items.indexOf(document.activeElement as HTMLElement)
     const next =
       event.key === 'Home'
@@ -222,6 +223,7 @@ export function MenuItem({
   disabled = false,
   hint,
   keepOpen = false,
+  checked,
   children,
 }: {
   icon?: ReactNode
@@ -230,6 +232,8 @@ export function MenuItem({
   disabled?: boolean
   /** Doesn't close the menu (a row that opens a sub-list). */
   keepOpen?: boolean
+  /** On or off, for rows you can pick several of: a check at the right when on. */
+  checked?: boolean
   /** Muted text on the right (a shortcut, a count). */
   hint?: ReactNode
   children: ReactNode
@@ -241,7 +245,8 @@ export function MenuItem({
   return (
     <button
       type="button"
-      role="menuitem"
+      role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+      aria-checked={checked}
       disabled={disabled}
       onMouseEnter={() => ctx.setHovered(key)}
       // Only keyboard focus lights a row: the first row takes focus when a click opens the menu, and shouldn't look pointed at.
@@ -269,6 +274,7 @@ export function MenuItem({
       {icon && <span className={cx('relative flex shrink-0 [&>svg]:size-4', danger ? 'text-danger' : 'text-fg-subtle')}>{icon}</span>}
       {/* Clipped, not hidden: a hidden overflow is a scroll box, and the wheel would stop on it instead of scrolling the list. */}
       <span className="relative min-w-0 flex-1 overflow-clip text-ellipsis whitespace-nowrap">{children}</span>
+      {checked && <IconCheck className="relative size-3.5 shrink-0 text-foreground" />}
       {hint && <span className="relative shrink-0 text-[12px] text-fg-subtle">{hint}</span>}
     </button>
   )
@@ -313,7 +319,7 @@ export function ContextMenu({
         left: at.x + w > window.innerWidth - 4 ? Math.max(4, at.x - w) : at.x,
         top: at.y + h > window.innerHeight - 4 ? Math.max(4, at.y - h) : at.y,
       })
-      panel.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus()
+      panel.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus()
     }
     const onDown = (event: MouseEvent) => !panelRef.current?.contains(event.target as Node) && onClose()
     const onScroll = (event: Event) => !panelRef.current?.contains(event.target as Node) && onClose()
@@ -338,7 +344,7 @@ export function ContextMenu({
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
-    const items = [...(panelRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])]
+    const items = [...(panelRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
     const index = items.indexOf(document.activeElement as HTMLElement)
     items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
   }

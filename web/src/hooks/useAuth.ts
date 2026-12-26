@@ -544,6 +544,9 @@ export function useAuth() {
   }
 
   return {
+    /** Clerk has loaded, so a sign-in can start. */
+    isReady: Boolean(isLoaded && signIn),
+    loginWithOAuth,
     loginWithApple,
     loginWithGoogle,
     loginWithGithub,
