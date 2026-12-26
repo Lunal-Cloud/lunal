@@ -97,6 +97,10 @@ export default function Menu({
     onOpenChange?.(next)
   }
 
+  // Nothing in the page until it first opens: lists hold a closed one per row.
+  const [used, setUsed] = useState(open)
+  if (open && !used) setUsed(true)
+
   const close = (refocus = true) => {
     setOpen(false)
     if (refocus) rootRef.current?.querySelector<HTMLElement>('[aria-haspopup]')?.focus()
@@ -140,8 +144,9 @@ export default function Menu({
       const target = event.target as Node
       if (!rootRef.current?.contains(target) && !panelRef.current?.contains(target)) shut()
     }
-    // It's placed against the trigger: anything that moves the trigger closes it.
-    const onScroll = (event: Event) => !panelRef.current?.contains(event.target as Node) && shut()
+    // It's placed against the trigger: scrolling what holds the trigger closes it. Not other scrolls,
+    // like a reply that keeps itself at the bottom while it's written.
+    const onScroll = (event: Event) => (event.target as Node).contains(rootRef.current) && shut()
     document.addEventListener('mousedown', onDown)
     const offResize = onWidthChange(shut)
     window.addEventListener('scroll', onScroll, true)
@@ -182,36 +187,39 @@ export default function Menu({
         'aria-haspopup': 'menu',
         'aria-controls': id,
       })}
-      {createPortal(
-        <AnimatePresence>
-          {open && (
-            <motion.div
-              ref={panelRef}
-              id={id}
-              role="menu"
-              onKeyDown={onKeyDown}
-              onMouseLeave={() => setHovered(null)}
-              onClick={(event) => event.stopPropagation()}
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: position.side === 'top' ? 4 : -4 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: reduceMotion ? 1 : 0.98, transition: { duration: 0.12 } }}
-              transition={{ duration: 0.18, ease: EASE }}
-              style={{
-                position: 'fixed',
-                [position.side === 'top' ? 'bottom' : 'top']: position.y,
-                [align === 'end' ? 'right' : 'left']: position.x,
-                transformOrigin: `${position.side} ${align === 'end' ? 'right' : 'left'}`,
-                // Never wider than the window (a phone). Not clipped: side lists (NestedMenu) sit outside it.
-                maxWidth: `calc(100vw - ${EDGE * 2}px)`,
-              }}
-              className={cx('z-50 bg-surface shadow-popover', dense ? 'rounded-[6px] p-1' : 'rounded-[11px] p-[5px]', width)}
-            >
-              <Ctx.Provider value={{ close: () => close(), highlightId: `${id}-hl`, hovered, setHovered, dense }}>{children}</Ctx.Provider>
-            </motion.div>
-          )}
-        </AnimatePresence>,
-        document.body,
-      )}
+      {used &&
+        createPortal(
+          <AnimatePresence>
+            {open && (
+              <motion.div
+                ref={panelRef}
+                id={id}
+                role="menu"
+                onKeyDown={onKeyDown}
+                onMouseLeave={() => setHovered(null)}
+                onClick={(event) => event.stopPropagation()}
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: position.side === 'top' ? 4 : -4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: reduceMotion ? 1 : 0.98, transition: { duration: 0.12 } }}
+                transition={{ duration: 0.18, ease: EASE }}
+                style={{
+                  position: 'fixed',
+                  [position.side === 'top' ? 'bottom' : 'top']: position.y,
+                  [align === 'end' ? 'right' : 'left']: position.x,
+                  transformOrigin: `${position.side} ${align === 'end' ? 'right' : 'left'}`,
+                  // Never wider than the window (a phone). Not clipped: side lists (NestedMenu) sit outside it.
+                  maxWidth: `calc(100vw - ${EDGE * 2}px)`,
+                }}
+                className={cx('z-50 bg-surface shadow-popover', dense ? 'rounded-[6px] p-1' : 'rounded-[11px] p-[5px]', width)}
+              >
+                <Ctx.Provider value={{ close: () => close(), highlightId: `${id}-hl`, hovered, setHovered, dense }}>
+                  {children}
+                </Ctx.Provider>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
+        )}
     </div>
   )
 }
@@ -322,7 +330,9 @@ export function ContextMenu({
       panel.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus()
     }
     const onDown = (event: MouseEvent) => !panelRef.current?.contains(event.target as Node) && onClose()
-    const onScroll = (event: Event) => !panelRef.current?.contains(event.target as Node) && onClose()
+    // Only a scroll of what was clicked moves it away from the menu.
+    const clicked = document.elementsFromPoint(at.x, at.y).find((element) => !panel?.contains(element)) ?? null
+    const onScroll = (event: Event) => (event.target as Node).contains(clicked) && onClose()
     document.addEventListener('mousedown', onDown)
     const offResize = onWidthChange(onClose)
     window.addEventListener('scroll', onScroll, true)

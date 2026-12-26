@@ -86,7 +86,7 @@ app.use(
     ? clerkMiddleware((req) => ({
         clerkClient: clerk,
         // Rejects tokens minted for any other origin (the `azp` claim). Native
-        // apps send no Origin: requireAuth checks their claim instead.
+        // apps are let through here: requireAuth checks their claim instead.
         authorizedParties: clerkPartiesFor(req.headers.origin),
       }))
     : // No Clerk keys: everything past this point needs a session, so say so plainly.

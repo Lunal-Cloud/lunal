@@ -104,7 +104,7 @@ export default function SettingsSidebar({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center pr-2 pl-2 md:mt-2">
+      <div data-titlebar className="flex h-12 shrink-0 items-center pr-2 pl-2 md:mt-2 window-buttons:pl-[calc(var(--window-buttons)+32px)]">
         <Link
           to={backTo}
           onClick={onNavigate}
@@ -117,7 +117,7 @@ export default function SettingsSidebar({
         <h1 className="ml-2.5 text-[15px] font-semibold tracking-[-0.015em]">Settings</h1>
         <span className="flex-1" />
         {onCollapse && (
-          <IconButton label="Hide sidebar" shortcut={sidebarHint} onClick={onCollapse}>
+          <IconButton label="Hide sidebar" shortcut={sidebarHint} onClick={onCollapse} className="md:window-buttons:hidden">
             <IconPanelLeftClose />
           </IconButton>
         )}

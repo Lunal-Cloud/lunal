@@ -24,6 +24,7 @@ For anything bigger than a small fix, please [open an issue](https://github.com/
 | `cli/`    | `lunal-cli` on npm: signs agents in with your own plans.                                       | Node                 |
 | `landing/`| The website, lunal.cloud (Astro).                                                              | Cloudflare           |
 | `mobile/` | The mobile app (Expo, React Native). Start it with `pnpm dev:mobile`.                          | iOS and Android      |
+| `desktop/`| The macOS app: `web/` in Electron. Start it with `pnpm dev:desktop`, beside `pnpm dev`.         | macOS                |
 
 ## Local setup
 
