@@ -49,7 +49,6 @@ The landing page's changelog (`/changelog`) is built from this file: each releas
 
 ## web 0.1.0-beta.33 - 2026-12-24
 
-- Fixed a race condition where pressing Ctrl-C (`SIGINT`) or sending `SIGTERM` during `lunal-cli login` could print `Sign-in didn’t finish (exit null).` and exit with `1` instead of cleaning up and exiting with `130` (`143` for `SIGTERM`).
 - Students have their own page at lunal.cloud/students. Its button takes you through sign-in and on to verifying.
 - The student form sits beside the Self-host plan in Settings → Plan, with a link to it in the sidebar.
 - Santa's gift is now 75% off Furlo.
