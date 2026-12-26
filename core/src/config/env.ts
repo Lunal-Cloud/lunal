@@ -16,6 +16,8 @@ const schema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().positive().default(4000),
     DATABASE_URL: z.string().min(1),
+    /** Maximum connections in the Postgres pool. Defaults to pg's default (10), or 1 for local `prisma dev`. */
+    DATABASE_POOL_MAX: z.coerce.number().int().positive().optional(),
 
     /** Clerk keys. Optional: without both, the server still runs (health) and signed-in routes answer 503. */
     CLERK_SECRET_KEY: z.string().trim().startsWith('sk_').optional(),
@@ -105,8 +107,6 @@ const schema = z
       .string()
       .optional()
       .transform((value) => value === '1' || value === 'true'),
-    /** Safety net on concurrently live sandboxes per user (they run on the user's own account). */
-    MAX_ACTIVE_SANDBOXES_PER_USER: z.coerce.number().int().positive().default(10),
 
     /**
      * GitHub App (Settings → Developer settings → GitHub Apps). All four or
@@ -123,6 +123,11 @@ const schema = z
     R2_ACCESS_KEY_ID: z.string().min(1).optional(),
     R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
     R2_BUCKET: z.string().min(1).optional(),
+    /**
+     * For working on the daemon: a folder of binaries built here (daemon/dist), which sandboxes
+     * then download from this server instead of the published ones.
+     */
+    DAEMON_DIR: z.string().min(1).optional(),
     /** PEM private key. `\\n` escapes are accepted for single-line env files. */
     GITHUB_APP_PRIVATE_KEY: z
       .string()

@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import type { Reveal } from '@/hooks/useEditorTabs'
 import { getActiveEditor, setActiveEditor, setEditorStatus, updateEditorSettings, useEditorSettings } from '@/lib/editorState'
 import { monaco } from '@/lib/monaco'
@@ -64,12 +65,15 @@ export const revealIn = (editor: monaco.editor.IStandaloneCodeEditor, reveal: Re
 /** The shared view settings as Monaco options. */
 export const useViewOptions = () => {
   const settings = useEditorSettings()
-  return {
-    wordWrap: settings.wordWrap ? ('on' as const) : ('off' as const),
-    minimap: { enabled: settings.minimap, renderCharacters: false, maxColumn: 80, showSlider: 'mouseover' as const },
-    stickyScroll: { enabled: settings.stickyScroll },
-    fontSize: settings.fontSize,
-  }
+  return useMemo(
+    () => ({
+      wordWrap: settings.wordWrap ? ('on' as const) : ('off' as const),
+      minimap: { enabled: settings.minimap, renderCharacters: false, maxColumn: 80, showSlider: 'mouseover' as const },
+      stickyScroll: { enabled: settings.stickyScroll },
+      fontSize: settings.fontSize,
+    }),
+    [settings],
+  )
 }
 
 /** An editor no longer showing: the status bar stops describing it. */

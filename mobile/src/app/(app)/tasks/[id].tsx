@@ -4,7 +4,7 @@ import { randomUUID } from 'expo-crypto'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Drawer } from 'expo-router/drawer'
 import * as WebBrowser from 'expo-web-browser'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Keyboard, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import AboveKeyboard from '@/components/AboveKeyboard'
@@ -88,7 +88,7 @@ export default function TaskScreen() {
 const draftKey = (chatId: string) => `lunal.draft.${chatId}`
 const NO_REQUESTS: UserRequest[] = []
 const NO_STEERS: PendingSteer[] = []
-const waitingIn = (live: LiveRun | null) => (live?.run.status === 'running' ? live.run.waiting : null)
+const waitingIn = (live: LiveRun | null) => (!live ? null : live.run.status === 'running' ? live.run.waiting : NO_REQUESTS)
 
 function OpenTask({ task }: { task: Task }) {
   const c = useColors()
@@ -104,9 +104,11 @@ function OpenTask({ task }: { task: Task }) {
   const messages = task.messages.filter((message) => message.chatId === chat?.id)
   const running = chat?.status === 'RUNNING'
   const lastReply = messages.findLast((message) => message.role === 'AGENT')
-  const active = running && lastReply?.status === 'RUNNING' && !lastReply.id.startsWith('pending-')
+  const liveMessageId = running && lastReply?.status === 'RUNNING' && !lastReply.id.startsWith('pending-') ? lastReply.id : undefined
   const waiting =
-    useLivePart(task.id, chat?.id, active, waitingIn) ?? (lastReply?.status === 'RUNNING' ? lastReply.run?.waiting : null) ?? NO_REQUESTS
+    useLivePart(task.id, chat?.id, liveMessageId, waitingIn) ??
+    (lastReply?.status === 'RUNNING' ? lastReply.run?.waiting : null) ??
+    NO_REQUESTS
 
   /** A message is being typed: what the agent asks folds up, to leave room over the keyboard. */
   const [typing, setTyping] = useState(false)
@@ -266,8 +268,13 @@ function OpenTask({ task }: { task: Task }) {
   const update = useUpdateTask(task.id)
   const request = waiting[0]
 
+  const taskContext = useMemo(
+    () => ({ taskId: task.id, root: task.workPath ?? task.sandbox?.workPath }),
+    [task.id, task.workPath, task.sandbox?.workPath],
+  )
+
   return (
-    <TaskContext.Provider value={{ taskId: task.id, root: task.workPath ?? task.sandbox?.workPath }}>
+    <TaskContext.Provider value={taskContext}>
       <Drawer.Screen
         options={{
           header: () => (
@@ -302,7 +309,7 @@ function OpenTask({ task }: { task: Task }) {
               taskId={task.id}
               chatId={chat.id}
               messages={messages}
-              active={active}
+              messageId={liveMessageId}
               steers={steering[chat.id] ?? NO_STEERS}
               emptyAgent={agent.id}
             />

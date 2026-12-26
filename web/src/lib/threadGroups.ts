@@ -18,12 +18,10 @@ export interface ThreadGroup {
 }
 
 /** Threads an open group shows at first, and how many each Show more adds. */
-export const GROUP_FIRST = 3
+export const GROUP_FIRST = 5
 export const GROUP_MORE = 10
 
-const byName = (a: ThreadGroup, b: ThreadGroup) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
-
-/** Every environment by name (so rows keep their place), even with no threads; then the repos. */
+/** The environments with threads, the one used last first; then the repos, the same way. */
 export const groupThreads = (threads: TaskSummary[], environments: Pick<Environment, 'id' | 'name'>[]): ThreadGroup[] => {
   const groups = new Map<string, ThreadGroup>(
     environments.map((e) => [e.id, { key: `environment:${e.id}`, name: e.name, environmentId: e.id, threads: [] }]),
@@ -38,7 +36,9 @@ export const groupThreads = (threads: TaskSummary[], environments: Pick<Environm
     }
     group.threads.push(thread)
   }
-  return [...[...groups.values()].sort(byName), ...[...repos.values()].sort(byName)]
+  // Threads come newest first, so a group's first one says when it was last used.
+  const byLatest = (a: ThreadGroup, b: ThreadGroup) => b.threads[0]!.updatedAt.localeCompare(a.threads[0]!.updatedAt)
+  return [...[...groups.values()].filter((g) => g.threads.length > 0).sort(byLatest), ...[...repos.values()].sort(byLatest)]
 }
 
 /**

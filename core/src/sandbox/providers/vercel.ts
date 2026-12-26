@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 import { gzip } from 'node:zlib'
 import { execFile } from 'node:child_process'
 import { daemonManifest } from '../../services/daemon-binary.js'
-import { DEFAULT_RUNTIME, vercelSource } from './vercel-source.js'
+import { DEFAULT_RUNTIME, VERCEL_REGIONS, vercelRegion, vercelSource } from './vercel-source.js'
 import { env } from '../../config/env.js'
 import { sizeOptions, type Credentials, type MachineSize, type SandboxProvider, type SandboxState } from '../types.js'
 import { statusToKind, truncateOutput, withProviderErrors } from '../util.js'
@@ -96,6 +96,14 @@ export const vercelProvider: SandboxProvider = {
         placeholder: 'prj_…',
         help: 'Sandboxes are billed to this project.',
       },
+      {
+        key: 'region',
+        label: 'Region',
+        secret: false,
+        required: false,
+        options: VERCEL_REGIONS,
+        help: 'The one nearest you keeps the desktop and terminal quick. Vercel’s prices vary a little by region.',
+      },
     ],
     primaryField: 'token',
     templateLabel: 'Runtime or image',
@@ -127,9 +135,18 @@ export const vercelProvider: SandboxProvider = {
     call(async () => {
       const source = vercelSource(input.template, input.snapshot)
       const content = source.runtime === DEFAULT_RUNTIME ? await prepareDaemon() : undefined
+      const { snapshot } = input
+      const snapshotRegions = snapshot
+        ? await Snapshot.get({ ...auth(credentials), snapshotId: snapshot }).then(
+            ({ regions }) => regions,
+            () => undefined,
+          )
+        : undefined
+      const region = vercelRegion(credentials.region, snapshotRegions)
       const sandbox = await Sandbox.create({
         ...auth(credentials),
         ...source,
+        ...(region && { region }),
         ...(input.size && VCPUS[input.size] && { resources: { vcpus: VCPUS[input.size]! } }),
         // Our id makes the name unique within the project and traceable back to us.
         name: `lunal-${input.sandboxId}`,

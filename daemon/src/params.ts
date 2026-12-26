@@ -1,3 +1,4 @@
+import { isDaemonFrameId } from '@lunal/shared'
 import { MethodError } from './rpc.ts'
 import { nativePath } from './windows.ts'
 
@@ -17,6 +18,12 @@ export const string = (params: Record<string, unknown>, key: string, max = 4096)
   const value = params[key]
   if (typeof value !== 'string' || value.length > max) throw invalid(key, `a string of at most ${max} characters`)
   return value
+}
+
+export const frameId = (params: Record<string, unknown>) => {
+  const id = string(params, 'id', 64)
+  if (!isDaemonFrameId(id)) throw invalid('id', 'a non-empty printable ASCII string')
+  return id
 }
 
 export const optionalString = (params: Record<string, unknown>, key: string, max = 4096) =>

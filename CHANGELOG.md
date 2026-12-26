@@ -6,15 +6,41 @@ Each product has its own version and tag: `web-vX.Y.Z` (web app + core) and `cli
 
 The landing page's changelog (`/changelog`) is built from this file: each release is a `## web 0.1.0 - YYYY-MM-DD` (or `cli`) heading, an optional paragraph, then `- ` bullets.
 
+## web 0.1.0-beta.35 - 2026-12-25
+
+- The Desktop view is smoother and uses less data: up to 60 frames a second, sent as video where the sandbox and your browser can.
+- The Desktop view and terminals connect straight to the sandbox on more providers, instead of going through Lunal's server.
+- Windows desktops open in the provider's viewer and move to Lunal's own once it's ready. The page says how it's connected and how the setup is going.
+- Using the Desktop view keeps its sandbox awake, and a big paste no longer disconnects it.
+- Searching old threads for a word in a message is faster on large histories.
+- Filter the sidebar's threads by environment, with a clearer By environment view.
+- Self-hosted Postgres on localhost can use more than one connection. The built-in development database still uses one.
+- Pick the region your Vercel and Modal sandboxes start in.
+- Lunal no longer limits how many sandboxes run at once. Only your provider's limit applies.
+- Cleaning up old snapshots takes fewer requests to R2.
+- Task pages stay quick while an agent types, on web and mobile.
+- Large file transfers no longer drop the sandbox's connection.
+- Previews follow relative redirects to the right page.
+- Replace All keeps a reference to a missing capture group as it was typed.
+- Attachments with an invalid file type are refused instead of failing later.
+- Instabox snapshots are ready to use as soon as they're saved, and Blaxel sandboxes are kept awake more reliably.
+
 ## web 0.1.0-beta.34 - 2026-12-25
 
+- The sidebar can filter threads by environment: pick one or more from the filter button beside Threads. Grouped by environment, it's easier to read, with the environment you used last on top.
+- In a preview, a redirect like `?saved=1` keeps you on the current page instead of sending you back to the site’s root.
+- On sandboxes without curl, a snapshot file that’s too large to transfer now gives a size error instead of dropping the sandbox connection.
+- In Replace All, `$1` and `$2` stay as typed when the regular expression has no capture groups. They used to insert the match position or the whole file.
 - Windows sandboxes on Instabox work: they start, and Claude Code runs in them.
 - The Desktop view shows a Windows or Mac sandbox's own screen, to watch and use. Windows starts with a plain background and no effects, so it lags less.
+- Previews and the Desktop view use less bandwidth between the sandbox and server. A large WebSocket message only closes the affected preview.
 - Lunal is easier to use on a phone: every settings page fits, with shorter text, full-width fields and bigger buttons, and the new task page fills the screen.
 - Settings → Plan is tidier, and the student form is easier to fill in.
+- Long chats on web and mobile redraw less often while an agent types.
 - Signing out, or deleting your account, takes you to the website.
 - Blaxel sandboxes stay awake for as long as they were last asked to.
 - Slack tasks can include permitted thread messages and files you select, with a private review when context is missing.
+- Previews preserve the original size of cached pages and return exactly the bytes requested for part of a page.
 
 ## web 0.1.0-beta.33 - 2026-12-24
 

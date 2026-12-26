@@ -20,7 +20,8 @@ const IDLE_MAX_S = 259_200
 /** Node's fetch gives up on a silent response after 300 s; stay under it. */
 const EXEC_MAX_MS = 290_000
 
-type Instance = { id: string; status: string }
+type PublicPort = { port: number; url: string }
+type Instance = { id: string; status: string; public_ports?: PublicPort[] }
 type ExecReply = { exit_code: number; stdout: string; stderr: string }
 
 const call = <T>(fn: () => Promise<T>) => withProviderErrors(ID, classifyHttp, fn)
@@ -121,6 +122,17 @@ export const agent37Provider: SandboxProvider = {
       await ensureUp(credentials, externalId)
       const result = await runCommand(credentials, externalId, shellScript(input), input.timeoutMs)
       return { exitCode: result.exit_code, stdout: truncateOutput(result.stdout ?? ''), stderr: truncateOutput(result.stderr ?? '') }
+    }),
+
+  getBrowserUrl: (credentials, externalId, port) =>
+    call(async () => {
+      const find = async () => (await getInstance(credentials, externalId)).public_ports?.find((open) => open.port === port)
+      const open =
+        (await find()) ??
+        (await lifecycle(credentials)<PublicPort>('POST', `/instances/${encodeURIComponent(externalId)}/public-ports`, {
+          body: { port, label: 'Lunal' },
+        }))
+      return { url: open.url }
     }),
 
   // Idle means no commands or traffic, so a no-op command keeps it up and wakes it.
