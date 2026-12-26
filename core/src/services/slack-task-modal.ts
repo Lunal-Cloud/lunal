@@ -241,32 +241,37 @@ export const retrySlackContext = async (id: string, version: number, scope: Requ
   const base = (found.request.choices as unknown as SavedMenu).view
   const authorized = await authorizeSlackTaskInput(found.input, found.request.versions as unknown as SlackAuthorizationVersions)
   if (!authorized.allowed) return
+  const update = async (modal: Modal) => {
+    try {
+      await withSlackTaskToken(authorized, (token) =>
+        slackApiRequest('views.update', token, { timeoutMs: 3000, body: { view_id: view.id, hash: view.hash, view: modal } }),
+      )
+      return true
+    } catch (error) {
+      logSlackTaskFailure('context retry modal', id, error)
+      return false
+    }
+  }
   if (previous.retryAt && previous.retryAt > Date.now()) {
     const seconds = Math.max(1, Math.ceil((previous.retryAt - Date.now()) / 1000))
-    await withSlackTaskToken(authorized, (token) =>
-      slackApiRequest('views.update', token, {
-        body: {
-          view_id: view.id,
-          hash: view.hash,
-          view: contextView(base, previous, id, version, `Slack is still limiting history requests. Try again in ${seconds}s.`),
-        },
-      }),
-    )
+    await update(contextView(base, previous, id, version, `Slack is still limiting history requests. Try again in ${seconds}s.`))
     return
   }
   const preview = await collectSlackContext(found.input, authorized)
   const current = await authorizeSlackTaskInput(found.input, authorized.versions)
   if (!current.allowed) return
-  const nextView = contextView(base, preview, id, version + 1)
-  const saved = await prisma.slackTaskRequest.updateMany({
-    where: { id, reviewVersion: version, claimedAt: null, expiresAt: { gt: new Date() } },
-    data: { contextPreview: preview as unknown as Prisma.InputJsonValue, reviewVersion: { increment: 1 } },
+  await prisma.$transaction(async (tx) => {
+    const eligible = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM "SlackTaskRequest"
+      WHERE id = ${id} AND "reviewVersion" = ${version} AND "claimedAt" IS NULL AND "expiresAt" > NOW()
+      FOR UPDATE
+    `
+    if (!eligible.length || !(await update(contextView(base, preview, id, version + 1)))) return
+    await tx.slackTaskRequest.update({
+      where: { id },
+      data: { contextPreview: preview as unknown as Prisma.InputJsonValue, reviewVersion: { increment: 1 } },
+    })
   })
-  if (saved.count) {
-    await withSlackTaskToken(authorized, (token) =>
-      slackApiRequest('views.update', token, { body: { view_id: view.id, hash: view.hash, view: nextView } }),
-    )
-  }
 }
 
 export const findSlackTaskRequest = async (id: string, scope: Scope) => {

@@ -6,17 +6,26 @@ const slackAuthor = z.object({ id: id.optional(), name: z.string().max(200).opti
 
 export const slackMessage = z.object({
   deleted_ts: ts.optional(),
-  user: id.optional(),
+  user: z
+    .union([id, z.literal('')])
+    .nullish()
+    .transform((value) => value || undefined),
   username: z.string().max(200).optional(),
-  bot_profile: z.object({ name: z.string().max(200).optional() }).optional(),
+  bot_profile: z.object({ name: z.string().max(200).optional() }).nullish(),
   ts,
   thread_ts: ts.optional(),
   text: z.string().max(40_000).default(''),
   bot_id: z.string().optional(),
   subtype: z.string().optional(),
   files: z.array(z.unknown()).max(50).optional(),
-  blocks: z.array(z.unknown()).max(100).optional(),
-  attachments: z.array(z.unknown()).max(50).optional(),
+  blocks: z
+    .array(z.unknown())
+    .nullish()
+    .transform((value) => value?.slice(0, 100)),
+  attachments: z
+    .array(z.unknown())
+    .nullish()
+    .transform((value) => value?.slice(0, 50)),
 })
 
 export const redactSlackPrivateValues = (text: string) =>
