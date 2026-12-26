@@ -1,3 +1,5 @@
+import type { SlackMessageContext } from '@lunal/shared'
+import { promptWithSlackContext } from '../lib/slack-context-prompt.js'
 import {
   emptyRun,
   finalReply,
@@ -352,7 +354,7 @@ export const chatHistory = async (chatId: string, leaveOut: string[]) => {
     where: { chatId, id: { notIn: leaveOut }, content: { not: '' } },
     orderBy: { createdAt: 'desc' },
     take: HISTORY_MESSAGES,
-    select: { role: true, content: true, run: true },
+    select: { role: true, content: true, run: true, slackContext: true },
   })
   let text = ''
   for (const message of messages) {
@@ -360,10 +362,11 @@ export const chatHistory = async (chatId: string, leaveOut: string[]) => {
     const steers =
       message.role === 'AGENT'
         ? ((message.run as RunState | null)?.steps ?? []).flatMap((step) =>
-            step.kind === 'steer' && step.text.trim() ? [`User: ${step.text.trim()}\n\n`] : [],
+            step.kind === 'steer' && step.text.trim() ? [`User: ${promptWithSlackContext(step.text.trim(), step.slackContext)}\n\n`] : [],
           )
         : []
-    const lines = `${steers.join('')}${message.role === 'USER' ? 'User' : 'Assistant'}: ${message.content.trim()}\n\n`
+    const content = promptWithSlackContext(message.content.trim(), message.slackContext as unknown as SlackMessageContext | null)
+    const lines = `${steers.join('')}${message.role === 'USER' ? 'User' : 'Assistant'}: ${content}\n\n`
     if (text.length + lines.length > HISTORY_CHARS) break
     text = lines + text
   }
@@ -737,9 +740,9 @@ export const resumeAgentRun = async (input: {
 }
 
 /** Stops the chat's run. False when there's none. */
-export const stopAgentRun = async (chatId: string) => {
+export const stopAgentRun = async (chatId: string, expectedMessageId?: string) => {
   const run = liveRunForChat(chatId)
-  if (!run) return false
+  if (!run || (expectedMessageId && run.messageId !== expectedMessageId)) return false
   notifyDaemon(run.sandboxId, 'agent.input', { chatId, input: { type: 'stop', runId: run.runId } })
   // Ended here at once, not when the agent gets round to it: what it sends while it winds down is dropped.
   await apply(run, { type: 'run.end', runId: run.runId, at: Date.now(), result: 'stopped' })

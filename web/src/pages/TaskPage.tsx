@@ -31,6 +31,7 @@ import { Loading } from '@/components/ui/Spinner'
 import AgentSteps from '@/components/tasks/AgentSteps'
 import AccessChip from '@/components/tasks/AccessChip'
 import RequestCard from '@/components/tasks/run/RequestCard'
+import SlackQuotes from '@/components/tasks/SlackQuotes'
 import { preloadFileIcons } from '@/lib/fileIcons'
 import UsageButton from '@/components/agents/UsageButton'
 import Skeleton from '@/components/ui/Skeleton'
@@ -623,6 +624,16 @@ function TaskView({ task, saved }: { task: Task; saved: TaskLayout | null }) {
               onCloseBrowser={closeBrowserTab}
               onNewBrowser={newBrowserTab}
             />
+            {task.slackOrigin && (
+              <a
+                className="self-start px-3 pb-1 text-xs text-fg-muted hover:text-foreground hover:underline"
+                href={task.slackOrigin.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {task.slackOrigin.connected ? 'Open in Slack' : 'Open Slack origin (disconnected)'}
+              </a>
+            )}
             <div className="flex min-h-0 flex-1">
               {editorOpened && (
                 <div data-shortcut-area="editor" className={`min-h-0 min-w-0 flex-1 ${view === 'editor' ? '' : 'hidden'}`}>
@@ -1184,6 +1195,7 @@ const UserMessage = memo(function UserMessage({ taskId, message }: { taskId: str
             {open ? 'Show less' : 'Show more'}
           </button>
         )}
+        {message.slackContext && <SlackQuotes context={message.slackContext} />}
         {/* On hover (always, on touch): when it was sent, and copy it. */}
         <div className="flex h-[30px] items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 touch:opacity-100">
           <time
