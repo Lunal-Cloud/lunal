@@ -135,6 +135,9 @@ export const authorizeSlackAction = async (input: AuthorizeSlackActionInput): Pr
     if (!capabilities.dms) {
       return deny('missing_scope', 'This workspace installation is missing required DM scopes.')
     }
+    if (input.requireContext && !installation.threadContextEnabled) {
+      return deny('dm_disabled', 'Thread context import is disabled for direct messages.')
+    }
     if (input.requireFileImport) {
       if (!installation.fileImportEnabled) {
         return deny('dm_disabled', 'File import is disabled in this workspace policy.')

@@ -42,6 +42,7 @@ Partial credentials fail startup validation. When `SLACK_ENABLED=false` (or cred
 - `channels:history` — read public channel thread history as task context
 - `groups:history` — read private channel thread history as task context
 - `files:read` — download explicitly selected Slack files as task attachments
+- `users:read` — show Slack names in imported quotes. Without it, quotes use distinct member labels.
 
 Slack reauthorization adds permissions to an existing token. To remove a granted scope, revoke the token by disconnecting or uninstalling the app, then reconnect and request only the scopes you need. If Slack does not confirm revocation, uninstall the app in Slack before reconnecting. You can disable context or file import in Lunal policy immediately. Lunal blocks any optional action whose scope is missing after reconnect and warns if the corresponding workspace policy is still enabled.
 
@@ -67,15 +68,31 @@ Future Slack task triggers, queues, and outbound delivery workers should reuse `
 
 ## 6. Start and route tasks from Slack
 
-Update the Slack app manifest to register **Ask Lunal** and its Interactivity Request URL. Keep the Events Request URL and the `app_mention` and `message.im` subscriptions enabled. The manifest enables the App Home Messages tab and allows users to send DMs from it. This change uses the existing bot scopes.
+Update the Slack app manifest to register **Ask Lunal** and its Interactivity Request URL. Keep the Events Request URL and the `app_mention` and `message.im` subscriptions enabled. The manifest enables the App Home Messages tab and allows users to send DMs from it. Task starts use the required bot scopes. See the optional scopes below for context import.
 
 - Invite Lunal to an internal channel and enable it in Lunal's Slack settings. Each requester links their identity with `/lunal link`, connects an agent and sandbox provider, and grants GitHub access to their environment's repositories.
 - Mention `@Lunal`, choose **Ask Lunal** from a message menu, or DM the bot if workspace policy permits it. The owner can follow up in the linked thread. For an explicit environment override in a mention or DM, put `env="My Environment"` before the prompt.
 - Lunal resolves an explicit environment first, then the channel mapping, then the requester's personal default. It skips saved defaults the requester cannot use and asks when routing is still ambiguous or an explicit override is unavailable. A channel default gives nobody access to another user's environment or agent credential.
-- A shortcut includes the selected message as quoted context. Attachments and broader thread history arrive in #62. The initial Slack reply links to the Lunal task. Run controls and subsequent delivery features are covered by #63–#66.
+- The first Slack reply links to the Lunal task. Run controls and subsequent delivery features are covered by #63–#66.
 
 `SlackTaskRequest` accepts submissions for 15 minutes and stores the initiating input and opaque menu mapping. An atomic claim protects processing, and the request ID identifies the reserved task before provisioning. Expired receipts and their input are removed on subsequent traffic for the same installation after a 24-hour deduplication window. `SlackTaskBinding` maps the installation, channel and root timestamp to the task, chat and owner. A task and its binding commit together before sandbox setup. Inbound follow-ups require that same owner and current workspace policy. Replay protection covers duplicate interactions and parallel starts. Durable recovery and outbound retries are tracked in #66.
 
 ### Smoke test
 
 Install the development app in a test workspace. Invite it to a private test channel, enable DMs if desired, and link two Lunal users who have separate environments and credentials. Start one task through each entry point. Verify the selected repository and agent in Lunal, that the reply lands under the original thread, and that a second user cannot steer the owner's task. Try an unavailable channel default with a personal default set and verify it falls back to the personal default; clear the personal default too and verify the picker appears before provisioning. Repeat with GitHub disconnected and verify no sandbox starts.
+
+
+## 7. Import conversation context and files
+
+- Enable thread context in Lunal's Slack settings. Public channels require `channels:history`, private channels require `groups:history`, and bot DMs use the existing `im:history` scope. Add optional scopes to the Slack app manifest and reinstall or reconnect the app to grant them. The bot must be invited to the channel.
+- Enable file import with `files:read`. A requester can select up to 10 Slack-hosted files, up to 5 MB each and 10 MB total. The picker only offers files attached to the initiating or selected message and messages in the fetched thread window. File selection starts empty.
+- Lunal requests up to 15 thread replies, retains the parent if returned, and can look up a selected reply outside that page. It prioritizes the root, the selected message, and up to 10 of the newest replies in that page, with a 12,000-character text limit. If Slack returns another page, the review explains that some replies were left out. This keeps the flow within the limits of Slack installations with lower API quotas.
+- **Ask Lunal** shows context in the modal. A mention or a DM opens a private review when context is missing or files can be selected. If a download fails, only the requester can retry or confirm the available subset. Thread and file imports apply when starting a task. Attach files to follow-ups from the Lunal task.
+- Copied content is quoted in the authenticated Lunal transcript with timestamps and a Slack thread link. It follows the task's retention and deletion rules. Pending previews expire with their request after 15 minutes. On subsequent Slack traffic for the same installation, expired previews are cleared while their deduplication receipts can remain for 24 hours.
+
+### Context and file smoke test
+
+1. In an invited public channel, private channel, and bot DM, start from a thread that has a root, at least two replies, and two harmless files. Choose one file in **Ask Lunal** and verify the task contains only that file and same-thread quotes. Open the transcript's source link.
+2. Repeat with thread context disabled, and with a missing history scope. Check the private omission notice and confirm the task starts only after continuing. Repeat with a deleted message or a file larger than 5 MB.
+3. With an omission review open, change the applicable policy or unlink the requester. Verify the pending action cannot create a task. Test another user clicking a continuation action and a repeated click by the original requester.
+4. Delete the task and verify its attachments and quoted context are removed from Lunal.

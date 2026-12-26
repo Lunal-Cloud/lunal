@@ -2,7 +2,7 @@ import type { SlackAuthorizationVersions } from '@lunal/shared'
 import { listAgents } from '../agents/registry.js'
 import type { SlackTaskInput } from '../lib/slack-task-input.js'
 import { prisma } from '../lib/prisma.js'
-import { slackConversationsInfo, SlackError } from '../lib/slack-client.js'
+import { slackConversationsInfo, SlackError, type SlackChannelInfo } from '../lib/slack-client.js'
 import { decryptSlackBotCredential } from '../lib/slack.js'
 import { authorizeSlackAction } from './slack-auth-service.js'
 import { markSlackInstallationReconnectRequired } from './slack-revocation-service.js'
@@ -120,9 +120,10 @@ export const authorizeSlackTaskInput = async (
     message: 'Lunal can start tasks only in invited, active channels in this workspace.',
   }
   const sharedChannelDenial = { allowed: false as const, message: 'Lunal can start tasks only in internal channels in this workspace.' }
+  let channel: SlackChannelInfo | undefined
   if (!input.isDm || input.source === 'shortcut') {
     try {
-      const channel = await withSlackTaskToken(connection, (token) => slackConversationsInfo(token, input.channelId))
+      channel = await withSlackTaskToken(connection, (token) => slackConversationsInfo(token, input.channelId))
       if (input.isDm) {
         if (channel.id !== input.channelId || !channel.isIm || channel.dmUserId !== input.userId) return dmDenial
       } else if (channel.id !== input.channelId || !channel.isMember || channel.isArchived) {
@@ -145,7 +146,7 @@ export const authorizeSlackTaskInput = async (
     }
   }
 
-  return { ...decision, ...connection }
+  return { ...decision, ...connection, channel }
 }
 
 type SavedAgentDefaults = {

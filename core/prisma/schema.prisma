@@ -340,30 +340,32 @@ model TaskChat {
 }
 
 model TaskMessage {
-  id          String           @id @default(cuid())
-  taskId      String
-  task        Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  chatId      String
-  chat        TaskChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
-  role        MessageRole
-  status      MessageStatus    @default(DONE)
+  id           String           @id @default(cuid())
+  taskId       String
+  task         Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  chatId       String
+  chat         TaskChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  role         MessageRole
+  status       MessageStatus    @default(DONE)
   /// Prompt, or the agent's final message.
-  content     String           @default("")
+  content      String           @default("")
+  /// Slack quotes and source identifiers, kept apart from the requester’s prompt.
+  slackContext Json?
   /// What the run is doing right now (starting sandbox, cloning, ...). RUNNING only.
-  phase       String?
+  phase        String?
   /// The CLI's raw event stream, truncated. Agent messages only.
-  output      String?
+  output       String?
   /// What the agent did (text, tool calls), from before runs had the agent stream. Agent messages only.
-  steps       Json?
+  steps        Json?
   /// The agent's run (a RunState from @lunal/shared): its steps, requests and
   /// usage, saved a few times a second while RUNNING. Agent messages only.
-  run         Json?
-  error       String?
-  durationMs  Int?
+  run          Json?
+  error        String?
+  durationMs   Int?
   /// Files sent with a prompt (pictures, documents): a USER message's, or on an
   /// AGENT message, those sent to steer its run (named by its steer steps).
-  attachments TaskAttachment[]
-  createdAt   DateTime         @default(now())
+  attachments  TaskAttachment[]
+  createdAt    DateTime         @default(now())
 
   @@index([taskId, createdAt])
   @@index([chatId, createdAt])
@@ -765,6 +767,9 @@ model SlackTaskRequest {
   input          Json
   versions       Json?
   choices        Json?
+  reviewVersion  Int               @default(0)
+  contextPreview Json?
+  fileReview     Json?
   expiresAt      DateTime
   claimedAt      DateTime?
 

@@ -1,10 +1,19 @@
 import type { SlackAuthorizationVersions } from '@lunal/shared'
+import { Prisma } from '../generated/prisma/client.js'
 import { env } from '../config/env.js'
 import { HttpError, conflict } from '../lib/http-error.js'
 import { prisma } from '../lib/prisma.js'
 import { logSlackTaskFailure } from '../lib/slack-task-log.js'
 import { slackApiRequest } from '../lib/slack-client.js'
-import { normalizeSlackShortcut, parseSlackTaskInteraction, slackEventPrompt, type SlackTaskInput } from '../lib/slack-task-input.js'
+import {
+  normalizeSlackShortcut,
+  parseSlackReviewReference,
+  parseSlackTaskInteraction,
+  redactSlackPrivateValues,
+  slackEventPrompt,
+  slackReviewReference,
+  type SlackTaskInput,
+} from '../lib/slack-task-input.js'
 import { hashSlackChallengeToken } from '../lib/slack.js'
 import { getRepoAccess } from './github-service.js'
 import {
@@ -13,6 +22,7 @@ import {
   findSlackTaskRequest,
   openSlackTaskModal,
   resolveSlackMenuSelection,
+  retrySlackContext,
   type MenuChoices,
 } from './slack-task-modal.js'
 import {
@@ -26,29 +36,40 @@ import {
 } from './slack-task-routing.js'
 import { createTask, sendMessage } from './task-service.js'
 
+import { collectSlackContext, selectedSlackContext, slackThreadPermalink, type SlackContextPreview } from './slack-task-context.js'
+import { importSlackFiles } from './slack-task-files.js'
+
+type ReviewAction = 'lunal_retry_files' | 'lunal_continue_with_files'
+type ReviewButton = { action_id: 'lunal_choose_route' | ReviewAction; value: string; label: string }
+type FileReview = {
+  prompt: string
+  selection: SlackTaskSelection
+  requestedIds: string[]
+  availableIds: string[]
+  retryAt: number
+}
+
 type Interaction = NonNullable<ReturnType<typeof parseSlackTaskInteraction>>
 type Request = NonNullable<Awaited<ReturnType<typeof createSlackTaskRequest>>>
 
-const privateSlackReply = async (connection: SlackTaskConnection, input: SlackTaskInput, text: string, buttonId?: string) => {
+const privateSlackReply = async (connection: SlackTaskConnection, input: SlackTaskInput, text: string, buttons?: ReviewButton[]) => {
   const message = {
     channel: input.channelId,
     // Slack only shows ephemeral replies in a thread that already exists.
     ...((input.isDm || input.sourceTs !== input.rootTs) && { thread_ts: input.rootTs }),
     text,
     mrkdwn: false,
-    ...(buttonId && {
+    ...(buttons?.length && {
       blocks: [
         { type: 'section', text: { type: 'plain_text', text } },
         {
           type: 'actions',
-          elements: [
-            {
-              type: 'button',
-              action_id: 'lunal_choose_route',
-              value: buttonId,
-              text: { type: 'plain_text', text: 'Choose environment and agent' },
-            },
-          ],
+          elements: buttons.map(({ action_id, value, label }) => ({
+            type: 'button',
+            action_id,
+            value,
+            text: { type: 'plain_text', text: label },
+          })),
         },
       ],
     }),
@@ -67,8 +88,7 @@ const privateSlackReply = async (connection: SlackTaskConnection, input: SlackTa
 
 const ackTask = (connection: SlackTaskConnection, input: SlackTaskInput, taskId: string) => {
   const url = new URL(`/tasks/${taskId}`, env.WEB_ORIGINS[0]).href
-  const attachmentNote = input.hasAttachments ? ' Attachments were not included yet.' : ''
-  const title = `Lunal task started.${attachmentNote}`
+  const title = 'Lunal task started.'
   return withSlackTaskToken(connection, (token) =>
     slackApiRequest('chat.postMessage', token, {
       body: {
@@ -92,13 +112,10 @@ const ackTask = (connection: SlackTaskConnection, input: SlackTaskInput, taskId:
 const claim = async (request: Request) =>
   (
     await prisma.slackTaskRequest.updateMany({
-      where: { id: request.id, claimedAt: null, expiresAt: { gt: new Date() } },
-      data: { claimedAt: new Date() },
+      where: { id: request.id, reviewVersion: request.reviewVersion, claimedAt: null, expiresAt: { gt: new Date() } },
+      data: { claimedAt: new Date(), input: {}, choices: Prisma.DbNull, contextPreview: Prisma.DbNull, fileReview: Prisma.DbNull },
     })
   ).count === 1
-
-const taskPrompt = (input: SlackTaskInput, prompt: string) =>
-  input.source === 'shortcut' && input.text ? `${prompt}\n\nSelected Slack message (quoted context):\n${input.text}` : prompt
 
 const runSlackRequest = async (
   input: SlackTaskInput,
@@ -106,17 +123,19 @@ const runSlackRequest = async (
   prompt: string,
   selected?: SlackTaskSelection,
   followUpOnly = false,
+  fileIds: string[] = [],
+  retryingFiles = false,
 ) => {
   const connection = await slackTaskInstallation(input)
   if (!connection) return
-  const reply = async (text: string, buttonId?: string) => {
+  const reply = async (text: string, buttons?: ReviewButton[]) => {
     const current = await slackTaskInstallation(input)
     if (current?.installation.version === connection.installation.version) {
-      await privateSlackReply(current, input, text, buttonId)
+      await privateSlackReply(current, input, text, buttons)
     }
   }
-  const replySafe = (stage: string, text: string, buttonId?: string) =>
-    reply(text, buttonId).catch((replyError: unknown) => logSlackTaskFailure(stage, request.id, replyError))
+  const replySafe = (stage: string, text: string, buttons?: ReviewButton[]) =>
+    reply(text, buttons).catch((replyError: unknown) => logSlackTaskFailure(stage, request.id, replyError))
   try {
     const authorization = await authorizeSlackTaskInput(
       input,
@@ -139,7 +158,7 @@ const runSlackRequest = async (
       return current
     }
     if (!prompt.trim()) {
-      await replySafe('empty prompt feedback', 'Include a written prompt for the task. Slack attachments are not imported yet.')
+      await replySafe('empty prompt feedback', 'Include a written prompt before starting a task with Slack files.')
       return
     }
 
@@ -148,7 +167,7 @@ const runSlackRequest = async (
         await replySafe('ownership feedback', 'This thread belongs to another Lunal task owner. Start your task in a new thread.')
         return
       }
-      if (selected && !followUpOnly) {
+      if ((selected || request.contextPreview) && !followUpOnly) {
         await replySafe(
           'stale form feedback',
           'This thread became linked while the form was open. Reopen Ask Lunal or follow up with a mention.',
@@ -165,14 +184,16 @@ const runSlackRequest = async (
         return
       }
       if (await claim(request)) {
+        const slackContext = selectedSlackContext(input)
         await sendMessage(lunalUserId, binding.taskId, {
           chatId: chat.id,
-          prompt: taskPrompt(input, prompt),
+          prompt,
+          ...(slackContext && { slackContext }),
           access: 'confirm',
           steerId: request.id,
         })
         const notice = input.hasAttachments
-          ? 'Follow-up sent to your Lunal task. Attachments were not included yet.'
+          ? 'Follow-up sent to your Lunal task. Add follow-up files directly in Lunal.'
           : 'Follow-up sent to your Lunal task.'
         await replySafe('follow-up acknowledgement', notice)
       }
@@ -194,23 +215,100 @@ const runSlackRequest = async (
     if (route.kind !== 'ready') {
       if (route.kind === 'choose' && !request.choices) {
         const saved = await prisma.slackTaskRequest.updateMany({
-          where: { id: request.id, claimedAt: null },
+          where: { id: request.id, reviewVersion: request.reviewVersion, claimedAt: null, expiresAt: { gt: new Date() } },
           data: { input: { ...input, text: prompt }, versions: { ...versions } },
         })
-        if (saved.count) await replySafe('route picker feedback', route.message, request.id)
+        if (saved.count) {
+          await replySafe('route picker feedback', route.message, [
+            { action_id: 'lunal_choose_route', value: request.id, label: 'Choose environment and agent' },
+          ])
+        }
       } else {
         await replySafe('route feedback', route.message)
       }
       return
     }
 
+    const preview = (request.contextPreview as unknown as SlackContextPreview | null) ?? (await collectSlackContext(input, authorization))
+    if (!request.choices && (preview.omissions.length || preview.files.length)) {
+      const saved = await prisma.slackTaskRequest.updateMany({
+        where: { id: request.id, reviewVersion: request.reviewVersion, claimedAt: null, expiresAt: { gt: new Date() } },
+        data: {
+          input: { ...input, ...(input.source !== 'shortcut' && { text: prompt }) },
+          versions: { ...versions },
+          contextPreview: {
+            ...preview,
+            routeHint: {
+              environmentId: route.environmentId,
+              agentCredentialId: route.agentCredentialId,
+              model: route.model,
+              effort: route.effort,
+            },
+          } as unknown as Prisma.InputJsonValue,
+          reviewVersion: { increment: 1 },
+        },
+      })
+      if (saved.count) {
+        await replySafe('context review', ['Review the Slack context before starting.', ...preview.omissions].join('\n'), [
+          { action_id: 'lunal_choose_route', value: request.id, label: 'Review Slack context' },
+        ])
+      }
+      return
+    }
+
+    const chosenFiles = preview.files.filter((file) => fileIds.includes(file.id))
+    if (chosenFiles.length !== fileIds.length) {
+      await replySafe('invalid files', 'The file selection changed. Reopen Ask Lunal and select your files again.')
+      return
+    }
+    const imported = await importSlackFiles(input, authorization, chosenFiles)
+    if (chosenFiles.length) await checkCurrent()
+    if (imported.omissions.length || retryingFiles) {
+      const previous = request.fileReview as unknown as FileReview | null
+      const fileReview: FileReview = {
+        prompt,
+        selection: route,
+        requestedIds: previous?.requestedIds ?? fileIds,
+        availableIds: imported.included.map(({ id }) => id),
+        retryAt: imported.retryAt,
+      }
+      const saved = await prisma.slackTaskRequest.updateMany({
+        where: { id: request.id, reviewVersion: request.reviewVersion, claimedAt: null, expiresAt: { gt: new Date() } },
+        data: { fileReview, reviewVersion: { increment: 1 } },
+      })
+      if (saved.count) {
+        const reference = slackReviewReference(request.id, request.reviewVersion + 1)
+        const buttons: ReviewButton[] = [
+          { action_id: 'lunal_continue_with_files', value: reference, label: 'Continue with available context' },
+        ]
+        if (fileReview.availableIds.length < fileReview.requestedIds.length) {
+          buttons.push({ action_id: 'lunal_retry_files', value: reference, label: 'Retry selected files' })
+        }
+        const available = imported.included.map(({ name }) => name.slice(0, 75)).join(', ')
+        await replySafe(
+          'file review',
+          [available ? `Files ready to copy: ${available}` : 'No selected files are available to copy.', ...imported.omissions]
+            .join('\n')
+            .slice(0, 2900),
+          buttons,
+        )
+      }
+      return
+    }
+
     if (!(await claim(request))) return
     const taskId = `c${request.id.replaceAll('-', '').slice(0, 24)}`
+    const slackContext =
+      preview.context.messages.length || imported.attachments.length
+        ? { ...preview.context, ...(await slackThreadPermalink(input, authorization)) }
+        : undefined
     await createTask(
       lunalUserId,
       {
         id: taskId,
-        prompt: taskPrompt(input, prompt),
+        prompt: redactSlackPrivateValues(prompt),
+        slackContext,
+        attachments: imported.attachments,
         environmentId: route.environmentId,
         agentCredentialId: route.agentCredentialId,
         model: route.model,
@@ -269,16 +367,24 @@ export const dispatchSlackTaskEvent = async (input: SlackTaskInput) => {
 }
 
 const readSubmission = async (interaction: Extract<Interaction, { type: 'view_submission' }>) => {
-  const found = await findSlackTaskRequest(interaction.view.private_metadata, {
+  const reference = parseSlackReviewReference(interaction.view.private_metadata)
+  const found = await findSlackTaskRequest(reference.id, {
     teamId: interaction.team.id,
     userId: interaction.user.id,
     appId: interaction.api_app_id,
   })
-  if (!found || !found.request.versions || !found.request.choices) {
+  if (
+    !found ||
+    (found.request.reviewVersion ?? 0) !== reference.version ||
+    !found.request.versions ||
+    !found.request.choices ||
+    found.request.fileReview
+  ) {
     return { error: 'This request expired or was already submitted. Start again in Slack.' } as const
   }
   const fields = interaction.view.state.values
-  const prompt = fields.prompt?.value?.value?.trim()
+  const rawPrompt = fields.prompt?.value?.value?.trim()
+  const prompt = rawPrompt && redactSlackPrivateValues(rawPrompt)
   const choices = found.request.choices as unknown as MenuChoices
   const selection = resolveSlackMenuSelection(
     choices,
@@ -288,7 +394,12 @@ const readSubmission = async (interaction: Extract<Interaction, { type: 'view_su
   if (!prompt || prompt.length > 3000 || (!selection && !choices.followUp)) {
     return { error: 'Enter a prompt and select the required task settings.' } as const
   }
-  return { found, prompt, selection, followUp: choices.followUp }
+  const fileIds = fields.files?.value?.selected_options?.map(({ value }) => value) ?? []
+  const preview = found.request.contextPreview as unknown as SlackContextPreview | null
+  if (new Set(fileIds).size !== fileIds.length || fileIds.some((id) => !preview?.files.some((file) => file.id === id))) {
+    return { error: 'One or more selected files are no longer available. Reopen Ask Lunal.' } as const
+  }
+  return { found, prompt, selection, followUp: choices.followUp, fileIds }
 }
 
 export const slackTaskSubmissionError = async (interaction: Extract<Interaction, { type: 'view_submission' }>) =>
@@ -312,6 +423,29 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
     return
   }
   if (interaction.type === 'block_actions') {
+    const action = interaction.actions[0]
+    if (action.action_id !== 'lunal_choose_route') {
+      const { id, version } = parseSlackReviewReference(action.value)
+      if (action.action_id === 'lunal_retry_context') {
+        if (interaction.view) await retrySlackContext(id, version, scope, interaction.view)
+        return
+      }
+      const found = await findSlackTaskRequest(id, scope)
+      const review = found?.request.fileReview as unknown as FileReview | null
+      if (!found || found.request.reviewVersion !== version || !review) return
+      const retry = action.action_id === 'lunal_retry_files'
+      const fileIds = retry ? review.requestedIds : review.availableIds
+      if (fileIds.length && review.retryAt > Date.now()) {
+        const current = await authorizeSlackTaskInput(found.input, found.request.versions as unknown as SlackAuthorizationVersions)
+        if (current.allowed) {
+          const seconds = Math.max(1, Math.ceil((review.retryAt - Date.now()) / 1000))
+          await privateSlackReply(current, found.input, `Slack is still limiting file downloads. Try again in ${seconds}s.`)
+        }
+        return
+      }
+      await runSlackRequest(found.input, found.request, review.prompt, review.selection, false, fileIds, retry)
+      return
+    }
     await openSlackTaskModal(interaction.trigger_id, scope, async () => {
       const found = await findSlackTaskRequest(interaction.actions[0].value, scope)
       return (
@@ -327,7 +461,7 @@ export const dispatchSlackTaskInteraction = async (interaction: Interaction) => 
 
   const submission = await readSubmission(interaction)
   if (submission.found) {
-    const { found, prompt, selection, followUp } = submission
-    await runSlackRequest(found.input, found.request, prompt, selection ?? undefined, followUp)
+    const { found, prompt, selection, followUp, fileIds } = submission
+    await runSlackRequest(found.input, found.request, prompt, selection ?? undefined, followUp, fileIds)
   }
 }

@@ -137,3 +137,12 @@ export interface SlackChannelRuleView {
   defaultEffort: string | null
   policyVersion: number
 }
+
+/** Slack quotes saved alongside a task's initiating prompt. */
+export interface SlackMessageContext {
+  channelId: string
+  threadTs: string
+  threadUrl?: string
+  conversationUrl?: string
+  messages: Array<{ ts: string; text: string; speaker?: string }>
+}

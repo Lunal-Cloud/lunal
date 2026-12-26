@@ -31,6 +31,7 @@ import { Loading } from '@/components/ui/Spinner'
 import AgentSteps from '@/components/tasks/AgentSteps'
 import AccessChip from '@/components/tasks/AccessChip'
 import RequestCard from '@/components/tasks/run/RequestCard'
+import SlackQuotes from '@/components/tasks/SlackQuotes'
 import { preloadFileIcons } from '@/lib/fileIcons'
 import UsageButton from '@/components/agents/UsageButton'
 import Skeleton from '@/components/ui/Skeleton'
@@ -1184,6 +1185,7 @@ const UserMessage = memo(function UserMessage({ taskId, message }: { taskId: str
             {open ? 'Show less' : 'Show more'}
           </button>
         )}
+        {message.slackContext && <SlackQuotes context={message.slackContext} />}
         {/* On hover (always, on touch): when it was sent, and copy it. */}
         <div className="flex h-[30px] items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 touch:opacity-100">
           <time

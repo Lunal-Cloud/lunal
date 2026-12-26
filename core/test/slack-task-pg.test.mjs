@@ -119,6 +119,11 @@ try {
   const owner = await makeUser(person)
   const neighbor = await makeUser(otherPerson)
   let channelError
+  let historyResponse
+  let rateLimitHistory = false
+  const downloadableFile = 'FVALID62'
+  const oversizedFile = 'FLARGE62'
+  const ignoredFile = 'FIGNORED62'
 
   globalThis.fetch = async (url, options) => {
     const endpoint = new URL(String(url))
@@ -128,13 +133,53 @@ try {
       assert.equal(endpoint.pathname, '/repos/example/test')
       return Response.json({ owner: { login: 'example' }, name: 'test', full_name: 'example/test', default_branch: 'main' })
     }
+    if (endpoint.hostname === 'files.slack.com') {
+      assert.equal(options.headers.Authorization, 'Bearer fixture-token')
+      assert.equal(options.redirect, 'error')
+      assert.match(endpoint.pathname, new RegExp(downloadableFile))
+      calls.push({ name: 'file-download', body: {} })
+      return new Response('proof')
+    }
     assert.equal(endpoint.hostname, 'slack.com', 'test must never reach a sandbox provider')
     const name = endpoint.pathname.split('/').at(-1)
     const body = options?.body ? JSON.parse(options.body) : {}
     calls.push({ name, body })
     if (name === 'conversations.info') {
       if (channelError) return Response.json({ ok: false, error: channelError })
-      return Response.json({ ok: true, channel: { id: endpoint.searchParams.get('channel'), is_member: true } })
+      return Response.json({
+        ok: true,
+        channel: { id: endpoint.searchParams.get('channel'), is_member: true, is_channel: true, is_private: false },
+      })
+    }
+    if (name === 'conversations.replies') {
+      assert.equal(endpoint.searchParams.get('channel'), channelId)
+      assert.equal(endpoint.searchParams.get('limit'), '15')
+      if (rateLimitHistory) return Response.json({ ok: false, error: 'ratelimited' }, { status: 429, headers: { 'Retry-After': '1' } })
+      return Response.json({ ok: true, ...historyResponse })
+    }
+    if (name === 'files.info') {
+      const id = endpoint.searchParams.get('file')
+      assert.ok(id === downloadableFile || id === oversizedFile, 'Only selected, in-thread files can be fetched')
+      return Response.json({
+        ok: true,
+        file: {
+          id,
+          name: id === downloadableFile ? 'proof.txt' : 'large.txt',
+          size: id === downloadableFile ? 5 : 6 * 1024 * 1024,
+          mimetype: 'text/plain',
+          mode: 'hosted',
+          channels: [channelId],
+          url_private_download: `https://files.slack.com/files-pri/${id}/download/file.txt`,
+        },
+      })
+    }
+    if (name === 'chat.getPermalink') {
+      const ts = endpoint.searchParams.get('message_ts')
+      return Response.json({
+        ok: true,
+        channel: channelId,
+        permalink: `https://fixture.slack.com/archives/${channelId}/p${ts.replace('.', '')}`,
+      })
     }
     if (name === 'views.open') return Response.json({ ok: true, view: { id: `V${calls.length}` } })
     return Response.json({ ok: true })
@@ -213,9 +258,11 @@ try {
     }),
     200,
   )
-  await until(() => calls.find(({ name, body }) => name === 'views.update' && body.view.private_metadata === pendingId))
+  const pickerView = (
+    await until(() => calls.find(({ name, body }) => name === 'views.update' && body.view.private_metadata?.startsWith(pendingId)))
+  ).body.view
   await prisma.slackInstallation.update({ where: { id: installationId }, data: { policyVersion: { increment: 1 } } })
-  assert.equal(await post('interactions', { ...submit, view: { ...submit.view, private_metadata: pendingId } }), 200)
+  assert.equal(await post('interactions', { ...submit, view: { ...submit.view, private_metadata: pickerView.private_metadata } }), 200)
   await until(() => findReply('workspace policy changed', channelId))
   assert.equal(await prisma.task.count({ where: { userId: owner.user.id } }), 0)
 
@@ -291,7 +338,12 @@ try {
   })
   await prisma.slackInstallation.update({
     where: { id: installationId },
-    data: { defaultAgentCredentialId: owner.agent.id, defaultModel: 'admin-only-model' },
+    data: {
+      defaultAgentCredentialId: owner.agent.id,
+      defaultModel: 'admin-only-model',
+      threadContextEnabled: true,
+      grantedScopes: [...SLACK_REQUIRED_BOT_SCOPES, 'channels:history'],
+    },
   })
   const fixtureId = Number.parseInt(tag.slice(0, 6), 16)
   for (const [index, fixture] of [owner, neighbor].entries()) {
@@ -306,6 +358,12 @@ try {
   }
   const ownerTs = '1771111111.000008'
   const neighborTs = '1771111111.000009'
+  historyResponse = {
+    messages: [
+      { ts: rootTs, text: 'Thread root' },
+      { ts: ownerTs, thread_ts: rootTs, text: 'Prompt already included' },
+    ],
+  }
   const ownerStart = mention(ownerTs, person, rootTs)
   ownerStart.event.text = '<@U9999> env="R&amp;D" Check a &amp;&amp; b with <https://example.test|docs>'
   assert.deepEqual(
@@ -345,7 +403,126 @@ try {
     ),
     200,
   )
-  await until(() => findReply('Slack attachments are not imported yet', dmId, fileTs))
+  await until(() => findReply('Include a written prompt', dmId, fileTs))
+
+  const importRoot = '1771111111.000096'
+  const importSelected = '1771111111.000097'
+  const importRecent = '1771111111.000098'
+  await prisma.slackInstallation.update({
+    where: { id: installationId },
+    data: {
+      threadContextEnabled: true,
+      fileImportEnabled: true,
+      grantedScopes: [...SLACK_REQUIRED_BOT_SCOPES, 'channels:history', 'files:read'],
+      policyVersion: { increment: 1 },
+    },
+  })
+  historyResponse = {
+    messages: [
+      { ts: importRoot, text: 'Root context xoxb-fake-not-a-token https://files.slack.com/files-pri/private' },
+      {
+        ts: importSelected,
+        thread_ts: importRoot,
+        text: 'Selected message',
+        files: [
+          { id: downloadableFile, name: 'proof.txt' },
+          { id: oversizedFile, name: 'large.txt' },
+        ],
+      },
+      { ts: importRecent, thread_ts: importRoot, text: 'Later reply', files: [{ id: ignoredFile, name: 'ignored.txt' }] },
+      { ts: '1771111111.000099', thread_ts: rootTs, text: 'Unrelated thread' },
+    ],
+  }
+  rateLimitHistory = true
+  assert.equal(
+    await post('interactions', {
+      ...shortcut,
+      trigger_id: 'context-test-trigger',
+      message: { ts: importSelected, thread_ts: importRoot, text: 'Selected message' },
+    }),
+    200,
+  )
+  const limited = await until(() =>
+    calls.find(({ name, body }) => name === 'views.update' && JSON.stringify(body.view).includes('Slack is rate-limiting requests')),
+  )
+  assert.equal(limited.body.view.submit.text, 'Use available context')
+  assert.equal(await readTask(importRoot), null)
+  const retry = limited.body.view.blocks.find(({ type }) => type === 'actions').elements[0]
+  rateLimitHistory = false
+  await delay(1050)
+  assert.equal(
+    await post('interactions', {
+      type: 'block_actions',
+      team: { id: teamId },
+      user: { id: person },
+      api_app_id: appId,
+      trigger_id: 'context-retry',
+      view: { id: limited.body.view_id, hash: 'review-hash' },
+      actions: [retry],
+    }),
+    200,
+  )
+  const importModal = (
+    await until(() =>
+      calls.find(({ name, body }) => name === 'views.update' && body.view.blocks.some((block) => block.block_id === 'files')),
+    )
+  ).body.view
+  assert.notEqual(importModal.private_metadata, limited.body.view.private_metadata)
+  assert.equal(
+    await post('interactions', {
+      ...submit,
+      view: { ...submit.view, private_metadata: limited.body.view.private_metadata },
+    }),
+    200,
+  )
+  assert.match(JSON.stringify(importModal), /Later reply/)
+  assert.doesNotMatch(JSON.stringify(importModal), /Unrelated thread|files\.slack\.com|xoxb-/)
+  assert.equal(await readTask(importRoot), null)
+  const selectFiles = (...ids) => ({
+    ...submit,
+    view: {
+      ...submit.view,
+      private_metadata: importModal.private_metadata,
+      state: { values: { ...submit.view.state.values, files: { value: { selected_options: ids.map((value) => ({ value })) } } } },
+    },
+  })
+  assert.equal(await post('interactions', selectFiles('FOTHER62')), 200)
+  assert.equal(calls.filter(({ name }) => name === 'files.info').length, 0)
+  assert.equal(await post('interactions', selectFiles(downloadableFile, oversizedFile)), 200)
+  const partial = await until(() => findReply('exceeds the 5 MB per-file limit', channelId, importRoot))
+  assert.equal(await readTask(importRoot), null)
+  const confirmation = {
+    type: 'block_actions',
+    team: { id: teamId },
+    user: { id: person },
+    api_app_id: appId,
+    trigger_id: 'context-continue',
+    actions: partial.body.blocks
+      .find(({ type }) => type === 'actions')
+      .elements.filter(({ action_id }) => action_id === 'lunal_continue_with_files'),
+  }
+  assert.equal(await post('interactions', { ...confirmation, user: { id: otherPerson } }), 200)
+  assert.equal(await readTask(importRoot), null)
+  assert.deepEqual(await Promise.all([post('interactions', confirmation), post('interactions', confirmation)]), [200, 200])
+  const imported = await until(() => readTask(importRoot))
+  const message = imported.task.messages.find(({ role }) => role === 'USER')
+  assert.equal(message.content, 'Add a regression test')
+  assert.deepEqual(message.slackContext, {
+    channelId,
+    threadTs: importRoot,
+    threadUrl: `https://fixture.slack.com/archives/${channelId}/p${importRoot.replace('.', '')}`,
+    messages: [
+      { ts: importRoot, text: 'Root context [Slack credential] [private Slack file URL]', speaker: 'Slack author' },
+      { ts: importSelected, text: 'Selected message', speaker: 'Slack author' },
+      { ts: importRecent, text: 'Later reply', speaker: 'Slack author' },
+    ],
+  })
+  const [file] = await prisma.taskAttachment.findMany({ where: { messageId: message.id } })
+  assert.equal(Buffer.from(file.data).toString(), 'proof')
+  assert.equal(await prisma.taskAttachment.count({ where: { messageId: message.id } }), 1)
+  await until(async () => (await readTask(importRoot))?.task.status === 'FAILED')
+  await prisma.task.delete({ where: { id: imported.taskId } })
+  assert.equal(await prisma.taskAttachment.count({ where: { messageId: message.id } }), 0)
 
   const missingTs = '1771111111.000011'
   const callsBeforeMissing = calls.length
@@ -365,7 +542,9 @@ try {
     async () => (await prisma.slackInstallation.findUniqueOrThrow({ where: { id: installationId } })).status === 'RECONNECT_REQUIRED',
   )
 
-  console.log('PASS: signed Slack ingress, task and chat bindings, default routing, decoded overrides, preflight denial, and revocation')
+  console.log(
+    'PASS: signed Slack task starts, routing, context retry, partial file review, replay protection, attachment deletion, and revocation',
+  )
 } finally {
   globalThis.fetch = origFetch
   await new Promise((resolve) => server.close(resolve))
