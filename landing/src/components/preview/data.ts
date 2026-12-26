@@ -39,17 +39,17 @@ export const threads: Thread[] = [
         ask: 'checkout.spec.ts fails about one run in five on CI. Find out why and fix it.',
         answer: `
           <p class="faded">…so whenever pricing was slow, the test clicked Pay before the total had loaded.</p>
-          <h4>What was wrong</h4>
+          <p class="h">What was wrong</p>
           <p><a data-open="tests/checkout.spec.ts">checkout.spec.ts</a> waited a fixed <strong>500ms</strong> before clicking Pay. The cart total comes from the pricing API, which took up to 900ms on CI, so about one run in five clicked too early.</p>
-          <h4>What I changed</h4>
+          <p class="h">What I changed</p>
           <ul>
             <li><a data-open="tests/checkout.spec.ts">tests/checkout.spec.ts</a> now waits for the total to read <code>$42.00</code> instead of sleeping.</li>
             <li><a data-open="tests/coupon.spec.ts">tests/coupon.spec.ts</a> had the same fixed wait. It now waits for <code>$37.80</code>.</li>
             <li><a data-open="src/cart/CartTotal.tsx">src/cart/CartTotal.tsx</a> is unchanged. The component was fine; only the tests guessed.</li>
           </ul>
-          <h4>Checks</h4>
+          <p class="h">Checks</p>
           <p><code>pnpm test checkout --repeat 20</code> passed <strong>40 of 40</strong> runs. <code>pnpm lint</code> and <code>pnpm typecheck</code> are clean.</p>
-          <h4>Pull request</h4>
+          <p class="h">Pull request</p>
           <p>The full suite passes. I opened a PR: <strong>Wait for the cart total in checkout tests</strong>.</p>`,
         usage: usage(182.4, 2.1, 9),
       },
@@ -60,7 +60,7 @@ export const threads: Thread[] = [
         ask: 'Review the change to the checkout tests. Anything we missed?',
         answer: `
           <p>The change is right: both specs now wait on what the user sees instead of a timer.</p>
-          <h4>One more spot</h4>
+          <p class="h">One more spot</p>
           <p><a data-open="tests/orders.spec.ts">tests/orders.spec.ts</a> still has <code>waitForTimeout(300)</code> before reading the order list. It hasn't failed yet, but it's the same pattern.</p>
           <p>Want me to switch it to <code>expect(list).toHaveCount(3)</code>?</p>`,
         usage: usage(64.8, 0.9, 4),
@@ -78,7 +78,7 @@ export const threads: Thread[] = [
         ask: 'Add cursor pagination to GET /orders. 50 a page, newest first.',
         answer: `
           <p>Reading <a data-open="src/api/orders.ts">src/api/orders.ts</a>: it returns every order in one query, about 12,000 rows for the biggest shop.</p>
-          <h4>Plan</h4>
+          <p class="h">Plan</p>
           <ul>
             <li>Take <code>?cursor=</code> and <code>?limit=</code> (default 50, at most 200).</li>
             <li>Order by <code>created_at desc, id desc</code> so ties stay stable.</li>

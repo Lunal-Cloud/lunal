@@ -15,7 +15,7 @@ const { id, eyebrow, title, sub, wide = false } = Astro.props
 
 <section id={id} class="mx-auto max-w-[75rem] px-6 pt-64 max-mobile:px-4 max-mobile:pt-40">
   <div class:list={[wide ? 'max-w-[48rem]' : 'max-w-[36rem]']} data-reveal-group>
-    <p class="text-[12.5px] leading-none font-medium tracking-[0.06em] text-brand uppercase underline decoration-1 underline-offset-[5px]" data-reveal style="--rise: 0px; --dur: 500ms">
+    <p class="text-[12.5px] leading-none font-medium tracking-[0.06em] text-brand-text uppercase underline decoration-1 underline-offset-[5px]" data-reveal style="--rise: 0px; --dur: 500ms">
       {eyebrow}
     </p>
     <h2

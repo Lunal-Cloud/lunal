@@ -6,7 +6,12 @@ import Button from './Button.astro'
 import JiggIcon from './JiggIcon.astro'
 import { api, appUrl, clerkKey, clerkProxyUrl, selfHostPerks, selfHostPrice, students } from '../data/site'
 
-const { class: className } = Astro.props
+interface Props {
+  class?: string
+  heading?: 'h2' | 'h3'
+}
+
+const { class: className, heading: Heading = 'h3' } = Astro.props
 const off = selfHostPrice.original > selfHostPrice.amount ? Math.round((1 - selfHostPrice.amount / selfHostPrice.original) * 100) : 0
 const money = (cents: number) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: selfHostPrice.currency.toUpperCase(), maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100)
@@ -16,14 +21,14 @@ const money = (cents: number) =>
   <!-- The Self-host plan, as the app's plan dialog shows it. Its price is read live from the API. -->
   <article class="plan plan-featured flex flex-col rounded-xl p-6 max-mobile:p-5">
     <div class="flex items-center justify-between gap-2">
-      <h3 class="text-[17px] font-semibold tracking-[-0.01em]">Self-host</h3>
-      <span class="rounded-full bg-brand/15 px-2.5 py-0.5 text-[12px] font-medium text-brand">One-time</span>
+      <Heading class="text-[17px] font-semibold tracking-[-0.01em]">Self-host</Heading>
+      <span class="rounded-full bg-brand/15 px-2.5 py-0.5 text-[12px] font-medium text-brand-text">One-time</span>
     </div>
     <div class="mt-3 flex min-h-10 flex-wrap items-baseline gap-x-2" data-price>
       {off > 0 && <span class="price-was">{money(selfHostPrice.original)}</span>}<span class="price-now">{money(selfHostPrice.amount)}</span><span class="price-unit">once</span>{off > 0 && <span class="price-off">{off}% off</span>}
     </div>
     <p class="mt-2 text-[14px] leading-6 text-muted">
-      Get it at the <span class="font-medium text-brand">launch price</span>, before it goes up. Pay once, yours for good.
+      Get it at the <span class="font-medium text-brand-text">launch price</span>, before it goes up. Pay once, yours for good.
     </p>
     <ul class="mt-6 mb-8 grid gap-y-3">
       {
@@ -171,7 +176,7 @@ const money = (cents: number) =>
     padding: 2px 8px;
     font-size: 12px;
     font-weight: 600;
-    color: #1e8a4f;
+    color: #18794a;
     background: #e6f6ed;
   }
   :global(:root[data-theme='dark']) [data-price] :global(.price-off) { color: #7dcf9f; background: color-mix(in srgb, #5fc88a 14%, transparent); }
