@@ -4,7 +4,7 @@
 // pricing page.
 import Button from './Button.astro'
 import JiggIcon from './JiggIcon.astro'
-import { api, appUrl, clerkKey, selfHostPerks, selfHostPrice, students } from '../data/site'
+import { api, appUrl, clerkKey, clerkProxyUrl, selfHostPerks, selfHostPrice, students } from '../data/site'
 
 const { class: className } = Astro.props
 const off = selfHostPrice.original > selfHostPrice.amount ? Math.round((1 - selfHostPrice.amount / selfHostPrice.original) * 100) : 0
@@ -50,7 +50,7 @@ const money = (cents: number) =>
   </a>
 </div>
 
-<script define:vars={{ api, appUrl, clerkKey }}>
+<script define:vars={{ api, appUrl, clerkKey, clerkProxyUrl }}>
   // The live Self-host price, as the app shows it: the current price, the
   // crossed-out one, and how much is off. With no answer it keeps the built-in price.
   const boxes = document.querySelectorAll('[data-price]')
@@ -84,8 +84,10 @@ const money = (cents: number) =>
       script.async = true
       script.crossOrigin = 'anonymous'
       script.setAttribute('data-clerk-publishable-key', clerkKey)
+      if (clerkProxyUrl) script.setAttribute('data-clerk-proxy-url', clerkProxyUrl)
       // The key holds the Clerk domain: base64 of "<domain>$".
-      script.src = `https://${atob(clerkKey.split('_')[2]).slice(0, -1)}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`
+      const clerkUrl = clerkProxyUrl || `https://${atob(clerkKey.split('_')[2]).slice(0, -1)}`
+      script.src = `${clerkUrl}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`
       script.onload = () => window.Clerk.load().then(() => resolve(window.Clerk), reject)
       script.onerror = () => reject(new Error('Clerk did not load'))
       document.head.append(script)

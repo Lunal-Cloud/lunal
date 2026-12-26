@@ -186,10 +186,15 @@ export const toTaskDto = (
 
 /**
  * Pinned first (in the order they were pinned), then most recent. With a limit, pinned and running
- * tasks all come back and the limit counts only the rest, so a page never hides one of them.
+ * tasks all come back and the limit counts only the rest, so a page never hides one of them. With
+ * environments, only the tasks that run in one of them.
  */
-export const listTasks = async (userId: string, options: { archived: boolean; limit?: number }) => {
-  const where = { userId, archivedAt: options.archived ? { not: null } : null }
+export const listTasks = async (userId: string, options: { archived: boolean; limit?: number; environmentIds?: string[] }) => {
+  const where = {
+    userId,
+    archivedAt: options.archived ? { not: null } : null,
+    ...(options.environmentIds?.length && { environmentId: { in: options.environmentIds } }),
+  }
   const orderBy = [{ pinnedAt: { sort: 'asc' as const, nulls: 'last' as const } }, { updatedAt: 'desc' as const }]
   const include = { chats: { select: { agentCredentialId: true } }, sandbox: { select: { repos: true, repoPath: true } } }
   if (!options.limit) return prisma.task.findMany({ where, orderBy, include, take: 200 })

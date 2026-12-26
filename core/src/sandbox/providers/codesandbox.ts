@@ -12,6 +12,8 @@ const ID = 'codesandbox'
 /** Hibernation's bounds, in seconds. */
 const HIBERNATE_MIN_S = 60
 const HIBERNATE_MAX_S = 86_400
+/** How long a token for a port's URL works for. */
+const HOST_TOKEN_MS = 60 * 60_000
 
 /** Our sizes on CodeSandbox's tiers. */
 const TIERS: Record<MachineSize, VMTier> = {
@@ -114,6 +116,15 @@ export const codesandboxProvider: SandboxProvider = {
       } finally {
         session.dispose()
       }
+    }),
+
+  // Its sandboxes are private: a token in the URL opens the port.
+  getBrowserUrl: (credentials, externalId, port) =>
+    call(async () => {
+      const { hosts } = sdk(credentials)
+      const expiresAt = Date.now() + HOST_TOKEN_MS
+      const token = await hosts.createToken(externalId, { expiresAt: new Date(expiresAt) })
+      return { url: hosts.getUrl(token, port), expiresAt }
     }),
 
   keepAwake: (credentials, externalId, timeoutMs) =>

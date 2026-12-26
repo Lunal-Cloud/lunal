@@ -41,7 +41,7 @@ const fileUrl = (raw: string | undefined) => {
 const safeFileName = (name: string) =>
   redactSlackPrivateValues(name)
     // oxlint-disable-next-line eslint/no-control-regex -- Strip control characters from provider filenames.
-    .replace(/[/\\\x00-\x1f\x7f]/g, '_')
+    .replace(/[/\\\x00-\x1f\x7f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '_')
     .trim()
     .replace(/^\.+/, '_')
     .slice(0, 200) || 'file'

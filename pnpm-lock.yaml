@@ -369,6 +369,9 @@ importers:
 
   web:
     dependencies:
+      '@clerk/backend':
+        specifier: 3.28.0
+        version: 3.28.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@clerk/react':
         specifier: ^6.18.7
         version: 6.18.7(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -10786,7 +10789,7 @@ snapshots:
 
   '@clerk/backend@3.28.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@clerk/shared': 4.45.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@clerk/shared': 4.55.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       standardwebhooks: 1.1.1
     transitivePeerDependencies:
       - react
@@ -10901,6 +10904,16 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
+
+  '@clerk/shared@4.55.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@tanstack/query-core': 5.107.1
+      dequal: 2.0.3
+      glob-to-regexp: 0.4.1
+      js-cookie: 3.0.8
+    optionalDependencies:
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   '@codesandbox/sdk@2.4.2(@hey-api/openapi-ts@0.99.0(magicast@0.5.5)(typescript@7.0.2))(@xterm/xterm@5.5.0)(ink@8.0.0(@types/react@19.3.0)(react-devtools-core@6.1.5(bufferutil@4.2.0)(utf-8-validate@6.1.0))(react@19.3.1))':
     dependencies:

@@ -80,11 +80,17 @@ export const slackContextVisibility = (authorization: SlackTaskAuthorization) =>
 type Quote = { ts: string; text: string; author?: SlackTaskInput['sourceAuthor'] }
 const mention = /<@([UW][A-Z0-9]+)(?:\|([^<>]+))?>/g
 
+const clean = (name: string) =>
+  redactSlackPrivateValues(name)
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100)
+
 const nameQuotes = (quotes: Quote[], knownNames = new Map<string, string>()) => {
   let nextMember = 1
-  const clean = (name: string) => redactSlackPrivateValues(name).replace(/\s+/g, ' ').trim().slice(0, 100)
-  const member = (id: string, label?: string) => {
-    const name = (knownNames.get(id) ?? (label ? clean(label) : '')) || `Slack member ${nextMember++}`
+  const member = (id: string) => {
+    const name = knownNames.get(id) || `Slack member ${nextMember++}`
     knownNames.set(id, name)
     return name
   }
@@ -93,8 +99,8 @@ const nameQuotes = (quotes: Quote[], knownNames = new Map<string, string>()) => 
   }
   return quotes.map(({ ts, text, author }) => ({
     ts,
-    text: redactSlackPrivateValues(text).replace(mention, (_match, id: string, label?: string) => `@${member(id, label)}`),
-    speaker: author?.id ? member(author.id, author.name) : author?.name ? clean(author.name) : author?.bot ? 'Slack app' : 'Slack author',
+    text: redactSlackPrivateValues(text).replace(mention, (_match, id: string) => `@${member(id)}`),
+    speaker: author?.id ? member(author.id) : author?.name ? clean(author.name) : author?.bot ? 'Slack app' : 'Slack author',
   }))
 }
 
@@ -137,15 +143,21 @@ const readSlackNames = async (quotes: Quote[], input: SlackTaskInput, authorizat
   const names = new Map<string, string>()
   if (!authorization.installation.grantedScopes?.includes('users:read')) return names
   const ids = new Set<string>()
-  for (const { text, author } of quotes) {
+  for (const { author } of quotes) {
     if (author?.id && /^[UW]/.test(author.id)) ids.add(author.id)
-    for (const [, id] of text.matchAll(mention)) if (id) ids.add(id)
-    if (ids.size >= 8) break
   }
+  for (const { text } of quotes) {
+    if (ids.size >= 8) break
+    for (const [, id] of text.matchAll(mention)) {
+      if (id) ids.add(id)
+      if (ids.size >= 8) break
+    }
+  }
+  if (!ids.size) return names
+  const allowed = await authorizeSlackImport(input, authorization.versions, 'context', slackContextVisibility(authorization))
+  if (!allowed.allowed) return names
   await Promise.all(
     [...ids].slice(0, 8).map(async (id) => {
-      const allowed = await authorizeSlackImport(input, authorization.versions, 'context', slackContextVisibility(authorization))
-      if (!allowed.allowed) return
       try {
         const { user } = await withSlackTaskToken(authorization, (token) =>
           slackApiRequest<{ user?: { id?: string; name?: string; profile?: { display_name?: string } } }>('users.info', token, {
@@ -154,7 +166,7 @@ const readSlackNames = async (quotes: Quote[], input: SlackTaskInput, authorizat
           }),
         )
         const name = user?.profile?.display_name || user?.name
-        if (user?.id === id && typeof name === 'string' && name.trim()) names.set(id, name)
+        if (user?.id === id && typeof name === 'string' && name.trim()) names.set(id, clean(name))
       } catch {
         // The quote still has locally distinguishable speaker labels.
       }
@@ -191,7 +203,7 @@ export const collectSlackContext = async (input: SlackTaskInput, authorization: 
           oldest,
           latest,
           inclusive: 'true',
-          limit: String(oldest ? 1 : THREAD_FETCH_LIMIT),
+          limit: String(oldest ? 2 : THREAD_FETCH_LIMIT),
         },
       }),
     )

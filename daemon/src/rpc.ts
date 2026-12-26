@@ -1,5 +1,8 @@
 import {
+  encodeHttpData,
   encodeTerminalData,
+  encodeWsMessage,
+  maxPreviewMessageBytes,
   type DaemonError,
   type DaemonEvent,
   type DaemonEvents,
@@ -34,6 +37,12 @@ export class Rpc {
   private sender: ((event: string, data: unknown) => boolean) | null = null
   /** How binary frames go out, when core takes them. */
   private binarySender: ((frame: Uint8Array<ArrayBuffer>) => boolean) | null = null
+  /** How preview binary frames (`http.data`, `ws.message`) go out, when core takes them. */
+  private previewBinarySender: ((frame: Uint8Array<ArrayBuffer>) => boolean) | null = null
+  /** Current outbound socket backpressure in bytes. */
+  private bufferedBytes: (() => number) | null = null
+  /** Handler for binary `ws.send` frames sent from core to daemon. */
+  private wsSendBinaryHandler: ((id: string, data: Uint8Array, binary: boolean) => void) | null = null
 
   on<M extends DaemonMethod>(method: M, handler: Handler<M>) {
     this.handlers.set(method, handler as (params: unknown) => Promise<unknown>)
@@ -64,19 +73,64 @@ export class Rpc {
     return this.sender?.(event, data) ?? false
   }
 
+  /** Registers the handler for binary `ws.send` frames from core. */
+  onWsBinary(handler: (id: string, data: Uint8Array, binary: boolean) => void) {
+    this.wsSendBinaryHandler = handler
+  }
+
+  /** Dispatches a binary `ws.send` frame from core. */
+  notifyWsBinary(id: string, data: Uint8Array, binary: boolean) {
+    if (!this.previewBinarySender) return
+    try {
+      this.wsSendBinaryHandler?.(id, data, binary)
+    } catch {
+      // Dropped, like any notification.
+    }
+  }
+
   /** A shell's output: a binary frame where core takes them, else base64 in an event. */
   emitTerminalData(id: string, data: Uint8Array) {
     if (this.binarySender) return this.binarySender(encodeTerminalData(id, data))
-    return this.emit('terminal.data', { id, data: Buffer.from(data).toString('base64') })
+    return this.emit('terminal.data', { id, data: Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64') })
+  }
+
+  /** An HTTP preview response body chunk: raw binary frame when core supports it, else base64 JSON. */
+  emitHttpData(id: string, data: Uint8Array) {
+    if (this.previewBinarySender) return this.previewBinarySender(encodeHttpData(id, data))
+    return this.emit('http.data', { id, data: Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64') })
+  }
+
+  /** A preview/desktop WebSocket message: raw binary frame when core supports it, else base64 JSON. */
+  emitWsMessage(id: string, data: Uint8Array, binary: boolean) {
+    // An oversized frame would disconnect every preview, agent and terminal on this link.
+    if (data.byteLength > maxPreviewMessageBytes(!!this.previewBinarySender)) {
+      this.emit('ws.close', { id, code: 1009, reason: 'Preview message too large' })
+      return false
+    }
+    if (this.previewBinarySender) return this.previewBinarySender(encodeWsMessage(id, data, binary))
+    return this.emit('ws.message', {
+      id,
+      data: Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64'),
+      binary,
+    })
+  }
+
+  /** Current outbound WebSocket buffered bytes (for stream backpressure). */
+  get bufferedAmount() {
+    return this.bufferedBytes?.() ?? 0
   }
 
   /** For the connection: how events (and binary frames, if core takes them) go out, or null while disconnected. */
   attach(
     sender: ((event: string, data: unknown) => boolean) | null,
     binarySender: ((frame: Uint8Array<ArrayBuffer>) => boolean) | null = null,
+    previewBinarySender: ((frame: Uint8Array<ArrayBuffer>) => boolean) | null = null,
+    bufferedBytes: (() => number) | null = null,
   ) {
     this.sender = sender
     this.binarySender = sender ? binarySender : null
+    this.previewBinarySender = sender ? previewBinarySender : null
+    this.bufferedBytes = sender ? bufferedBytes : null
     if (!sender) for (const listener of this.disconnectListeners) listener()
   }
 

@@ -11,6 +11,7 @@ import { useCallback, useMemo } from 'react'
 import type { AccessMode, RequestReply, RunState, SlackMessageContext } from '@lunal/shared'
 import { retryWhileWaking, wakingRetryDelay } from '@/lib/waking'
 import api from '@/lib/api'
+import { showInThreadFilter } from '@/lib/threadFilter'
 import { forgetLayout, type ServerLayout } from '@/lib/taskLayout'
 import type { Sandbox } from '@/hooks/useProviders'
 import type { AttachmentInfo, AttachmentPayload } from '@/components/tasks/Attachments'
@@ -57,7 +58,7 @@ export interface TaskMessage {
   output: string | null
   /** What the agent did, from before runs. */
   steps: AgentStep[] | null
-  /** The agent's run: saved a few times a second while it runs, live through useLiveRun. */
+  /** The agent's run: saved a few times a second while it runs, streamed live to the active reply. */
   run: RunState | null
   error: string | null
   durationMs: number | null
@@ -120,16 +121,22 @@ const GIT = { timeout: 300_000 }
 
 /**
  * The task list. With a limit, pinned and running tasks all come back and the limit counts only the
- * rest: ask for one more than you show to know whether there are more.
+ * rest: ask for one more than you show to know whether there are more. With environments, only
+ * the tasks in them.
  */
-export const useTasks = (archived = false, limit?: number) => {
+export const useTasks = (archived = false, limit?: number, environmentIds: string[] = []) => {
   const queryClient = useQueryClient()
+  const environments = environmentIds.join(',')
   return useQuery({
-    queryKey: [...TASKS_KEY, archived, limit ?? 'all'],
+    queryKey: [...TASKS_KEY, archived, limit ?? 'all', environments],
     queryFn: async () => {
-      const list = (await api.get('/tasks', { params: { archived: String(archived), limit } })).data.data as TaskSummary[]
+      const list = (await api.get('/tasks', { params: { archived: String(archived), limit, environments: environments || undefined } }))
+        .data.data as TaskSummary[]
       return archived ? list : withCreating(queryClient, list)
     },
+    // Optimistic changes put a task in every cached list, and the last list stands in while another
+    // filter's loads: narrowed here too.
+    select: (list) => (environments ? list.filter((t) => t.environmentId && environments.split(',').includes(t.environmentId)) : list),
     // Showing more keeps the rows already there while the longer list loads.
     placeholderData: keepPreviousData,
     staleTime: 30_000,
@@ -363,6 +370,7 @@ export const useCreateTask = () => {
         title: line.length > 80 ? `${line.slice(0, 79)}…` : line,
         status: 'RUNNING',
         repoFullName: input.repoFullName ?? '',
+        environmentId: input.environmentId,
         agentCredentialId: input.agentCredentialId,
         sandboxCredentialId: input.sandboxCredentialId,
         model: input.model ?? null,
@@ -407,6 +415,7 @@ export const useCreateTask = () => {
           { ...message, id: `pending-reply-${input.id}`, role: 'AGENT', status: 'RUNNING', content: '', phase: 'Starting' },
         ],
       })
+      showInThreadFilter(input.environmentId)
       void queryClient.cancelQueries({ queryKey: TASKS_KEY })
       queryClient.setQueriesData<TaskSummary[]>({ queryKey: [...TASKS_KEY, false] }, (list) => (list ? placeTask(list, summary) : list))
     },

@@ -1,4 +1,9 @@
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { Router } from 'express'
+import { env } from '../config/env.js'
 import { verifyDaemonToken } from '../lib/crypto.js'
 import { prisma } from '../lib/prisma.js'
 import { getObject, presignGet, r2Enabled } from '../lib/r2.js'
@@ -73,8 +78,34 @@ const readLegacyManifest = async () => {
   }
 }
 
-/** The published manifest, or null when there's none (no R2, nothing published yet). */
+/** Where a binary built here is (DAEMON_DIR). */
+const localBinary = (target: DaemonTarget) =>
+  resolve(env.DAEMON_DIR!, `lunal-daemon-${target}${target.startsWith('windows') ? '.exe' : ''}`)
+
+/** Hashes of the binaries built here, by file, until one is built again. */
+const localHashes = new Map<string, { sha256: string; mtimeMs: number }>()
+
+const localManifest = async (): Promise<DaemonManifest> => {
+  const sha256: DaemonManifest['sha256'] = {}
+  for (const target of DAEMON_TARGETS) {
+    const file = localBinary(target)
+    const found = await stat(file).catch(() => null)
+    if (!found) continue
+    let hashed = localHashes.get(file)
+    if (hashed?.mtimeMs !== found.mtimeMs) {
+      const hash = createHash('sha256')
+      for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
+      hashed = { sha256: hash.digest('hex'), mtimeMs: found.mtimeMs }
+      localHashes.set(file, hashed)
+    }
+    sha256[target] = hashed.sha256
+  }
+  return { build: 'local', sha256, versioned: false }
+}
+
+/** The published manifest (or with DAEMON_DIR, this machine's), or null when there's none (no R2, nothing published yet). */
 export const daemonManifest = async (): Promise<DaemonManifest | null> => {
+  if (env.DAEMON_DIR) return localManifest()
   if (!r2Enabled) return null
   if (versionedCached && Date.now() - versionedCached.at < CACHE_MS) {
     return versionedCached.manifest ?? (await readLegacyManifest())
@@ -99,6 +130,13 @@ const LINK_SECONDS = 300
  */
 export const daemonBinaryRouter = Router()
 
+// Where the link below goes with DAEMON_DIR. Open, as the published ones' links are: the daemon is no secret.
+daemonBinaryRouter.get<{ target: string }>('/local/:target', (req, res, next) => {
+  const target = req.params.target as DaemonTarget
+  if (!env.DAEMON_DIR || !DAEMON_TARGETS.includes(target)) return next()
+  res.type('application/octet-stream').sendFile(localBinary(target), (error) => error && next(error))
+})
+
 daemonBinaryRouter.get<{ target: string; build?: string }>(['/binary/:target', '/binary/:build/:target'], async (req, res, next) => {
   try {
     const token = req.get('authorization')?.replace(/^Bearer\s+/i, '') ?? ''
@@ -111,6 +149,13 @@ daemonBinaryRouter.get<{ target: string; build?: string }>(['/binary/:target', '
     }
     const { build } = req.params
     const target = req.params.target as DaemonTarget
+    if (env.DAEMON_DIR && DAEMON_TARGETS.includes(target)) {
+      // The sandbox's way to this server.
+      const url = new URL(env.SANDBOX_API_URL!)
+      url.protocol = url.protocol.replace('ws', 'http')
+      url.pathname = `${url.pathname.replace(/\/$/, '')}/daemon/local/${target}`
+      return void res.type('text/plain').send(url.toString())
+    }
     if (!r2Enabled || !DAEMON_TARGETS.includes(target) || (build !== undefined && !commitSha.test(build))) {
       res.status(404).json({ error: { code: 'not_found', message: 'No daemon published for that platform.' } })
       return

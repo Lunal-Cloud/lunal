@@ -105,9 +105,9 @@ function DevtoolsPanel({
   }, [token])
 
   // DevTools' device button, dock side menu and close button act through us.
-  const handlers = useRef({ onDeviceModeChange, onDockSideChange, onClose })
+  const handlers = useRef({ deviceMode, onDeviceModeChange, onDockSideChange, onClose })
   useEffect(() => {
-    handlers.current = { onDeviceModeChange, onDockSideChange, onClose }
+    handlers.current = { deviceMode, onDeviceModeChange, onDockSideChange, onClose }
   })
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -132,8 +132,8 @@ function DevtoolsPanel({
 
   // And shows it pressed when device mode changes here.
   const syncButton = () =>
-    frameRef.current?.contentWindow?.postMessage({ source: TO_DEVTOOLS, type: 'device-mode', enabled: deviceMode }, '*')
-  useEffect(syncButton)
+    frameRef.current?.contentWindow?.postMessage({ source: TO_DEVTOOLS, type: 'device-mode', enabled: handlers.current.deviceMode }, '*')
+  useEffect(syncButton, [deviceMode])
 
   if (!target) {
     return (
@@ -152,7 +152,12 @@ function DevtoolsPanel({
       key={`${target.id}:${target.connectedAt}`}
       // Versioned path: a new Chii or patch is never served from a stale cache.
       src={`${base.href}/ui/${uiVersion}/chii_app.html?${key}=${encodeURIComponent(socket)}&rtc=false`}
-      onLoad={() => setTimeout(syncButton, 500)}
+      onLoad={(event) => {
+        const frame = event.currentTarget
+        setTimeout(() => {
+          if (frameRef.current === frame) syncButton()
+        }, 500)
+      }}
       title="DevTools"
       className="size-full border-0"
     />

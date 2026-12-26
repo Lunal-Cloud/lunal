@@ -40,6 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # and Chromium. Installed, not running: the daemon starts it the first time
 # someone opens the Desktop view or an agent asks for the screen. Debian, not
 # Ubuntu: Ubuntu only ships Chromium as a snap, which can't run in a sandbox.
+# FFmpeg's libraries (libav*, libswscale) are what KasmVNC sends H.264 video with.
 ARG KASMVNC_VERSION=1.5.2
 RUN . /etc/os-release \
     && curl -fsSL -o /tmp/kasmvnc.deb \
@@ -50,6 +51,7 @@ RUN . /etc/os-release \
       xfce4 xfce4-terminal thunar mousepad dbus-x11 adwaita-icon-theme gnome-themes-extra fonts-dejavu-core \
       fonts-liberation fonts-noto-color-emoji \
       chromium \
+      libavcodec61 libavformat61 libavutil59 libswscale8 \
     && rm -f /tmp/kasmvnc.deb \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /etc/chromium.d \

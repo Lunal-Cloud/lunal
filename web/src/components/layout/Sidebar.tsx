@@ -43,7 +43,8 @@ import { FaDiscord, FaGithub, FaXTwitter } from 'react-icons/fa6'
 import { useTheme } from 'next-themes'
 import { COLOR_THEMES, setColorTheme, useColorTheme } from '@/lib/colorTheme'
 import StatusIcon from '@/components/layout/StatusIcon'
-import { ThreadHoverCard, ThreadLogos, ThreadMetaLine, useThreadMeta } from '@/components/layout/ThreadMeta'
+import ThreadFilterButton, { ThreadFilterRow, useActiveThreadFilter } from '@/components/layout/ThreadFilter'
+import { ThreadHoverCard, ThreadMetaLine, useThreadMeta } from '@/components/layout/ThreadMeta'
 import { openCommandPalette, SearchThreadsButton } from '@/components/layout/CommandPalette'
 import { useAuth } from '@/hooks/useAuth'
 import { useGetMe } from '@/hooks/useMe'
@@ -140,7 +141,15 @@ export default function Sidebar({ onCollapse, onNavigate }: { onCollapse?: () =>
 function useThreadPages(page: number) {
   const [shown, setShown] = useState(page)
   const [moreFailed, setMoreFailed] = useState(false)
-  const tasks = useTasks(false, shown + 1)
+  const filter = useActiveThreadFilter()
+  // Another filter is another list: it starts from its first page.
+  const [filteredBy, setFilteredBy] = useState(filter.join())
+  if (filteredBy !== filter.join()) {
+    setFilteredBy(filter.join())
+    setShown(page)
+    setMoreFailed(false)
+  }
+  const tasks = useTasks(false, shown + 1, filter)
   // The next page couldn't load: back to the threads already there, with a note under them.
   if (tasks.isError && !tasks.data && shown > page) {
     setShown(shown - page)
@@ -149,14 +158,16 @@ function useThreadPages(page: number) {
   const pinned = (tasks.data ?? []).filter((t) => t.pinned)
   const unpinned = (tasks.data ?? []).filter((t) => !t.pinned)
   // While a page loads, the list is still the shorter one before it: the same rows, so its spinner stays in view.
-  const loadingMore = tasks.isPlaceholderData
+  const loadingMore = tasks.isPlaceholderData && shown > page
+  // The filter just changed and none of the threads already here match: placeholders until its own load.
+  const switching = tasks.isPlaceholderData && !tasks.data?.length
   const hasMore = loadingMore || (unpinned.filter((t) => t.status !== 'RUNNING').length > shown && shown + page < THREADS_MAX)
   const loadMore = () => {
     setMoreFailed(false)
     if (loadingMore) void tasks.refetch()
     else setShown(shown + page)
   }
-  return { tasks, pinned, unpinned, shown, loadingMore, hasMore, moreFailed, loadMore }
+  return { tasks, pinned, unpinned, shown, switching, loadingMore, hasMore, moreFailed, loadMore }
 }
 
 /** ⌘⇧[ / ⌘⇧]: the task above or below the open one, in the order they're listed. */
@@ -174,7 +185,7 @@ function useStepThreads(order: TaskSummary[]) {
 
 /** Every thread in one list, newest first. */
 function ThreadList() {
-  const { tasks, pinned, unpinned, shown, loadingMore, hasMore, moreFailed, loadMore } = useThreadPages(LIST_PAGE)
+  const { tasks, pinned, unpinned, shown, switching, loadingMore, hasMore, moreFailed, loadMore } = useThreadPages(LIST_PAGE)
   // Running threads sit in the list like any other (their spinner marks them), always shown.
   const running = unpinned.filter((t) => t.status === 'RUNNING')
   const others = unpinned.filter((t) => t.status !== 'RUNNING')
@@ -192,19 +203,15 @@ function ThreadList() {
   if (tasks.isLoading) {
     return (
       <ThreadSection label="Threads" action={<ThreadsActions />} loading>
-        {LIST_SKELETON.map((width, index) => (
-          <TaskRowSkeleton key={index} width={width} />
-        ))}
+        <ListSkeleton />
       </ThreadSection>
     )
   }
   return (
     <>
       <PinnedThreads tasks={pinned} />
-      <ThreadSection label="Threads" action={<ThreadsActions />} empty={rest.length === 0}>
-        {rest.map((task) => (
-          <TaskRow key={task.id} task={task} />
-        ))}
+      <ThreadSection label="Threads" action={<ThreadsActions />} empty={!switching && rest.length === 0} loading={switching}>
+        {switching ? <ListSkeleton /> : rest.map((task) => <TaskRow key={task.id} task={task} />)}
       </ThreadSection>
       {/* Archived comes after the last thread, so it isn't pushed down as more load. */}
       {hasMore ? (
@@ -218,15 +225,14 @@ function ThreadList() {
 
 /** Threads under the environment they run in (Settings, Appearance, Sidebar). */
 function EnvironmentThreads() {
-  const { tasks, pinned, unpinned, shown, loadingMore, hasMore, moreFailed, loadMore } = useThreadPages(GROUPED_PAGE)
+  const { tasks, pinned, unpinned, shown, switching, loadingMore, hasMore, moreFailed, loadMore } = useThreadPages(GROUPED_PAGE)
   const environments = useEnvironments()
   const { taskId } = useParams()
   const [opened, setOpened] = useOpenGroups()
   /** How many threads a group shows, once Show more was used on it. */
   const [groupShown, setGroupShown] = useState<Record<string, number>>({})
   const rows = groupThreads(unpinned, environments.data ?? []).map((group) => {
-    // Until you open or shut it, a group is open when it has threads.
-    const open = opened[group.key] ?? group.threads.length > 0
+    const open = opened[group.key] ?? true
     const count = groupShown[group.key] ?? GROUP_FIRST
     return { group, open, count, visible: visibleThreads(group, { open, limit: count, activeId: taskId }) }
   })
@@ -238,28 +244,22 @@ function EnvironmentThreads() {
   if (tasks.isLoading || environments.isLoading) {
     return (
       <ThreadSection label="Threads" action={<ThreadsActions />} loading>
-        {GROUPED_SKELETON.map((row, index) => (
-          <GroupedRowSkeleton key={index} {...row} />
-        ))}
+        <GroupedSkeleton />
       </ThreadSection>
     )
   }
   return (
     <>
       <PinnedThreads tasks={pinned} />
-      <ThreadSection label="Threads" action={<ThreadsActions />} empty={rows.length === 0 && pinned.length === 0}>
+      <ThreadSection label="Threads" action={<ThreadsActions />} empty={!switching && rows.length === 0} loading={switching}>
+        {switching && <GroupedSkeleton />}
         {rows.map(({ group, open, count, visible }) => (
           <EnvironmentGroup
             key={group.key}
             group={group}
             open={open}
             visible={visible}
-            emptyLabel={loadingMore ? 'Loading…' : hasMore ? 'No recent threads' : 'No threads yet'}
-            onToggle={() => {
-              setOpened(group.key, !open)
-              // Its threads may just be older than the ones loaded.
-              if (!open && group.threads.length === 0 && hasMore) loadMore()
-            }}
+            onToggle={() => setOpened(group.key, !open)}
             onShowMore={() => setGroupShown((all) => ({ ...all, [group.key]: count + GROUP_MORE }))}
           />
         ))}
@@ -303,6 +303,7 @@ function ThreadSection({
   return (
     <section className="mb-4">
       <GroupHeading label={label} action={action} />
+      {action && <ThreadFilterRow />}
       {empty ? (
         <NoThreads />
       ) : (
@@ -338,12 +339,13 @@ function SearchEverything() {
   )
 }
 
-/** The Threads heading's buttons: search threads, and a new task. */
+/** The Threads heading's buttons: filter by environment, search threads, and a new task. */
 function ThreadsActions() {
   const navigate = useNavigate()
   const hint = useShortcutHint('task.new')
   return (
     <span className="-my-1 -mr-1.5 ml-auto flex items-center gap-0.5">
+      <ThreadFilterButton />
       <SearchThreadsButton />
       {/* (Its click goes on to the list's, which shuts the phone drawer.) */}
       <IconButton
@@ -408,6 +410,8 @@ function TaskRowSkeleton({ width }: { width: number }) {
   )
 }
 
+const ListSkeleton = () => LIST_SKELETON.map((width, index) => <TaskRowSkeleton key={index} width={width} />)
+
 /** Placeholder rows, grouped: environments, and threads indented under them. */
 const GROUPED_SKELETON = [
   { width: 38, nested: false },
@@ -428,6 +432,8 @@ function GroupedRowSkeleton({ width, nested }: { width: number; nested: boolean 
   )
 }
 
+const GroupedSkeleton = () => GROUPED_SKELETON.map((row, index) => <GroupedRowSkeleton key={index} {...row} />)
+
 function GroupHeading({ label, action }: { label: string; action?: ReactNode }) {
   return (
     <h2 className="sticky top-0 z-10 flex items-center bg-sidebar px-2.5 pt-2 pb-1.5 text-[12.5px] font-semibold text-fg-muted after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-linear-to-b after:from-sidebar after:to-transparent after:opacity-0 after:transition-opacity after:duration-150 after:content-[''] group-data-[scrolled=true]/list:after:opacity-100">
@@ -438,13 +444,14 @@ function GroupHeading({ label, action }: { label: string; action?: ReactNode }) 
 }
 
 function NoThreads() {
+  const filtered = useActiveThreadFilter().length > 0
   return (
     <div className="flex flex-col items-center gap-2 px-4 pt-6 pb-2 text-center">
       <span className="flex text-fg-subtle">
         <IconChat className="size-5.5" />
       </span>
-      <p className="text-[13px] font-medium text-fg-muted">No threads yet</p>
-      <p className="-mt-1.5 text-[12.5px] text-fg-faint">Start one with New task</p>
+      <p className="text-[13px] font-medium text-fg-muted">{filtered ? 'No threads here' : 'No threads yet'}</p>
+      <p className="-mt-1.5 text-[12.5px] text-fg-faint">{filtered ? 'Clear the filter to see the others' : 'Start one with New task'}</p>
     </div>
   )
 }
@@ -500,6 +507,7 @@ function ThreadsError({ error, retrying, onRetry }: { error: unknown; retrying: 
   return (
     <section className="mb-4">
       <GroupHeading label="Threads" action={<ThreadsActions />} />
+      <ThreadFilterRow />
       <div role="alert" className="flex flex-col items-center gap-2 px-4 pt-6 pb-2 text-center">
         <span className="flex text-fg-subtle">
           <IconError className="size-5.5" />
@@ -534,22 +542,20 @@ function EnvironmentGroup({
   group,
   open,
   visible,
-  emptyLabel,
   onToggle,
   onShowMore,
 }: {
   group: ThreadGroup
   open: boolean
   visible: TaskSummary[]
-  /** Shown when it's open with no threads. */
-  emptyLabel: string
   onToggle: () => void
   onShowMore: () => void
 }) {
   // A thread at work that its shut group hides.
   const hiddenRunning = group.threads.some((t) => t.status === 'RUNNING' && !visible.includes(t))
   return (
-    <li>
+    // Room above each, so a group reads as one block.
+    <li className="[&:not(:first-child)]:mt-2.5">
       <div className="group/env relative">
         <button
           type="button"
@@ -560,19 +566,16 @@ function EnvironmentGroup({
             event.stopPropagation()
             onToggle()
           }}
-          className="flex h-8 w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-[13.5px] font-medium text-fg-muted transition-colors duration-150 group-hover/env:bg-wash group-hover/env:text-foreground"
+          className="flex h-8 w-full items-center gap-2 rounded-[6px] px-2.5 text-left text-[13.5px] font-medium text-foreground transition-colors duration-150 group-hover/env:bg-wash"
         >
           <span className="flex size-4 shrink-0 items-center justify-center text-fg-subtle">
             {group.environmentId ? <IconLayers className="size-4" /> : <FaGithub className="size-3.5" />}
           </span>
           <span className="truncate">{group.name}</span>
-          {hiddenRunning && <StatusIcon status="RUNNING" />}
           <IconChevronRight
-            className={cx(
-              'ml-auto size-3.5 shrink-0 text-fg-subtle opacity-0 transition-[opacity,transform] duration-200 ease-soft group-hover/env:opacity-100 touch:opacity-100',
-              open && 'rotate-90',
-            )}
+            className={cx('-ml-1 size-3 shrink-0 text-fg-subtle transition-transform duration-200 ease-soft', open && 'rotate-90')}
           />
+          {hiddenRunning && <StatusIcon status="RUNNING" />}
         </button>
       </div>
       {(open || visible.length > 0) && (
@@ -580,18 +583,15 @@ function EnvironmentGroup({
           {visible.map((task) => (
             <TaskRow key={task.id} task={task} nested />
           ))}
-          {open && group.threads.length === 0 && (
-            <li className={cx('flex h-8 items-center text-[13px] text-fg-faint', NESTED_INDENT)}>{emptyLabel}</li>
-          )}
           {open && visible.length < group.threads.length && (
-            <li className="flex h-8 items-center justify-center">
+            <li className={cx('flex h-7 items-center', NESTED_INDENT)}>
               <button
                 type="button"
                 onClick={(event) => {
                   event.stopPropagation()
                   onShowMore()
                 }}
-                className="flex h-6 items-center gap-1 px-2.5 text-[12.5px] font-medium text-fg-muted transition-colors duration-150 hover:text-foreground"
+                className="flex h-6 items-center gap-1 text-[12.5px] text-fg-subtle transition-colors duration-150 hover:text-foreground"
               >
                 Show more
                 <IconChevronDown className="size-3" />
@@ -604,7 +604,7 @@ function EnvironmentGroup({
   )
 }
 
-/** A thread. `nested` under its environment: one line, its logos beside the title. */
+/** A thread. `nested` under its environment: one line, only the title and age (the hover card has the rest). */
 function TaskRow({ task, nested = false }: { task: TaskSummary; nested?: boolean }) {
   const { taskId } = useParams()
   const navigate = useNavigate()
@@ -701,8 +701,6 @@ function TaskRow({ task, nested = false }: { task: TaskSummary; nested?: boolean
               </span>
             )}
             <span className="truncate">{task.title}</span>
-            {/* Nested, its sandbox and agents are on the title's line, before the age. */}
-            {nested && <ThreadLogos meta={meta} className="ml-auto" />}
           </span>
           {/* Below: where it runs on the left; its sandbox and agents at the far right. */}
           {!nested && <ThreadMetaLine meta={meta} className="-mt-0.5" />}
@@ -791,7 +789,7 @@ function TaskRow({ task, nested = false }: { task: TaskSummary; nested?: boolean
 
 function ArchivedGroup() {
   const [open, setOpen] = useState(false)
-  const archived = useTasks(true)
+  const archived = useTasks(true, undefined, useActiveThreadFilter())
   const count = archived.data?.length ?? 0
   if (count === 0) return null
   return (
